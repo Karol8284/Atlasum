@@ -1,0 +1,79 @@
+using Atlasum.Application.Dashboard;
+using Atlasum.Application.Scanning;
+using Atlasum.Core.Analysis;
+using Atlasum.Core.Catalog;
+using Atlasum.Core.Inventory;
+using Atlasum.Core.Operations;
+using Atlasum.Core.Persistence;
+using Atlasum.Core.ScanProfiles;
+using Atlasum.Infrastructure.FileSystem;
+using Atlasum.Infrastructure.Persistence;
+using Microsoft.Extensions.Logging;
+
+namespace Atlasum.Maui;
+
+/// <summary>
+/// Configures the native MAUI host and its local application dependencies.
+/// </summary>
+public static class MauiProgram
+{
+    /// <summary>
+    /// Creates the MAUI application using the same local SQLite-backed dashboard services as the web host.
+    /// </summary>
+    public static MauiApp CreateMauiApp()
+    {
+        var databasePath = AtlasumStoragePaths.GetDefaultDatabasePath();
+        var builder = MauiApp.CreateBuilder();
+
+        builder
+            .UseMauiApp<App>();
+        builder.Services.AddMauiBlazorWebView();
+
+        builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
+        builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteScanSessionRepository>());
+        builder.Services.AddSingleton<SqliteScanProfileRepository>(_ => new SqliteScanProfileRepository(databasePath));
+        builder.Services.AddSingleton<IScanProfileRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteScanProfileRepository>());
+        builder.Services.AddSingleton<SqliteCatalogRepository>(_ => new SqliteCatalogRepository(databasePath));
+        builder.Services.AddSingleton<ICatalogRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteCatalogRepository>());
+        builder.Services.AddSingleton<ICatalogViewRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteCatalogRepository>());
+        builder.Services.AddSingleton<PersonalCatalogService>();
+        builder.Services.AddSingleton<CatalogViewService>();
+        builder.Services.AddSingleton<SqliteOperationPlanRepository>(_ => new SqliteOperationPlanRepository(databasePath));
+        builder.Services.AddSingleton<IOperationPlanRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteOperationPlanRepository>());
+        builder.Services.AddSingleton<IWorkspaceFileSystem, LocalWorkspaceFileSystem>();
+        builder.Services.AddSingleton<WorkspaceOperationService>();
+        builder.Services.AddSingleton<SnapshotDifferenceAnalyzer>();
+        builder.Services.AddSingleton<CatalogSearchService>();
+        builder.Services.AddSingleton<IScanFolderPicker, MauiScanFolderPicker>();
+        builder.Services.AddSingleton<IFileScanner, LocalFileSystemScanner>();
+        builder.Services.AddSingleton<IScanFolderAccessValidator, LocalFileSystemFolderAccessValidator>();
+        builder.Services.AddSingleton<ScanWorkspaceService>();
+        builder.Services.AddSingleton<ScanFolderWorkspaceService>();
+        builder.Services.AddSingleton<ScanProfileWorkspaceService>();
+        builder.Services.AddSingleton<ScanSessionRecoveryService>();
+        builder.Services.AddSingleton<ScanDetailsService>();
+        builder.Services.AddSingleton<ScanComparisonService>();
+        builder.Services.AddSingleton<ScanDuplicateCandidatesService>();
+        builder.Services.AddSingleton<ScanDuplicateVerificationService>();
+        builder.Services.AddSingleton<ScanFileSignatureService>();
+        builder.Services.AddSingleton<ScanFolderHealthService>();
+        builder.Services.AddSingleton<ScanRecommendationService>();
+        builder.Services.AddSingleton<ScanOrganizationPreviewService>();
+        builder.Services.AddSingleton<ScanOrganizationOperationService>();
+        builder.Services.AddSingleton<ScanContentTimelineService>();
+        builder.Services.AddSingleton<ScanCatalogAnnotationService>();
+        builder.Services.AddSingleton<WorkspaceDashboardService>();
+
+#if DEBUG
+        builder.Services.AddBlazorWebViewDeveloperTools();
+        builder.Logging.AddDebug();
+#endif
+
+        return builder.Build();
+    }
+}

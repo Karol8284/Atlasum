@@ -1,0 +1,37 @@
+# Build output and NuGet restore artifacts. These files are regenerated per machine.
+[Bb]in/
+[Oo]bj/
+artifacts/
+
+# Test output
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Visual Studio user state
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Local runtime data and machine-specific configuration
+*.db
+*.sqlite
+*.sqlite3
+appsettings.Local.json
+appsettings.*.local.json
+
+# Local secrets and certificates
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+*.secrets.json
+
+# Publish profiles and operating-system files
+*.publishsettings
+.DS_Store

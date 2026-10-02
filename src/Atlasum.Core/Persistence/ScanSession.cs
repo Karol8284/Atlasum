@@ -1,0 +1,45 @@
+using Atlasum.Core.Inventory;
+
+namespace Atlasum.Core.Persistence;
+
+/// <summary>
+/// Represents one immutable result of scanning a root directory.
+/// </summary>
+public sealed record ScanSession(
+    Guid Id,
+    string RootPath,
+    DateTime StartedAtUtc,
+    DateTime CompletedAtUtc,
+    IReadOnlyList<FileRecord> Files,
+    IReadOnlyList<ScanError> Errors)
+{
+    /// <summary>
+    /// Creates a new scan session after validating its identifying data.
+    /// </summary>
+    public static ScanSession Create(
+        string rootPath,
+        DateTime startedAtUtc,
+        DateTime completedAtUtc,
+        IReadOnlyList<FileRecord> files,
+        IReadOnlyList<ScanError> errors)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(errors);
+
+        if (completedAtUtc < startedAtUtc)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(completedAtUtc),
+                "A scan cannot complete before it starts.");
+        }
+
+        return new ScanSession(
+            Guid.NewGuid(),
+            Path.GetFullPath(rootPath),
+            startedAtUtc.ToUniversalTime(),
+            completedAtUtc.ToUniversalTime(),
+            files.ToArray(),
+            errors.ToArray());
+    }
+}

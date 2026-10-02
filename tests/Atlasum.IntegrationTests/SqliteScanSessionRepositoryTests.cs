@@ -1,0 +1,191 @@
+using Atlasum.Core.Inventory;
+using Atlasum.Core.Persistence;
+using Atlasum.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+
+namespace Atlasum.IntegrationTests;
+
+public sealed class SqliteScanSessionRepositoryTests
+{
+    [Fact]
+    public void Save_ThenGet_PreservesSessionFilesAndErrors()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+
+        try
+        {
+            var session = ScanSession.Create(
+                Path.GetTempPath(),
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [new FileRecord("family/photo.jpg", "photo.jpg", ".jpg", 42, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal)],
+                [new ScanError("family/private", "UnauthorizedAccessException", "Access denied.")]);
+            var repository = new SqliteScanSessionRepository(databasePath);
+
+            repository.Save(session);
+
+            var loaded = repository.Get(session.Id);
+
+            Assert.NotNull(loaded);
+            Assert.Equal(session.Id, loaded.Id);
+            Assert.Equal(session.RootPath, loaded.RootPath);
+            Assert.Equal(session.Files, loaded.Files);
+            Assert.Equal(session.Errors, loaded.Errors);
+            Assert.Equal(session.Id, repository.GetLatest()!.Id);
+        }
+        finally
+        {
+            var directoryPath = Path.GetDirectoryName(databasePath)!;
+            Directory.Delete(directoryPath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void IncrementalWriter_AppendThenComplete_PublishesSessionWithoutRetainingAnIncompleteOne()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var startedAtUtc = DateTime.UnixEpoch;
+            Guid scanId;
+
+            using (var writer = repository.Begin(Path.GetTempPath(), startedAtUtc))
+            {
+                scanId = writer.ScanId;
+                writer.Append(
+                    [new FileRecord("archive/a.txt", "a.txt", ".txt", 7, startedAtUtc, startedAtUtc, startedAtUtc, FileAttributes.Normal)],
+                    [new ScanError("archive/private", "UnauthorizedAccessException", "Access denied.")]);
+
+                Assert.Null(repository.Get(scanId));
+                writer.Complete(startedAtUtc.AddMinutes(1));
+            }
+
+            var session = repository.Get(scanId);
+            Assert.NotNull(session);
+            Assert.Single(session.Files);
+            Assert.Single(session.Errors);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void IncrementalWriter_DisposeBeforeComplete_RemovesIncompleteSession()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            Guid scanId;
+
+            using (var writer = repository.Begin(Path.GetTempPath(), DateTime.UnixEpoch))
+            {
+                scanId = writer.ScanId;
+                writer.Append(
+                    [new FileRecord("a.txt", "a.txt", ".txt", 1, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal)],
+                    []);
+            }
+
+            Assert.Null(repository.Get(scanId));
+            Assert.Null(repository.GetLatest());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void IncompleteSession_CanBeListedAndExplicitlyDiscarded()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var writer = repository.Begin(Path.GetTempPath(), DateTime.UnixEpoch);
+            writer.Append(
+                [new FileRecord("a.txt", "a.txt", ".txt", 7, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal)],
+                [new ScanError("private", "UnauthorizedAccessException", "Access denied.")]);
+
+            var incompleteSession = Assert.Single(repository.ListIncomplete(10));
+
+            Assert.Equal(writer.ScanId, incompleteSession.Id);
+            Assert.Equal(1, incompleteSession.FileCount);
+            Assert.Equal(7, incompleteSession.TotalSizeBytes);
+            Assert.Equal(1, incompleteSession.ErrorCount);
+            Assert.True(repository.DiscardIncomplete(writer.ScanId));
+            Assert.Empty(repository.ListIncomplete(10));
+            writer.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Constructor_UpgradesExistingSessionSchemaForIncrementalWrites()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE scan_sessions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        root_path TEXT NOT NULL,
+                        started_at_utc TEXT NOT NULL,
+                        completed_at_utc TEXT NOT NULL
+                    );
+                    CREATE TABLE scan_files (
+                        scan_id TEXT NOT NULL,
+                        relative_path TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        extension TEXT NOT NULL,
+                        size_bytes INTEGER NOT NULL,
+                        created_time_utc TEXT NOT NULL,
+                        last_write_time_utc TEXT NOT NULL,
+                        last_access_time_utc TEXT NOT NULL,
+                        attributes INTEGER NOT NULL,
+                        PRIMARY KEY (scan_id, relative_path)
+                    );
+                    CREATE TABLE scan_errors (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        scan_id TEXT NOT NULL,
+                        path TEXT NOT NULL,
+                        error_type TEXT NOT NULL,
+                        message TEXT NOT NULL
+                    );
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            var repository = new SqliteScanSessionRepository(databasePath);
+            using var writer = repository.Begin(Path.GetTempPath(), DateTime.UnixEpoch);
+            writer.Complete(DateTime.UnixEpoch.AddSeconds(1));
+
+            Assert.NotNull(repository.Get(writer.ScanId));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    private static string CreateTemporaryDirectory()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Atlasum.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+}

@@ -1,0 +1,101 @@
+using Atlasum.Application.Dashboard;
+using Atlasum.Core.Inventory;
+using Atlasum.Core.Persistence;
+
+namespace Atlasum.IntegrationTests;
+
+public sealed class ScanFileSignatureServiceTests
+{
+    [Fact]
+    public void GetReport_ReturnsBoundedMismatchesForTheSelectedScan()
+    {
+        var rootPath = CreateTemporaryDirectory();
+        var scanId = Guid.NewGuid();
+        File.WriteAllBytes(Path.Combine(rootPath, "photo.txt"), [0xFF, 0xD8, 0xFF, 0xE0]);
+        File.WriteAllBytes(Path.Combine(rootPath, "notes.txt"), [0x01, 0x02, 0x03, 0x04]);
+
+        try
+        {
+            var session = new ScanSession(
+                scanId,
+                rootPath,
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [CreateFile("notes.txt"), CreateFile("photo.txt")],
+                []);
+            var service = new ScanFileSignatureService(new StubScanSessionRepository(session));
+
+            var report = service.GetReport(scanId, fileLimit: 1, findingLimit: 1);
+
+            Assert.Equal(scanId, report.ScanId);
+            Assert.Equal(1, report.InspectedFileCount);
+            Assert.True(report.HasMoreFiles);
+            Assert.Equal(0, report.KnownContentTypeCount);
+            Assert.Empty(report.Mismatches);
+
+            var completeReport = service.GetReport(scanId, fileLimit: 2, findingLimit: 1);
+
+            Assert.Equal(1, completeReport.KnownContentTypeCount);
+            var mismatch = Assert.Single(completeReport.Mismatches);
+            Assert.Equal("photo.txt", mismatch.RelativePath);
+            Assert.Equal(".txt", mismatch.DeclaredExtension);
+            Assert.Equal("JPEG image", mismatch.DetectedContentType);
+            Assert.Equal(".jpg", mismatch.SuggestedExtension);
+        }
+        finally
+        {
+            Directory.Delete(rootPath, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void GetReport_WhenScanDoesNotExist_RejectsTheRequest()
+    {
+        var service = new ScanFileSignatureService(new StubScanSessionRepository(null));
+
+        Assert.Throws<InvalidOperationException>(() => service.GetReport(Guid.NewGuid()));
+    }
+
+    private static FileRecord CreateFile(string relativePath)
+    {
+        return new FileRecord(
+            relativePath,
+            Path.GetFileName(relativePath),
+            Path.GetExtension(relativePath),
+            4,
+            DateTime.UnixEpoch,
+            DateTime.UnixEpoch,
+            DateTime.UnixEpoch,
+            FileAttributes.Normal);
+    }
+
+    private static string CreateTemporaryDirectory()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Atlasum.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private sealed class StubScanSessionRepository(ScanSession? session) : IScanSessionRepository
+    {
+        public void Save(ScanSession scanSession)
+        {
+            throw new NotSupportedException();
+        }
+
+        public ScanSession? Get(Guid scanId)
+        {
+            return session?.Id == scanId ? session : null;
+        }
+
+        public ScanSession? GetLatest()
+        {
+            throw new NotSupportedException();
+        }
+
+        public IReadOnlyList<ScanSessionSummary> ListRecent(int take)
+        {
+            throw new NotSupportedException();
+        }
+    }
+}

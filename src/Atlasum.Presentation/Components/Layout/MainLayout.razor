@@ -1,0 +1,19 @@
+@inherits LayoutComponentBase
+
+<div class="app-shell">
+    <header class="topbar">
+        <a class="brand" href="/" aria-label="Atlasum dashboard">
+            <span class="brand-mark" aria-hidden="true">A</span>
+            <span>Atlasum</span>
+        </a>
+        <span class="host-state">LOCAL</span>
+    </header>
+
+    <main id="main-content" class="main-content">
+        @Body
+    </main>
+
+    <footer class="footer">
+        <span>Local workspace</span>
+    </footer>
+</div>

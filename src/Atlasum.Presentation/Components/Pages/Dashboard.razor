@@ -1,0 +1,2098 @@
+@page "/"
+@using System.Globalization
+@using Atlasum.Application.Dashboard
+@using Atlasum.Application.Scanning
+@using Atlasum.Core.Analysis
+@using Atlasum.Core.Catalog
+@using Atlasum.Core.Operations
+@using Atlasum.Core.Organization
+@using Atlasum.Core.Persistence
+@inject WorkspaceDashboardService DashboardService
+@inject CatalogSearchService CatalogSearchService
+@inject CatalogViewService CatalogViewService
+@inject ScanFolderWorkspaceService ScanFolderWorkspaceService
+@inject IScanFolderPicker ScanFolderPicker
+@inject ScanDetailsService ScanDetailsService
+@inject ScanComparisonService ScanComparisonService
+@inject ScanDuplicateCandidatesService ScanDuplicateCandidatesService
+@inject ScanDuplicateVerificationService ScanDuplicateVerificationService
+@inject ScanFileSignatureService ScanFileSignatureService
+@inject ScanFolderHealthService ScanFolderHealthService
+@inject ScanRecommendationService ScanRecommendationService
+@inject ScanOrganizationPreviewService ScanOrganizationPreviewService
+@inject ScanOrganizationOperationService ScanOrganizationOperationService
+@inject ScanContentTimelineService ScanContentTimelineService
+@inject ScanCatalogAnnotationService ScanCatalogAnnotationService
+@inject ScanProfileWorkspaceService ScanProfileWorkspaceService
+@inject ScanSessionRecoveryService ScanSessionRecoveryService
+
+<PageTitle>Atlasum | Dashboard</PageTitle>
+
+<div class="dashboard-page">
+    <section class="page-heading" aria-labelledby="dashboard-title">
+        <div>
+            <p class="eyebrow">LOCAL WORKSPACE</p>
+            <h1 id="dashboard-title">Atlasum</h1>
+        </div>
+        <button class="refresh-button" type="button" @onclick="ReloadDashboard" disabled="@_isScanning">Odśwież dane</button>
+    </section>
+
+    <section class="latest-scan" aria-labelledby="latest-scan-title">
+        <div class="latest-scan__identity">
+            <p class="eyebrow">OSTATNI UKOŃCZONY SKAN</p>
+            @if (_overview.LatestScan is { } latestScan)
+            {
+                <h2 id="latest-scan-title">@latestScan.RootPath</h2>
+                <p><time datetime="@latestScan.CompletedAtUtc.ToUniversalTime().ToString("O")">@FormatLocalDate(latestScan.CompletedAtUtc)</time></p>
+            }
+            else
+            {
+                <h2 id="latest-scan-title">Brak ukończonych skanów</h2>
+                <p>Uruchom skan z konsoli, aby zobaczyć podsumowanie.</p>
+            }
+        </div>
+
+        @if (_overview.LatestScan is { } latestSummary)
+        {
+            <dl class="metrics" aria-label="Podsumowanie ostatniego skanu">
+                <div>
+                    <dt>Pliki</dt>
+                    <dd>@latestSummary.FileCount.ToString("N0", PolishCulture)</dd>
+                </div>
+                <div>
+                    <dt>Rozmiar</dt>
+                    <dd>@FormatBytes(latestSummary.TotalSizeBytes)</dd>
+                </div>
+                <div>
+                    <dt>Błędy</dt>
+                    <dd class="@(latestSummary.ErrorCount == 0 ? "metric-ok" : "metric-warning")">@latestSummary.ErrorCount.ToString("N0", PolishCulture)</dd>
+                </div>
+            </dl>
+        }
+    </section>
+
+    <section class="data-section folder-scan" aria-labelledby="folder-scan-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">NOWE ŹRÓDŁO</p>
+                <h2 id="folder-scan-title">Skanuj folder</h2>
+            </div>
+        </div>
+
+        <form class="folder-scan-form" @onsubmit="StartFolderScanAsync" @onsubmit:preventDefault="true">
+            <label for="folder-scan-path">Ścieżka lokalnego folderu</label>
+            <div class="folder-scan-form__controls">
+                <input id="folder-scan-path" @bind="_folderScanPath" autocomplete="off" placeholder="np. C:\\Archiwum" />
+                <button class="refresh-button" type="submit" disabled="@_isScanning">Skanuj folder</button>
+                @if (ScanFolderPicker.IsAvailable)
+                {
+                    <button class="report-button" type="button" @onclick="PickFolderAsync" disabled="@_isScanning">Wybierz folder</button>
+                    @if (ScanFolderPicker.CanReuseLastSelection)
+                    {
+                        <button class="report-button" type="button" @onclick="ReuseLastFolderAsync" disabled="@_isScanning">Użyj ostatniego</button>
+                    }
+                }
+            </div>
+        </form>
+        <p class="folder-scan-note">Web używa ścieżki wpisanej ręcznie. Windows MAUI udostępnia natywne okno wyboru, a Android Storage Access Framework tworzy prywatny lokalny snapshot do read-only skanu i może ponownie użyć ważnego grantu.</p>
+    </section>
+
+    <section class="data-section catalog-search" aria-labelledby="catalog-search-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">KATALOG OSOBISTY</p>
+                <h2 id="catalog-search-title">Szukaj w opisach</h2>
+            </div>
+            @if (_catalogSearchHasSearched)
+            {
+                <span class="item-count">@_catalogSearchResults.Count</span>
+            }
+        </div>
+
+        <form class="catalog-search-form" @onsubmit="SearchCatalogAsync" @onsubmit:preventDefault="true">
+            <label for="catalog-search-query">Tekst w opisach</label>
+            <div class="catalog-search-form__controls">
+                <input id="catalog-search-query" @bind="_catalogSearchQuery" @bind:event="oninput" autocomplete="off" placeholder="np. Islandia albo belongs-to-event" />
+                <button class="refresh-button" type="submit" disabled="@_isSearchingCatalog">Szukaj</button>
+                @if (_catalogSearchHasSearched)
+                {
+                    <button class="report-button" type="button" @onclick="ClearCatalogSearch" disabled="@_isSearchingCatalog">Wyczyść</button>
+                }
+            </div>
+        </form>
+
+        <div class="catalog-search-filters" aria-label="Filtry katalogu">
+            <label for="catalog-search-category">Kategoria
+                <input id="catalog-search-category" @bind="_catalogSearchCategory" @bind:event="oninput" autocomplete="off" placeholder="np. Rodzina/Wyjazdy" />
+            </label>
+            <label for="catalog-search-tag">Tag
+                <input id="catalog-search-tag" @bind="_catalogSearchTag" @bind:event="oninput" autocomplete="off" placeholder="np. ważne" />
+            </label>
+            <label for="catalog-search-relation">Typ relacji
+                <input id="catalog-search-relation" @bind="_catalogSearchRelationType" @bind:event="oninput" autocomplete="off" placeholder="np. belongs-to-event" />
+            </label>
+        </div>
+
+        <div class="catalog-view-save">
+            <label for="catalog-view-name">Nazwa zapisywanego widoku
+                <input id="catalog-view-name" @bind="_catalogViewName" autocomplete="off" placeholder="np. Wyjazdy do opisania" />
+            </label>
+            <button class="report-button" type="button" @onclick="SaveCatalogView" disabled="@_isSearchingCatalog">Zapisz widok</button>
+        </div>
+
+        @if (_catalogViewMessage is not null)
+        {
+            <p class="scan-message" aria-live="polite">@_catalogViewMessage</p>
+        }
+
+        @if (_catalogViews.Count > 0)
+        {
+            <section class="saved-catalog-views" aria-labelledby="saved-catalog-views-title">
+                <div class="section-heading">
+                    <h3 id="saved-catalog-views-title">Zapisane widoki</h3>
+                    <span class="item-count">@_catalogViews.Count</span>
+                </div>
+                <ul class="saved-catalog-view-list">
+                    @foreach (var view in _catalogViews)
+                    {
+                        <li @key="view.Id">
+                            <div>
+                                <strong>@view.Name</strong>
+                                <span>@DescribeCatalogFilter(view.Filter)</span>
+                            </div>
+                            <div class="action-row">
+                                <button class="report-button" type="button" @onclick="() => ApplyCatalogViewAsync(view)" disabled="@_isSearchingCatalog">Uruchom</button>
+                                <button class="report-button" type="button" @onclick="() => DeleteCatalogView(view.Id)">Usuń</button>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+
+        @if (_isSearchingCatalog)
+        {
+            <p class="empty-copy" aria-live="polite">Wyszukiwanie...</p>
+        }
+        else if (_catalogSearchMessage is not null)
+        {
+            <p class="scan-message" aria-live="polite">@_catalogSearchMessage</p>
+        }
+        else if (_catalogSearchHasSearched && _catalogSearchResults.Count == 0)
+        {
+            <p class="empty-copy">Brak adnotacji pasujących do wyszukiwania.</p>
+        }
+        else if (_catalogSearchResults.Count > 0)
+        {
+            <ul class="catalog-search-results">
+                @foreach (var result in _catalogSearchResults)
+                {
+                    <li @key="result.ItemPath">
+                        <div class="catalog-search-result__heading">
+                            <code>@result.ItemPath</code>
+                            <time datetime="@result.UpdatedAtUtc.ToUniversalTime().ToString("O")">@FormatLocalDate(result.UpdatedAtUtc)</time>
+                        </div>
+                        <dl class="catalog-search-metadata">
+                            <div>
+                                <dt>Kategoria</dt>
+                                <dd>@(result.CategoryPath ?? "Brak")</dd>
+                            </div>
+                            <div>
+                                <dt>Tagi</dt>
+                                <dd>@(result.Tags.Count == 0 ? "Brak" : string.Join(", ", result.Tags))</dd>
+                            </div>
+                            <div>
+                                <dt>Notatka</dt>
+                                <dd>@(result.Note ?? "Brak")</dd>
+                            </div>
+                        </dl>
+                        @if (result.Relations.Count == 0)
+                        {
+                            <p class="catalog-search-result__relations">Relacje: brak</p>
+                        }
+                        else
+                        {
+                            <ul class="catalog-search-relations" aria-label="Relacje adnotacji">
+                                @foreach (var relation in result.Relations)
+                                {
+                                    <li><span>@relation.RelationType</span><code>@relation.TargetPath</code></li>
+                                }
+                            </ul>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <div class="content-grid">
+        <section class="data-section" aria-labelledby="history-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">HISTORIA</p>
+                    <h2 id="history-title">Ostatnie sesje</h2>
+                </div>
+                <span class="item-count">@_overview.RecentScans.Count</span>
+            </div>
+
+            @if (_overview.RecentScans.Count == 0)
+            {
+                <p class="empty-copy">Brak zapisanych sesji.</p>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">Ukończono</th>
+                                <th scope="col">Lokalizacja</th>
+                                <th scope="col">Pliki</th>
+                                <th scope="col">Rozmiar</th>
+                                <th scope="col">Stan</th>
+                                <th scope="col">Raport</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var scan in _overview.RecentScans)
+                            {
+                                <tr @key="scan.Id">
+                                    <td><time datetime="@scan.CompletedAtUtc.ToUniversalTime().ToString("O")">@FormatLocalDate(scan.CompletedAtUtc)</time></td>
+                                    <td><code>@scan.RootPath</code></td>
+                                    <td>@scan.FileCount.ToString("N0", PolishCulture)</td>
+                                    <td>@FormatBytes(scan.TotalSizeBytes)</td>
+                                    <td><span class="@GetScanStatusClass(scan)">@GetScanStatusText(scan)</span></td>
+                                    <td>
+                                        <button class="report-button" type="button" @onclick="() => LoadScanDetailsAsync(scan.Id)" disabled="@(_isScanning || _isLoadingReport)">
+                                            Pokaż
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @if (_overview.RecentScans.Count >= 2)
+                {
+                    <section class="session-comparison" aria-labelledby="session-comparison-title">
+                        <div class="section-heading">
+                            <div>
+                                <p class="eyebrow">PORÓWNANIE</p>
+                                <h3 id="session-comparison-title">Porównaj sesje</h3>
+                            </div>
+                        </div>
+
+                        <form class="session-comparison-form" @onsubmit="CompareScansAsync" @onsubmit:preventDefault="true">
+                            <label for="older-comparison-scan">Starsza sesja
+                                <select id="older-comparison-scan" @bind="_olderComparisonScanId">
+                                    <option value="">Wybierz sesję</option>
+                                    @foreach (var scan in _overview.RecentScans)
+                                    {
+                                        <option value="@scan.Id.ToString("D")">@FormatLocalDate(scan.CompletedAtUtc) · @scan.RootPath</option>
+                                    }
+                                </select>
+                            </label>
+                            <label for="newer-comparison-scan">Nowsza sesja
+                                <select id="newer-comparison-scan" @bind="_newerComparisonScanId">
+                                    <option value="">Wybierz sesję</option>
+                                    @foreach (var scan in _overview.RecentScans)
+                                    {
+                                        <option value="@scan.Id.ToString("D")">@FormatLocalDate(scan.CompletedAtUtc) · @scan.RootPath</option>
+                                    }
+                                </select>
+                            </label>
+                            <button class="report-button" type="submit" disabled="@_isComparing">Porównaj</button>
+                        </form>
+
+                        @if (_isComparing)
+                        {
+                            <p class="empty-copy" aria-live="polite">Porównywanie sesji...</p>
+                        }
+                        else if (_comparisonMessage is not null)
+                        {
+                            <p class="scan-message" aria-live="polite">@_comparisonMessage</p>
+                        }
+                        else if (_scanComparison is { } comparison)
+                        {
+                            <div class="session-comparison-result" aria-live="polite">
+                                <p class="scan-details__identity"><code>@comparison.Older.RootPath</code> → <code>@comparison.Newer.RootPath</code></p>
+                                <dl class="scan-metrics">
+                                    <div>
+                                        <dt>Dodane pliki</dt>
+                                        <dd>@comparison.AddedPaths.Count.ToString("N0", PolishCulture)@(comparison.HasMoreAddedPaths ? "+" : string.Empty)</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Usunięte pliki</dt>
+                                        <dd>@comparison.RemovedPaths.Count.ToString("N0", PolishCulture)@(comparison.HasMoreRemovedPaths ? "+" : string.Empty)</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Zmienione pliki</dt>
+                                        <dd>@comparison.ChangedPaths.Count.ToString("N0", PolishCulture)@(comparison.HasMoreChangedPaths ? "+" : string.Empty)</dd>
+                                    </div>
+                                </dl>
+
+                                <div class="report-grid">
+                                    <section aria-labelledby="comparison-added-title">
+                                        <h4 id="comparison-added-title">Dodane</h4>
+                                        @if (comparison.AddedPaths.Count == 0)
+                                        {
+                                            <p class="empty-copy">Brak.</p>
+                                        }
+                                        else
+                                        {
+                                            <ul class="report-list">
+                                                @foreach (var path in comparison.AddedPaths)
+                                                {
+                                                    <li><code>@path</code></li>
+                                                }
+                                            </ul>
+                                        }
+                                    </section>
+                                    <section aria-labelledby="comparison-removed-title">
+                                        <h4 id="comparison-removed-title">Usunięte</h4>
+                                        @if (comparison.RemovedPaths.Count == 0)
+                                        {
+                                            <p class="empty-copy">Brak.</p>
+                                        }
+                                        else
+                                        {
+                                            <ul class="report-list">
+                                                @foreach (var path in comparison.RemovedPaths)
+                                                {
+                                                    <li><code>@path</code></li>
+                                                }
+                                            </ul>
+                                        }
+                                    </section>
+                                    <section aria-labelledby="comparison-changed-title">
+                                        <h4 id="comparison-changed-title">Zmienione</h4>
+                                        @if (comparison.ChangedPaths.Count == 0)
+                                        {
+                                            <p class="empty-copy">Brak.</p>
+                                        }
+                                        else
+                                        {
+                                            <ul class="report-list">
+                                                @foreach (var path in comparison.ChangedPaths)
+                                                {
+                                                    <li><code>@path</code></li>
+                                                }
+                                            </ul>
+                                        }
+                                    </section>
+                                </div>
+
+                                @if (comparison.AddedErrors.Count > 0 || comparison.RemovedErrors.Count > 0)
+                                {
+                                    <section class="report-errors" aria-labelledby="comparison-errors-title">
+                                        <h4 id="comparison-errors-title">Zmiany błędów</h4>
+                                        <ul class="error-list">
+                                            @foreach (var error in comparison.AddedErrors)
+                                            {
+                                                <li><strong>Nowy: @error.ErrorType</strong><span>@error.Path — @error.Message</span></li>
+                                            }
+                                            @foreach (var error in comparison.RemovedErrors)
+                                            {
+                                                <li><strong>Usunięty: @error.ErrorType</strong><span>@error.Path — @error.Message</span></li>
+                                            }
+                                        </ul>
+                                    </section>
+                                }
+                            </div>
+                        }
+                    </section>
+                }
+            }
+        </section>
+
+        @if (_isLoadingReport || _scanDetails is not null || _reportMessage is not null)
+        {
+            <section class="scan-details" aria-live="polite" aria-labelledby="scan-details-title">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">RAPORT SESJI</p>
+                        <h2 id="scan-details-title">@(_isLoadingReport ? "Ładowanie raportu" : "Szczegóły ukończonego skanu")</h2>
+                    </div>
+                    @if (_scanDetails is not null)
+                    {
+                        <div class="action-row">
+                            <button class="report-button" type="button" @onclick="LoadDuplicateCandidatesAsync" disabled="@_isLoadingDuplicateCandidates">Kandydaci duplikatów</button>
+                            <button class="report-button" type="button" @onclick="RequestDuplicateVerification" disabled="@(_isVerifyingDuplicateCandidates || _isLoadingDuplicateCandidates)">Weryfikuj SHA-256</button>
+                            <button class="report-button" type="button" @onclick="LoadFileSignaturesAsync" disabled="@_isLoadingFileSignatures">Sygnatury plików</button>
+                            <button class="report-button" type="button" @onclick="LoadFolderHealthAsync" disabled="@_isLoadingFolderHealth">Zdrowie folderów</button>
+                            <button class="report-button" type="button" @onclick="LoadRecommendationsAsync" disabled="@_isLoadingRecommendations">Rekomendacje</button>
+                            <button class="report-button" type="button" @onclick="LoadOrganizationPreviewAsync" disabled="@_isLoadingOrganizationPreview">Podgląd planu</button>
+                            <button class="report-button" type="button" @onclick="LoadTimelineAsync" disabled="@_isLoadingTimeline">Oś czasu</button>
+                            <button class="report-button" type="button" @onclick="CloseScanDetails">Zamknij</button>
+                        </div>
+                    }
+                </div>
+
+                @if (_scanDetails is { } details)
+                {
+                    <p class="scan-details__identity"><code>@details.RootPath</code><br /><time datetime="@details.CompletedAtUtc.ToUniversalTime().ToString("O")">Ukończono: @FormatLocalDate(details.CompletedAtUtc)</time></p>
+                    <dl class="scan-metrics">
+                        <div>
+                            <dt>Pliki</dt>
+                            <dd>@details.FileCount.ToString("N0", PolishCulture)</dd>
+                        </div>
+                        <div>
+                            <dt>Rozmiar</dt>
+                            <dd>@FormatBytes(details.TotalSizeBytes)</dd>
+                        </div>
+                    </dl>
+
+                    <div class="report-grid">
+                        <section aria-labelledby="extensions-title">
+                            <h3 id="extensions-title">Rozszerzenia według rozmiaru</h3>
+                            @if (details.Extensions.Count == 0)
+                            {
+                                <p class="empty-copy">Brak plików.</p>
+                            }
+                            else
+                            {
+                                <ol class="report-list">
+                                    @foreach (var extension in details.Extensions)
+                                    {
+                                        <li>
+                                            <code>@extension.Extension</code>
+                                            <span>@extension.FileCount.ToString("N0", PolishCulture) plików · @FormatBytes(extension.TotalSizeBytes)</span>
+                                        </li>
+                                    }
+                                </ol>
+                            }
+                        </section>
+
+                        <section aria-labelledby="largest-files-title">
+                            <h3 id="largest-files-title">Największe pliki</h3>
+                            @if (details.LargestFiles.Count == 0)
+                            {
+                                <p class="empty-copy">Brak plików.</p>
+                            }
+                            else
+                            {
+                                <ol class="report-list">
+                                    @foreach (var file in details.LargestFiles)
+                                    {
+                                        <li>
+                                            <code>@file.RelativePath</code>
+                                            <span>@FormatBytes(file.SizeBytes)</span>
+                                            <button class="catalog-button" type="button" @onclick="() => OpenCatalogAnnotationAsync(file.RelativePath)" disabled="@_isLoadingCatalogAnnotation">Opisz</button>
+                                        </li>
+                                    }
+                                </ol>
+                            }
+                        </section>
+                    </div>
+
+                    <section class="report-errors" aria-labelledby="report-errors-title">
+                        <h3 id="report-errors-title">Błędy skanu</h3>
+                        @if (details.Errors.Count == 0)
+                        {
+                            <p class="empty-copy">Brak błędów.</p>
+                        }
+                        else
+                        {
+                            <ul class="error-list">
+                                @foreach (var scanError in details.Errors)
+                                {
+                                    <li><strong>@scanError.ErrorType</strong><span>@scanError.Path — @scanError.Message</span></li>
+                                }
+                            </ul>
+                            @if (details.HasMoreErrors)
+                            {
+                                <p class="empty-copy">Wyświetlono pierwsze 10 błędów.</p>
+                            }
+                        }
+                    </section>
+
+                    @if (_isLoadingDuplicateCandidates || _duplicateCandidates is not null || _duplicateCandidatesMessage is not null)
+                    {
+                        <section class="duplicate-candidates" aria-live="polite" aria-labelledby="duplicate-candidates-title">
+                            <h3 id="duplicate-candidates-title">Kandydaci duplikatów</h3>
+                            <p class="candidate-notice">Grupy mają zgodny rozmiar i rozszerzenie. Przed podjęciem decyzji wymagają weryfikacji SHA-256.</p>
+
+                            @if (_duplicateCandidates is { } candidates)
+                            {
+                                @if (candidates.Groups.Count == 0)
+                                {
+                                    <p class="empty-copy">Nie znaleziono kandydatów duplikatów.</p>
+                                }
+                                else
+                                {
+                                    <ul class="candidate-list">
+                                        @foreach (var group in candidates.Groups)
+                                        {
+                                            <li>
+                                                <strong>@group.Extension</strong>
+                                                <span>@FormatBytes(group.SizeBytes) na plik · @group.FileCount.ToString("N0", PolishCulture) plików · potencjalnie @FormatBytes(group.ReclaimableBytesIfOneCopyIsKept)</span>
+                                                <ul>
+                                                    @foreach (var relativePath in group.RelativePaths)
+                                                    {
+                                                        <li><code>@relativePath</code></li>
+                                                    }
+                                                </ul>
+                                                @if (group.HasMoreFiles)
+                                                {
+                                                    <p class="empty-copy">Wyświetlono pierwsze 10 plików w grupie.</p>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                    @if (candidates.HasMoreGroups)
+                                    {
+                                        <p class="empty-copy">Wyświetlono pierwsze 10 grup.</p>
+                                    }
+                                }
+                            }
+
+                            @if (_duplicateCandidatesMessage is not null)
+                            {
+                                <p class="scan-message">@_duplicateCandidatesMessage</p>
+                            }
+                        </section>
+                    }
+
+                    @if (_pendingDuplicateVerification)
+                    {
+                        <section class="discard-confirmation" aria-live="polite">
+                            <p>Weryfikacja odczyta zawartość maksymalnie 20 najwyżej sklasyfikowanych grup kandydatów. Pojedyncze pliki większe niż 512 MB zostaną pominięte. Żadne pliki nie zostaną zmienione.</p>
+                            <div class="action-row">
+                                <button class="cancel-scan-button" type="button" @onclick="VerifyDuplicateCandidatesAsync" disabled="@_isVerifyingDuplicateCandidates">Potwierdź weryfikację</button>
+                                <button class="scan-profile-button" type="button" @onclick="CancelDuplicateVerification" disabled="@_isVerifyingDuplicateCandidates">Wróć</button>
+                            </div>
+                        </section>
+                    }
+
+                    @if (_isVerifyingDuplicateCandidates || _duplicateVerification is not null || _duplicateVerificationMessage is not null)
+                    {
+                        <section class="duplicate-candidates" aria-live="polite" aria-labelledby="verified-duplicates-title">
+                            <h3 id="verified-duplicates-title">Potwierdzone duplikaty SHA-256</h3>
+                            @if (_duplicateVerification is { } verification)
+                            {
+                                <p class="signature-summary">Zweryfikowano @verification.VerifiedCandidateGroupCount.ToString("N0", PolishCulture) grup kandydatów.</p>
+                                @if (verification.Groups.Count == 0)
+                                {
+                                    <p class="empty-copy">Nie znaleziono potwierdzonych duplikatów w sprawdzonym zakresie.</p>
+                                }
+                                else
+                                {
+                                    <ul class="candidate-list">
+                                        @foreach (var group in verification.Groups)
+                                        {
+                                            <li><strong>@group.FileCount.ToString("N0", PolishCulture) plików · potwierdzone @FormatBytes(group.ReclaimableBytesIfOneCopyIsKept)</strong>
+                                                <ul>
+                                                    @foreach (var relativePath in group.RelativePaths)
+                                                    {
+                                                        <li><code>@relativePath</code></li>
+                                                    }
+                                                </ul>
+                                                @if (group.HasMoreFiles)
+                                                {
+                                                    <p class="empty-copy">Wyświetlono pierwsze 10 plików w grupie.</p>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                                @if (verification.HasMoreCandidateGroups)
+                                {
+                                    <p class="empty-copy">Sesja zawiera dalsze grupy kandydatów poza limitem weryfikacji.</p>
+                                }
+                                @if (verification.SkippedFileCount > 0)
+                                {
+                                    <p class="empty-copy">Pominięto @verification.SkippedFileCount.ToString("N0", PolishCulture) plików ponad limitem 512 MB.</p>
+                                }
+                                @if (verification.Errors.Count > 0)
+                                {
+                                    <ul class="error-list">
+                                        @foreach (var error in verification.Errors)
+                                        {
+                                            <li><span>@error</span></li>
+                                        }
+                                    </ul>
+                                }
+                            }
+                            @if (_duplicateVerificationMessage is not null)
+                            {
+                                <p class="scan-message">@_duplicateVerificationMessage</p>
+                            }
+                        </section>
+                    }
+
+                    @if (_isLoadingFileSignatures || _fileSignatureReport is not null || _fileSignatureMessage is not null)
+                    {
+                        <section class="file-signature-report" aria-live="polite" aria-labelledby="file-signature-title">
+                            <h3 id="file-signature-title">Sygnatury plików</h3>
+                            <p class="candidate-notice">Analiza odczytuje najwyżej 16 bajtów z każdego pliku i nie zmienia plików na dysku.</p>
+
+                            @if (_fileSignatureReport is { } signatureReport)
+                            {
+                                <p class="signature-summary">Sprawdzono @signatureReport.InspectedFileCount.ToString("N0", PolishCulture) plików; rozpoznano @signatureReport.KnownContentTypeCount.ToString("N0", PolishCulture) typów.</p>
+                                @if (signatureReport.HasMoreFiles)
+                                {
+                                    <p class="empty-copy">Sesja zawiera więcej plików; sprawdzono pierwsze 1 000 ścieżek w kolejności alfabetycznej.</p>
+                                }
+
+                                <h4>Rozbieżności rozszerzeń</h4>
+                                @if (signatureReport.Mismatches.Count == 0)
+                                {
+                                    <p class="empty-copy">Nie znaleziono rozbieżności w sprawdzonym zakresie.</p>
+                                }
+                                else
+                                {
+                                    <ul class="signature-list">
+                                        @foreach (var mismatch in signatureReport.Mismatches)
+                                        {
+                                            <li><code>@mismatch.RelativePath</code><span>@mismatch.DeclaredExtension → @mismatch.SuggestedExtension · @mismatch.DetectedContentType</span></li>
+                                        }
+                                    </ul>
+                                    @if (signatureReport.HasMoreMismatches)
+                                    {
+                                        <p class="empty-copy">Wyświetlono pierwsze 10 rozbieżności.</p>
+                                    }
+                                }
+
+                                @if (signatureReport.Errors.Count > 0)
+                                {
+                                    <h4>Błędy odczytu sygnatur</h4>
+                                    <ul class="error-list">
+                                        @foreach (var error in signatureReport.Errors)
+                                        {
+                                            <li><strong>@error.RelativePath</strong><span>@error.Message</span></li>
+                                        }
+                                    </ul>
+                                    @if (signatureReport.HasMoreErrors)
+                                    {
+                                        <p class="empty-copy">Wyświetlono pierwsze 10 błędów odczytu.</p>
+                                    }
+                                }
+                            }
+
+                            @if (_fileSignatureMessage is not null)
+                            {
+                                <p class="scan-message">@_fileSignatureMessage</p>
+                            }
+                        </section>
+                    }
+
+                    @if (_isLoadingFolderHealth || _folderHealthReport is not null || _folderHealthMessage is not null)
+                    {
+                        <section class="file-signature-report" aria-live="polite" aria-labelledby="folder-health-title">
+                            <h3 id="folder-health-title">Zdrowie folderów</h3>
+                            <p class="candidate-notice">Wskazówki wymagają ręcznego przeglądu. Analiza nie zmienia plików ani struktury folderów.</p>
+                            @if (_folderHealthReport is { } healthReport)
+                            {
+                                @if (healthReport.Findings.Count == 0)
+                                {
+                                    <p class="empty-copy">Nie znaleziono wskazówek w strukturze folderów.</p>
+                                }
+                                else
+                                {
+                                    <ul class="signature-list">
+                                        @foreach (var finding in healthReport.Findings)
+                                        {
+                                            <li><code>@finding.RelativePath</code><span>@finding.Kind · @finding.Message</span></li>
+                                        }
+                                    </ul>
+                                    @if (healthReport.HasMoreFindings)
+                                    {
+                                        <p class="empty-copy">Wyświetlono pierwsze 20 wskazówek.</p>
+                                    }
+                                }
+                            }
+                            @if (_folderHealthMessage is not null)
+                            {
+                                <p class="scan-message">@_folderHealthMessage</p>
+                            }
+                        </section>
+                    }
+
+                    @if (_isLoadingTimeline || _timeline is not null || _timelineMessage is not null)
+                    {
+                        <section class="file-signature-report" aria-live="polite" aria-labelledby="timeline-title">
+                            <h3 id="timeline-title">Oś czasu zawartości</h3>
+                            <p class="candidate-notice">Miesiące wynikają z czasu modyfikacji plików UTC, nie są datą zdarzenia.</p>
+                            @if (_timeline is { } timeline)
+                            {
+                                <ul class="signature-list">
+                                    @foreach (var entry in timeline.Entries)
+                                    {
+                                        <li><code>@entry.Month.ToString("yyyy-MM", CultureInfo.InvariantCulture)</code><span>@entry.FileCount.ToString("N0", PolishCulture) plików · @FormatBytes(entry.TotalSizeBytes)</span></li>
+                                    }
+                                </ul>
+                                @if (timeline.HasMoreEntries) { <p class="empty-copy">Wyświetlono najnowsze 24 miesiące.</p> }
+                            }
+                            @if (_timelineMessage is not null) { <p class="scan-message">@_timelineMessage</p> }
+                        </section>
+                    }
+
+                    @if (_isLoadingRecommendations || _recommendationReport is not null || _recommendationMessage is not null)
+                    {
+                        <section class="file-signature-report" aria-live="polite" aria-labelledby="recommendation-title">
+                            <h3 id="recommendation-title">Rekomendacje audytowalne</h3>
+                            <p class="candidate-notice">Wyniki mają właściciela reguły, źródło i wersję analizatora. Są materiałem do decyzji i nie wykonują operacji na plikach.</p>
+                            @if (_recommendationReport is { } recommendationReport)
+                            {
+                                @if (recommendationReport.Recommendations.Count == 0)
+                                {
+                                    <p class="empty-copy">Nie znaleziono rekomendacji dla wybranego skanu.</p>
+                                }
+                                else
+                                {
+                                    <ul class="signature-list">
+                                        @foreach (var recommendation in recommendationReport.Recommendations)
+                                        {
+                                            <li>
+                                                <strong>@recommendation.Kind</strong>
+                                                <code>@recommendation.RelativePath</code>
+                                                <span>@recommendation.Explanation</span>
+                                                <span>@recommendation.RuleOwner · @recommendation.Source · @recommendation.AnalyzerVersion · pewność @recommendation.Confidence.ToString("P0", PolishCulture) · status: @FormatRecommendationStatus(recommendation.Status)</span>
+                                                @if (recommendation.SuggestedCategoryPath is not null)
+                                                {
+                                                    <span>Proponowana kategoria: @recommendation.SuggestedCategoryPath</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                    @if (recommendationReport.HasMoreRecommendations)
+                                    {
+                                        <p class="empty-copy">Wyświetlono pierwsze 50 rekomendacji.</p>
+                                    }
+                                }
+                            }
+                            @if (_recommendationMessage is not null)
+                            {
+                                <p class="scan-message">@_recommendationMessage</p>
+                            }
+                        </section>
+                    }
+
+                    @if (_isLoadingOrganizationPreview || _organizationPreviewReport is not null || _organizationPreviewMessage is not null)
+                    {
+                        <section class="file-signature-report" aria-live="polite" aria-labelledby="organization-preview-title">
+                            <h3 id="organization-preview-title">Podgląd planu organizacji</h3>
+                            <p class="candidate-notice">To są propozycje ścieżek względnych. Podgląd nie zapisuje planu, nie zatwierdza go i nie zmienia plików.</p>
+                            @if (_organizationPreviewReport is { } organizationPreviewReport)
+                            {
+                                @if (organizationPreviewReport.Preview.Items.Count == 0)
+                                {
+                                    <p class="empty-copy">Brak bezpiecznych propozycji dla tego skanu.</p>
+                                }
+                                else
+                                {
+                                    <ul class="signature-list">
+                                        @foreach (var item in organizationPreviewReport.Preview.Items)
+                                        {
+                                            <li>
+                                                <code>@item.SourceRelativePath</code>
+                                                <span>→ @item.DestinationRelativePath</span>
+                                                <span>@item.Confidence.ToString("P0", PolishCulture) · @item.Reason</span>
+                                                <button class="report-button" type="button" @onclick="() => CreateOrganizationDraftAsync(item)" disabled="@_isCreatingOrganizationDraft">Utwórz draft</button>
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+
+                                @if (organizationPreviewReport.Preview.SkippedItems.Count > 0)
+                                {
+                                    <h4>Pominięte propozycje</h4>
+                                    <ul class="error-list">
+                                        @foreach (var skippedItem in organizationPreviewReport.Preview.SkippedItems)
+                                        {
+                                            <li><strong>@skippedItem.RelativePath</strong><span>@skippedItem.Reason</span></li>
+                                        }
+                                    </ul>
+                                }
+                            }
+                            @if (_organizationPreviewMessage is not null)
+                            {
+                                <p class="scan-message">@_organizationPreviewMessage</p>
+                            }
+                            @if (_organizationOperationPlan is { } operationPlan)
+                            {
+                                <div class="operation-draft" aria-live="polite">
+                                    <strong>Draft operacji</strong>
+                                    <span>@operationPlan.Status · @operationPlan.SourcePath → @operationPlan.DestinationPath</span>
+                                    @if (_organizationOperationValidation is { } validation &&
+                                        operationPlan.Status is OperationPlanStatus.Draft or OperationPlanStatus.Validated or OperationPlanStatus.Approved)
+                                    {
+                                        @if (validation.IsValid)
+                                        {
+                                            <span class="metric-ok">Walidacja zakończona powodzeniem. Pliki nadal nie zostały zmienione.</span>
+                                        }
+                                        else
+                                        {
+                                            <ul class="error-list">
+                                                @foreach (var error in validation.Errors)
+                                                {
+                                                    <li><span>@error</span></li>
+                                                }
+                                            </ul>
+                                        }
+                                    }
+                                    @if (operationPlan.Status == OperationPlanStatus.Draft)
+                                    {
+                                        <div class="operation-actions">
+                                            <button class="report-button" type="button" @onclick="ValidateOrganizationDraftAsync" disabled="@_isUpdatingOrganizationOperation">Waliduj draft</button>
+                                        </div>
+                                    }
+                                    else if (operationPlan.Status == OperationPlanStatus.Validated)
+                                    {
+                                        <div class="operation-actions">
+                                            <button class="report-button" type="button" @onclick="ApproveOrganizationDraftAsync" disabled="@_isUpdatingOrganizationOperation">Zatwierdź operację</button>
+                                        </div>
+                                    }
+                                    else if (operationPlan.Status == OperationPlanStatus.Approved)
+                                    {
+                                        <div class="operation-actions">
+                                            <button class="report-button" type="button" @onclick="ExecuteOrganizationDraftAsync" disabled="@_isUpdatingOrganizationOperation">Wykonaj operację</button>
+                                        </div>
+                                    }
+                                    else if (operationPlan.Status == OperationPlanStatus.Completed)
+                                    {
+                                        <div class="operation-actions">
+                                            <button class="report-button" type="button" @onclick="UndoOrganizationOperationAsync" disabled="@_isUpdatingOrganizationOperation">Cofnij operację</button>
+                                        </div>
+                                    }
+
+                                    @if (_organizationOperationJournal.Count > 0)
+                                    {
+                                        <div class="operation-journal">
+                                            <h4>Dziennik operacji</h4>
+                                            <ol>
+                                                @foreach (var entry in _organizationOperationJournal)
+                                                {
+                                                    <li>
+                                                        <strong>@entry.EventType</strong>
+                                                        <span>@entry.OccurredAtUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)</span>
+                                                        <span>@entry.Message</span>
+                                                    </li>
+                                                }
+                                            </ol>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            @if (_organizationOperationMessage is not null)
+                            {
+                                <p class="scan-message">@_organizationOperationMessage</p>
+                            }
+                        </section>
+                    }
+
+                    @if (_isLoadingCatalogAnnotation || _selectedCatalogRelativePath is not null || _catalogAnnotationMessage is not null)
+                    {
+                        <section class="catalog-editor" aria-live="polite" aria-labelledby="catalog-editor-title">
+                            <h3 id="catalog-editor-title">Opis katalogowy</h3>
+
+                            @if (_selectedCatalogRelativePath is not null)
+                            {
+                                <p class="scan-details__identity"><code>@_selectedCatalogRelativePath</code></p>
+
+                                @if (_catalogAnnotation is not null)
+                                {
+                                    <div class="catalog-fields">
+                                        <label>
+                                            Kategoria
+                                            <input @bind="_catalogCategory" autocomplete="off" />
+                                        </label>
+                                        <button class="report-button" type="button" @onclick="SaveCatalogCategoryAsync" disabled="@_isSavingCatalogAnnotation">Zapisz kategorię</button>
+                                        <label>
+                                            Notatka
+                                            <textarea @bind="_catalogNote" rows="3"></textarea>
+                                        </label>
+                                        <button class="report-button" type="button" @onclick="SaveCatalogNoteAsync" disabled="@_isSavingCatalogAnnotation">Zapisz notatkę</button>
+                                        <label>
+                                            Nowy tag
+                                            <input @bind="_catalogTag" autocomplete="off" />
+                                        </label>
+                                        <button class="report-button" type="button" @onclick="AddCatalogTagAsync" disabled="@_isSavingCatalogAnnotation">Dodaj tag</button>
+                                    </div>
+
+                                    @if (_catalogAnnotation.Tags.Count > 0)
+                                    {
+                                        <ul class="catalog-tags" aria-label="Tagi pliku">
+                                            @foreach (var tag in _catalogAnnotation.Tags)
+                                            {
+                                                <li><span>@tag</span><button type="button" @onclick="() => RemoveCatalogTagAsync(tag)" disabled="@_isSavingCatalogAnnotation" aria-label="Usuń tag @tag">×</button></li>
+                                            }
+                                        </ul>
+                                    }
+
+                                    @if (_scanDetails is { } catalogScan)
+                                    {
+                                        <div class="catalog-relation-fields">
+                                            <label>
+                                                Powiąż z
+                                                <select @bind="_catalogRelationTarget">
+                                                    <option value="">Wybierz plik z raportu</option>
+                                                    @foreach (var file in catalogScan.LargestFiles.Where(file => !string.Equals(file.RelativePath, _selectedCatalogRelativePath, StringComparison.OrdinalIgnoreCase)))
+                                                    {
+                                                        <option value="@file.RelativePath">@file.RelativePath</option>
+                                                    }
+                                                </select>
+                                            </label>
+                                            <label>
+                                                Typ relacji
+                                                <input @bind="_catalogRelationType" autocomplete="off" />
+                                            </label>
+                                            <button class="report-button" type="button" @onclick="AddCatalogRelationAsync" disabled="@_isSavingCatalogAnnotation">Dodaj relację</button>
+                                        </div>
+                                    }
+
+                                    @if (_catalogAnnotation.Relations.Count > 0)
+                                    {
+                                        <ul class="catalog-relations" aria-label="Relacje pliku">
+                                            @foreach (var relation in _catalogAnnotation.Relations)
+                                            {
+                                                <li><code>@relation.TargetRelativePath</code><span>@relation.RelationType</span><button type="button" @onclick="() => RemoveCatalogRelationAsync(relation)" disabled="@_isSavingCatalogAnnotation" aria-label="Usuń relację do @relation.TargetRelativePath">×</button></li>
+                                            }
+                                        </ul>
+                                    }
+                                }
+                            }
+
+                            @if (_catalogAnnotationMessage is not null)
+                            {
+                                <p class="scan-message">@_catalogAnnotationMessage</p>
+                            }
+                        </section>
+                    }
+                }
+
+                @if (_reportMessage is not null)
+                {
+                    <p class="scan-message">@_reportMessage</p>
+                }
+            </section>
+        }
+
+        <section class="data-section" aria-labelledby="profiles-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">PROFILE</p>
+                    <h2 id="profiles-title">Zapisane profile</h2>
+                </div>
+                <span class="item-count">@_overview.ScanProfiles.Count</span>
+            </div>
+
+            @if (_overview.ScanProfiles.Count == 0)
+            {
+                <p class="empty-copy">Brak zapisanych profili.</p>
+            }
+            else
+            {
+                <ul class="profile-list">
+                    @foreach (var profile in _overview.ScanProfiles)
+                    {
+                        <li @key="profile.Id">
+                            <div>
+                                <h3>@profile.Name</h3>
+                                <code>@profile.RootPath</code>
+                            </div>
+                            <dl class="profile-details">
+                                <div>
+                                    <dt>Głębokość</dt>
+                                    <dd>@FormatMaximumDepth(profile.MaximumDepth)</dd>
+                                </div>
+                                <div>
+                                    <dt>Wykluczenia</dt>
+                                    <dd>@profile.ExcludedDirectoryCount</dd>
+                                </div>
+                            </dl>
+                            <button class="scan-profile-button" type="button" @onclick="() => StartProfileScanAsync(profile.Name)" disabled="@_isScanning">
+                                Skanuj profil
+                            </button>
+                        </li>
+                    }
+                </ul>
+            }
+        </section>
+
+        @if (ScanSessionRecoveryService.IsAvailable)
+        {
+            <section class="data-section" aria-labelledby="incomplete-scans-title">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">ODZYSKIWANIE</p>
+                        <h2 id="incomplete-scans-title">Niedokończone sesje</h2>
+                    </div>
+                    <span class="item-count">@_incompleteSessions.Count</span>
+                </div>
+
+                @if (_incompleteSessions.Count == 0)
+                {
+                    <p class="empty-copy">Brak sesji wymagających decyzji.</p>
+                }
+                else
+                {
+                    <ul class="incomplete-session-list">
+                        @foreach (var session in _incompleteSessions)
+                        {
+                            <li @key="session.Id">
+                                <div>
+                                    <h3>@session.RootPath</h3>
+                                    <p><time datetime="@session.StartedAtUtc.ToUniversalTime().ToString("O")">Rozpoczęto: @FormatLocalDate(session.StartedAtUtc)</time></p>
+                                </div>
+                                <dl class="incomplete-session-details">
+                                    <div>
+                                        <dt>Pliki</dt>
+                                        <dd>@session.FileCount.ToString("N0", PolishCulture)</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Rozmiar</dt>
+                                        <dd>@FormatBytes(session.TotalSizeBytes)</dd>
+                                    </div>
+                                    <div>
+                                        <dt>Błędy</dt>
+                                        <dd>@session.ErrorCount.ToString("N0", PolishCulture)</dd>
+                                    </div>
+                                </dl>
+
+                                @if (_pendingDiscardScanId == session.Id)
+                                {
+                                    <div class="discard-confirmation">
+                                        <p>Usunięte zostaną tylko częściowe dane tej sesji. Pliki na dysku nie zmienią się.</p>
+                                        <div class="action-row">
+                                            <button class="cancel-scan-button" type="button" @onclick="() => ConfirmDiscardIncompleteAsync(session.Id)" disabled="@_isDiscarding">Potwierdź odrzucenie</button>
+                                            <button class="scan-profile-button" type="button" @onclick="CancelDiscard" disabled="@_isDiscarding">Wróć</button>
+                                        </div>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <button class="scan-profile-button" type="button" @onclick="() => RequestDiscard(session.Id)" disabled="@(_isScanning || _isDiscarding)">Odrzuć sesję</button>
+                                }
+                            </li>
+                        }
+                    </ul>
+                }
+
+                @if (_recoveryMessage is not null)
+                {
+                    <p class="scan-message" aria-live="polite">@_recoveryMessage</p>
+                }
+            </section>
+        }
+
+        @if (_isScanning || _scanProgress is not null || _scanMessage is not null)
+        {
+            <section class="scan-state" aria-live="polite" aria-labelledby="scan-state-title">
+                <div>
+                    <p class="eyebrow">SKAN</p>
+                    <h2 id="scan-state-title">@GetScanStateTitle()</h2>
+                </div>
+
+                @if (_scanProgress is { } progress)
+                {
+                    <dl class="scan-metrics">
+                        <div>
+                            <dt>Pliki</dt>
+                            <dd>@progress.DiscoveredFileCount.ToString("N0", PolishCulture)</dd>
+                        </div>
+                        <div>
+                            <dt>Rozmiar</dt>
+                            <dd>@FormatBytes(progress.DiscoveredSizeBytes)</dd>
+                        </div>
+                        <div>
+                            <dt>Błędy</dt>
+                            <dd>@progress.ErrorCount.ToString("N0", PolishCulture)</dd>
+                        </div>
+                    </dl>
+                }
+
+                @if (_scanMessage is not null)
+                {
+                    <p class="scan-message">@_scanMessage</p>
+                }
+
+                @if (_isScanning)
+                {
+                    <button class="cancel-scan-button" type="button" @onclick="CancelScan">Anuluj skan</button>
+                }
+            </section>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly CultureInfo PolishCulture = CultureInfo.GetCultureInfo("pl-PL");
+
+    private WorkspaceDashboardOverview _overview = new(null, [], []);
+    private CancellationTokenSource? _scanCancellation;
+    private ScanWorkspaceProgress? _scanProgress;
+    private string? _scanMessage;
+    private ScanDetails? _scanDetails;
+    private string? _reportMessage;
+    private ScanDuplicateCandidates? _duplicateCandidates;
+    private string? _duplicateCandidatesMessage;
+    private ScanDuplicateVerificationReport? _duplicateVerification;
+    private string? _duplicateVerificationMessage;
+    private ScanFileSignatureReport? _fileSignatureReport;
+    private string? _fileSignatureMessage;
+    private ScanFolderHealthReport? _folderHealthReport;
+    private string? _folderHealthMessage;
+    private ScanRecommendationReport? _recommendationReport;
+    private string? _recommendationMessage;
+    private ScanOrganizationPreviewReport? _organizationPreviewReport;
+    private string? _organizationPreviewMessage;
+    private WorkspaceOperationPlan? _organizationOperationPlan;
+    private OperationPlanValidationResult? _organizationOperationValidation;
+    private IReadOnlyList<OperationJournalEntry> _organizationOperationJournal = [];
+    private string? _organizationOperationMessage;
+    private ScanContentTimeline? _timeline;
+    private string? _timelineMessage;
+    private ScanCatalogAnnotation? _catalogAnnotation;
+    private string? _selectedCatalogRelativePath;
+    private string? _catalogAnnotationMessage;
+    private string _catalogCategory = string.Empty;
+    private string _catalogNote = string.Empty;
+    private string _catalogTag = string.Empty;
+    private string _catalogRelationTarget = string.Empty;
+    private string _catalogRelationType = string.Empty;
+    private string _folderScanPath = string.Empty;
+    private string _catalogSearchQuery = string.Empty;
+    private string _catalogSearchCategory = string.Empty;
+    private string _catalogSearchTag = string.Empty;
+    private string _catalogSearchRelationType = string.Empty;
+    private string _catalogViewName = string.Empty;
+    private IReadOnlyList<CatalogSearchResult> _catalogSearchResults = [];
+    private IReadOnlyList<CatalogSavedView> _catalogViews = [];
+    private IReadOnlyList<IncompleteScanSessionSummary> _incompleteSessions = [];
+    private ScanComparison? _scanComparison;
+    private string _olderComparisonScanId = string.Empty;
+    private string _newerComparisonScanId = string.Empty;
+    private Guid? _pendingDiscardScanId;
+    private string? _recoveryMessage;
+    private bool _isScanning;
+    private bool _isLoadingReport;
+    private bool _isLoadingDuplicateCandidates;
+    private bool _pendingDuplicateVerification;
+    private bool _isVerifyingDuplicateCandidates;
+    private bool _isLoadingFileSignatures;
+    private bool _isLoadingFolderHealth;
+    private bool _isLoadingRecommendations;
+    private bool _isLoadingOrganizationPreview;
+    private bool _isCreatingOrganizationDraft;
+    private bool _isValidatingOrganizationDraft;
+    private bool _isUpdatingOrganizationOperation;
+    private bool _isLoadingTimeline;
+    private bool _isLoadingCatalogAnnotation;
+    private bool _isSavingCatalogAnnotation;
+    private bool _isDiscarding;
+    private bool _catalogSearchHasSearched;
+    private bool _isSearchingCatalog;
+    private bool _isComparing;
+    private string? _catalogSearchMessage;
+    private string? _catalogViewMessage;
+    private string? _comparisonMessage;
+
+    protected override void OnInitialized()
+    {
+        ReloadDashboard();
+    }
+
+    private void ReloadDashboard()
+    {
+        _overview = DashboardService.GetOverview();
+        ReloadIncompleteSessions();
+        ReloadCatalogViews();
+    }
+
+    private void ReloadIncompleteSessions()
+    {
+        _incompleteSessions = ScanSessionRecoveryService.IsAvailable
+            ? ScanSessionRecoveryService.ListIncomplete()
+            : [];
+    }
+
+    private async Task StartFolderScanAsync()
+    {
+        if (_isScanning)
+        {
+            return;
+        }
+
+        _isScanning = true;
+        _scanMessage = null;
+        _scanProgress = null;
+        _scanCancellation = new CancellationTokenSource();
+
+        var progress = new Progress<ScanWorkspaceProgress>(snapshot =>
+            _ = InvokeAsync(() =>
+            {
+                _scanProgress = snapshot;
+                StateHasChanged();
+            }));
+
+        try
+        {
+            var result = await Task.Run(() => ScanFolderWorkspaceService.Execute(
+                _folderScanPath,
+                progress: progress,
+                cancellationToken: _scanCancellation.Token));
+
+            if (!result.Access.IsAvailable)
+            {
+                _scanMessage = result.Access.Message;
+                return;
+            }
+
+            _scanMessage = result.ScanResult?.Report.Errors.Count == 0
+                ? "Skan folderu ukończony bez błędów."
+                : $"Skan folderu ukończony z błędami: {result.ScanResult?.Report.Errors.Count.ToString("N0", PolishCulture)}.";
+            ReloadDashboard();
+        }
+        catch (OperationCanceledException)
+        {
+            _scanMessage = "Skan został anulowany. Częściowa sesja nie została zapisana.";
+        }
+        catch (Exception exception) when (exception is DirectoryNotFoundException or UnauthorizedAccessException or IOException or InvalidOperationException)
+        {
+            _scanMessage = exception.Message;
+        }
+        finally
+        {
+            _scanCancellation.Dispose();
+            _scanCancellation = null;
+            _isScanning = false;
+        }
+    }
+
+    private async Task PickFolderAsync()
+    {
+        if (_isScanning)
+        {
+            return;
+        }
+
+        var result = await ScanFolderPicker.PickAsync();
+        if (result.IsSelected)
+        {
+            _folderScanPath = result.FullPath!;
+            _scanMessage = null;
+        }
+        else if (result.Status is ScanFolderPickerStatus.Expired or ScanFolderPickerStatus.Failed)
+        {
+            _scanMessage = result.Message;
+        }
+    }
+
+    private async Task ReuseLastFolderAsync()
+    {
+        if (_isScanning)
+        {
+            return;
+        }
+
+        var result = await ScanFolderPicker.ReuseLastAsync();
+        if (result.IsSelected)
+        {
+            _folderScanPath = result.FullPath!;
+            _scanMessage = null;
+        }
+        else if (result.Status is ScanFolderPickerStatus.Expired or ScanFolderPickerStatus.Failed)
+        {
+            _scanMessage = result.Message;
+        }
+    }
+
+    private async Task SearchCatalogAsync()
+    {
+        if (_isSearchingCatalog)
+        {
+            return;
+        }
+
+        _isSearchingCatalog = true;
+        _catalogSearchHasSearched = true;
+        _catalogSearchMessage = null;
+
+        try
+        {
+            _catalogSearchResults = await Task.Run(() => CatalogSearchService.Search(BuildCatalogSearchFilter()));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _catalogSearchResults = [];
+            _catalogSearchMessage = exception.Message;
+        }
+        finally
+        {
+            _isSearchingCatalog = false;
+        }
+    }
+
+    private void ClearCatalogSearch()
+    {
+        _catalogSearchQuery = string.Empty;
+        _catalogSearchCategory = string.Empty;
+        _catalogSearchTag = string.Empty;
+        _catalogSearchRelationType = string.Empty;
+        _catalogSearchResults = [];
+        _catalogSearchMessage = null;
+        _catalogViewMessage = null;
+        _catalogSearchHasSearched = false;
+    }
+
+    private void ReloadCatalogViews()
+    {
+        _catalogViews = CatalogViewService.List();
+    }
+
+    private async Task CompareScansAsync()
+    {
+        if (_isComparing)
+        {
+            return;
+        }
+
+        if (!Guid.TryParse(_olderComparisonScanId, out var olderScanId)
+            || !Guid.TryParse(_newerComparisonScanId, out var newerScanId))
+        {
+            _scanComparison = null;
+            _comparisonMessage = "Wybierz obie sesje do porównania.";
+            return;
+        }
+
+        _isComparing = true;
+        _scanComparison = null;
+        _comparisonMessage = null;
+
+        try
+        {
+            _scanComparison = await Task.Run(() => ScanComparisonService.Compare(olderScanId, newerScanId, itemLimit: 50));
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            _comparisonMessage = exception.Message;
+        }
+        finally
+        {
+            _isComparing = false;
+        }
+    }
+
+    private void SaveCatalogView()
+    {
+        try
+        {
+            CatalogViewService.Save(_catalogViewName, BuildCatalogSearchFilter());
+            _catalogViewName = string.Empty;
+            _catalogViewMessage = "Widok został zapisany.";
+            ReloadCatalogViews();
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            _catalogViewMessage = exception.Message;
+        }
+    }
+
+    private async Task ApplyCatalogViewAsync(CatalogSavedView view)
+    {
+        _catalogSearchQuery = view.Filter.Text ?? string.Empty;
+        _catalogSearchCategory = view.Filter.CategoryPath ?? string.Empty;
+        _catalogSearchTag = view.Filter.Tag ?? string.Empty;
+        _catalogSearchRelationType = view.Filter.RelationType ?? string.Empty;
+        await SearchCatalogAsync();
+    }
+
+    private void DeleteCatalogView(Guid id)
+    {
+        if (CatalogViewService.Delete(id))
+        {
+            ReloadCatalogViews();
+            _catalogViewMessage = "Widok został usunięty.";
+        }
+    }
+
+    private CatalogSearchFilter BuildCatalogSearchFilter()
+    {
+        return new CatalogSearchFilter(
+            _catalogSearchQuery,
+            _catalogSearchCategory,
+            _catalogSearchTag,
+            _catalogSearchRelationType);
+    }
+
+    private static string DescribeCatalogFilter(CatalogSearchFilter filter)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(filter.Text))
+        {
+            parts.Add($"tekst: {filter.Text}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.CategoryPath))
+        {
+            parts.Add($"kategoria: {filter.CategoryPath}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.Tag))
+        {
+            parts.Add($"tag: {filter.Tag}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(filter.RelationType))
+        {
+            parts.Add($"relacja: {filter.RelationType}");
+        }
+
+        return string.Join(" | ", parts);
+    }
+
+    private async Task StartProfileScanAsync(string profileName)
+    {
+        if (_isScanning)
+        {
+            return;
+        }
+
+        _isScanning = true;
+        _scanMessage = null;
+        _scanProgress = null;
+        _scanCancellation = new CancellationTokenSource();
+
+        var progress = new Progress<ScanWorkspaceProgress>(snapshot =>
+            _ = InvokeAsync(() =>
+            {
+                _scanProgress = snapshot;
+                StateHasChanged();
+            }));
+
+        try
+        {
+            var result = await Task.Run(
+                () => ScanProfileWorkspaceService.Execute(profileName, progress, _scanCancellation.Token));
+
+            _scanMessage = result.Report.Errors.Count == 0
+                ? "Skan ukończony bez błędów."
+                : $"Skan ukończony z błędami: {result.Report.Errors.Count.ToString("N0", PolishCulture)}.";
+            ReloadDashboard();
+        }
+        catch (OperationCanceledException)
+        {
+            _scanMessage = "Skan został anulowany. Częściowa sesja nie została zapisana.";
+        }
+        catch (Exception exception) when (exception is DirectoryNotFoundException or UnauthorizedAccessException or IOException or InvalidOperationException)
+        {
+            _scanMessage = exception.Message;
+        }
+        finally
+        {
+            _scanCancellation.Dispose();
+            _scanCancellation = null;
+            _isScanning = false;
+        }
+    }
+
+    private void CancelScan()
+    {
+        _scanMessage = "Anulowanie skanu...";
+        _scanCancellation?.Cancel();
+    }
+
+    private async Task LoadScanDetailsAsync(Guid scanId)
+    {
+        if (_isLoadingReport)
+        {
+            return;
+        }
+
+        _isLoadingReport = true;
+        _reportMessage = null;
+        _scanDetails = null;
+        _duplicateCandidates = null;
+        _duplicateCandidatesMessage = null;
+        ResetDuplicateVerification();
+        _fileSignatureReport = null;
+        _fileSignatureMessage = null;
+        _folderHealthReport = null;
+        _folderHealthMessage = null;
+        _recommendationReport = null;
+        _recommendationMessage = null;
+        _organizationPreviewReport = null;
+        _organizationPreviewMessage = null;
+        _organizationOperationPlan = null;
+        _organizationOperationValidation = null;
+        _organizationOperationJournal = [];
+        _organizationOperationMessage = null;
+        CloseCatalogAnnotation();
+
+        try
+        {
+            _scanDetails = await Task.Run(() => ScanDetailsService.GetDetails(scanId));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _reportMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingReport = false;
+        }
+    }
+
+    private void CloseScanDetails()
+    {
+        _scanDetails = null;
+        _reportMessage = null;
+        _duplicateCandidates = null;
+        _duplicateCandidatesMessage = null;
+        ResetDuplicateVerification();
+        _fileSignatureReport = null;
+        _fileSignatureMessage = null;
+        _folderHealthReport = null;
+        _folderHealthMessage = null;
+        _recommendationReport = null;
+        _recommendationMessage = null;
+        _organizationPreviewReport = null;
+        _organizationPreviewMessage = null;
+        _organizationOperationPlan = null;
+        _organizationOperationValidation = null;
+        _organizationOperationMessage = null;
+        CloseCatalogAnnotation();
+    }
+
+    private async Task LoadDuplicateCandidatesAsync()
+    {
+        if (_scanDetails is null || _isLoadingDuplicateCandidates)
+        {
+            return;
+        }
+
+        _isLoadingDuplicateCandidates = true;
+        _duplicateCandidates = null;
+        _duplicateCandidatesMessage = null;
+
+        try
+        {
+            _duplicateCandidates = await Task.Run(() => ScanDuplicateCandidatesService.GetCandidates(_scanDetails.ScanId));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _duplicateCandidatesMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingDuplicateCandidates = false;
+        }
+    }
+
+    private void RequestDuplicateVerification()
+    {
+        if (_scanDetails is not null && !_isVerifyingDuplicateCandidates)
+        {
+            _pendingDuplicateVerification = true;
+            _duplicateVerificationMessage = null;
+        }
+    }
+
+    private void CancelDuplicateVerification()
+    {
+        _pendingDuplicateVerification = false;
+    }
+
+    private async Task VerifyDuplicateCandidatesAsync()
+    {
+        if (_scanDetails is null || !_pendingDuplicateVerification || _isVerifyingDuplicateCandidates)
+        {
+            return;
+        }
+
+        _isVerifyingDuplicateCandidates = true;
+        _duplicateVerification = null;
+        _duplicateVerificationMessage = null;
+
+        try
+        {
+            _duplicateVerification = await Task.Run(() => ScanDuplicateVerificationService.Verify(_scanDetails.ScanId));
+            _pendingDuplicateVerification = false;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _duplicateVerificationMessage = exception.Message;
+        }
+        finally
+        {
+            _isVerifyingDuplicateCandidates = false;
+        }
+    }
+
+    private void ResetDuplicateVerification()
+    {
+        _duplicateVerification = null;
+        _duplicateVerificationMessage = null;
+        _pendingDuplicateVerification = false;
+        _isVerifyingDuplicateCandidates = false;
+    }
+
+    private async Task LoadFileSignaturesAsync()
+    {
+        if (_scanDetails is null || _isLoadingFileSignatures)
+        {
+            return;
+        }
+
+        _isLoadingFileSignatures = true;
+        _fileSignatureReport = null;
+        _fileSignatureMessage = null;
+
+        try
+        {
+            _fileSignatureReport = await Task.Run(() => ScanFileSignatureService.GetReport(_scanDetails.ScanId));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _fileSignatureMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingFileSignatures = false;
+        }
+    }
+
+    private async Task LoadFolderHealthAsync()
+    {
+        if (_scanDetails is null || _isLoadingFolderHealth)
+        {
+            return;
+        }
+
+        _isLoadingFolderHealth = true;
+        _folderHealthReport = null;
+        _folderHealthMessage = null;
+
+        try
+        {
+            _folderHealthReport = await Task.Run(() => ScanFolderHealthService.GetReport(_scanDetails.ScanId));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _folderHealthMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingFolderHealth = false;
+        }
+    }
+
+    private async Task LoadRecommendationsAsync()
+    {
+        if (_scanDetails is null || _isLoadingRecommendations)
+        {
+            return;
+        }
+
+        _isLoadingRecommendations = true;
+        _recommendationReport = null;
+        _recommendationMessage = null;
+
+        try
+        {
+            _recommendationReport = await Task.Run(() => ScanRecommendationService.GetReport(_scanDetails.ScanId));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _recommendationMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingRecommendations = false;
+        }
+    }
+
+    private async Task LoadOrganizationPreviewAsync()
+    {
+        if (_scanDetails is null || _isLoadingOrganizationPreview)
+        {
+            return;
+        }
+
+        _isLoadingOrganizationPreview = true;
+        _organizationPreviewReport = null;
+        _organizationPreviewMessage = null;
+
+        try
+        {
+            _organizationPreviewReport = await Task.Run(() => ScanOrganizationPreviewService.GetPreview(_scanDetails.ScanId));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _organizationPreviewMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingOrganizationPreview = false;
+        }
+    }
+
+    private async Task CreateOrganizationDraftAsync(OrganizationPlanPreviewItem item)
+    {
+        if (_scanDetails is null || _isCreatingOrganizationDraft)
+        {
+            return;
+        }
+
+        _isCreatingOrganizationDraft = true;
+        _organizationOperationPlan = null;
+        _organizationOperationValidation = null;
+        _organizationOperationMessage = null;
+
+        try
+        {
+            _organizationOperationPlan = await Task.Run(() => ScanOrganizationOperationService.CreateDraft(
+                _scanDetails.ScanId,
+                item.SourceRelativePath,
+                item.DestinationRelativePath));
+            _organizationOperationJournal = ScanOrganizationOperationService.GetJournal(_organizationOperationPlan.Id);
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            _organizationOperationMessage = exception.Message;
+        }
+        finally
+        {
+            _isCreatingOrganizationDraft = false;
+        }
+    }
+
+    private async Task ValidateOrganizationDraftAsync()
+    {
+        if (_organizationOperationPlan is null || _isValidatingOrganizationDraft)
+        {
+            return;
+        }
+
+        _isValidatingOrganizationDraft = true;
+        _isUpdatingOrganizationOperation = true;
+        _organizationOperationValidation = null;
+        _organizationOperationMessage = null;
+
+        try
+        {
+            _organizationOperationValidation = await Task.Run(() => ScanOrganizationOperationService.ValidateDraft(_organizationOperationPlan.Id));
+            _organizationOperationPlan = ScanOrganizationOperationService.GetPlan(_organizationOperationPlan.Id);
+            _organizationOperationJournal = ScanOrganizationOperationService.GetJournal(_organizationOperationPlan!.Id);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
+        {
+            _organizationOperationMessage = exception.Message;
+        }
+        finally
+        {
+            _isValidatingOrganizationDraft = false;
+            _isUpdatingOrganizationOperation = false;
+        }
+    }
+
+    private async Task ApproveOrganizationDraftAsync()
+    {
+        await UpdateOrganizationOperationAsync(
+            planId => ScanOrganizationOperationService.ApproveDraft(planId));
+    }
+
+    private async Task ExecuteOrganizationDraftAsync()
+    {
+        await UpdateOrganizationOperationAsync(
+            planId => ScanOrganizationOperationService.ExecuteDraft(planId));
+    }
+
+    private async Task UndoOrganizationOperationAsync()
+    {
+        await UpdateOrganizationOperationAsync(
+            planId => ScanOrganizationOperationService.UndoCompletedOperation(planId));
+    }
+
+    private async Task UpdateOrganizationOperationAsync(Func<Guid, WorkspaceOperationPlan> operation)
+    {
+        if (_organizationOperationPlan is null || _isUpdatingOrganizationOperation)
+        {
+            return;
+        }
+
+        _isUpdatingOrganizationOperation = true;
+        _organizationOperationMessage = null;
+
+        try
+        {
+            var planId = _organizationOperationPlan.Id;
+            _organizationOperationPlan = await Task.Run(() => operation(planId));
+            _organizationOperationJournal = ScanOrganizationOperationService.GetJournal(planId);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or KeyNotFoundException)
+        {
+            _organizationOperationMessage = exception.Message;
+            var planId = _organizationOperationPlan.Id;
+            _organizationOperationPlan = ScanOrganizationOperationService.GetPlan(planId);
+            _organizationOperationJournal = ScanOrganizationOperationService.GetJournal(planId);
+        }
+        finally
+        {
+            _isUpdatingOrganizationOperation = false;
+        }
+    }
+
+    private async Task LoadTimelineAsync()
+    {
+        if (_scanDetails is null || _isLoadingTimeline) return;
+        _isLoadingTimeline = true;
+        _timeline = null;
+        _timelineMessage = null;
+        try { _timeline = await Task.Run(() => ScanContentTimelineService.GetTimeline(_scanDetails.ScanId)); }
+        catch (InvalidOperationException exception) { _timelineMessage = exception.Message; }
+        finally { _isLoadingTimeline = false; }
+    }
+
+    private async Task OpenCatalogAnnotationAsync(string relativePath)
+    {
+        if (_scanDetails is null || _isLoadingCatalogAnnotation)
+        {
+            return;
+        }
+
+        _isLoadingCatalogAnnotation = true;
+        _selectedCatalogRelativePath = relativePath;
+        _catalogAnnotation = null;
+        _catalogAnnotationMessage = null;
+
+        try
+        {
+            _catalogAnnotation = await Task.Run(() => ScanCatalogAnnotationService.GetAnnotation(_scanDetails.ScanId, relativePath));
+            _catalogCategory = _catalogAnnotation.CategoryPath ?? string.Empty;
+            _catalogNote = _catalogAnnotation.Note ?? string.Empty;
+            _catalogTag = string.Empty;
+        }
+        catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException)
+        {
+            _catalogAnnotationMessage = exception.Message;
+        }
+        finally
+        {
+            _isLoadingCatalogAnnotation = false;
+        }
+    }
+
+    private async Task SaveCatalogCategoryAsync()
+    {
+        if (!CanEditCatalogAnnotation())
+        {
+            return;
+        }
+
+        await SaveCatalogAnnotationAsync(relativePath => string.IsNullOrWhiteSpace(_catalogCategory)
+            ? ScanCatalogAnnotationService.ClearCategory(_scanDetails!.ScanId, relativePath)
+            : ScanCatalogAnnotationService.SetCategory(_scanDetails!.ScanId, relativePath, _catalogCategory));
+    }
+
+    private async Task SaveCatalogNoteAsync()
+    {
+        if (!CanEditCatalogAnnotation())
+        {
+            return;
+        }
+
+        await SaveCatalogAnnotationAsync(relativePath =>
+            ScanCatalogAnnotationService.SetNote(_scanDetails!.ScanId, relativePath, _catalogNote));
+    }
+
+    private async Task AddCatalogTagAsync()
+    {
+        if (!CanEditCatalogAnnotation() || string.IsNullOrWhiteSpace(_catalogTag))
+        {
+            return;
+        }
+
+        await SaveCatalogAnnotationAsync(relativePath =>
+            ScanCatalogAnnotationService.AddTag(_scanDetails!.ScanId, relativePath, _catalogTag));
+        if (_catalogAnnotationMessage is null)
+        {
+            _catalogTag = string.Empty;
+        }
+    }
+
+    private async Task RemoveCatalogTagAsync(string tag)
+    {
+        if (!CanEditCatalogAnnotation())
+        {
+            return;
+        }
+
+        await SaveCatalogAnnotationAsync(relativePath =>
+            ScanCatalogAnnotationService.RemoveTag(_scanDetails!.ScanId, relativePath, tag));
+    }
+
+    private async Task AddCatalogRelationAsync()
+    {
+        if (!CanEditCatalogAnnotation()
+            || string.IsNullOrWhiteSpace(_catalogRelationTarget)
+            || string.IsNullOrWhiteSpace(_catalogRelationType))
+        {
+            return;
+        }
+
+        await SaveCatalogAnnotationAsync(relativePath =>
+            ScanCatalogAnnotationService.AddRelation(
+                _scanDetails!.ScanId,
+                relativePath,
+                _catalogRelationTarget,
+                _catalogRelationType));
+
+        if (_catalogAnnotationMessage is null)
+        {
+            _catalogRelationTarget = string.Empty;
+            _catalogRelationType = string.Empty;
+        }
+    }
+
+    private async Task RemoveCatalogRelationAsync(ScanCatalogRelation relation)
+    {
+        if (!CanEditCatalogAnnotation())
+        {
+            return;
+        }
+
+        await SaveCatalogAnnotationAsync(relativePath =>
+            ScanCatalogAnnotationService.RemoveRelation(
+                _scanDetails!.ScanId,
+                relativePath,
+                relation.TargetRelativePath,
+                relation.RelationType));
+    }
+
+    private bool CanEditCatalogAnnotation()
+    {
+        return _scanDetails is not null
+            && _selectedCatalogRelativePath is not null
+            && !_isSavingCatalogAnnotation;
+    }
+
+    private async Task SaveCatalogAnnotationAsync(Func<string, ScanCatalogAnnotation> save)
+    {
+        if (_selectedCatalogRelativePath is null)
+        {
+            return;
+        }
+
+        _isSavingCatalogAnnotation = true;
+        _catalogAnnotationMessage = null;
+
+        try
+        {
+            _catalogAnnotation = await Task.Run(() => save(_selectedCatalogRelativePath));
+            _catalogCategory = _catalogAnnotation.CategoryPath ?? string.Empty;
+            _catalogNote = _catalogAnnotation.Note ?? string.Empty;
+        }
+        catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException)
+        {
+            _catalogAnnotationMessage = exception.Message;
+        }
+        finally
+        {
+            _isSavingCatalogAnnotation = false;
+        }
+    }
+
+    private void CloseCatalogAnnotation()
+    {
+        _catalogAnnotation = null;
+        _selectedCatalogRelativePath = null;
+        _catalogAnnotationMessage = null;
+        _catalogCategory = string.Empty;
+        _catalogNote = string.Empty;
+        _catalogTag = string.Empty;
+        _catalogRelationTarget = string.Empty;
+        _catalogRelationType = string.Empty;
+    }
+
+    private void RequestDiscard(Guid scanId)
+    {
+        _pendingDiscardScanId = scanId;
+        _recoveryMessage = null;
+    }
+
+    private void CancelDiscard()
+    {
+        _pendingDiscardScanId = null;
+    }
+
+    private async Task ConfirmDiscardIncompleteAsync(Guid scanId)
+    {
+        if (_pendingDiscardScanId != scanId || _isDiscarding)
+        {
+            return;
+        }
+
+        _isDiscarding = true;
+
+        try
+        {
+            var wasDiscarded = await Task.Run(() => ScanSessionRecoveryService.DiscardIncomplete(scanId));
+            _recoveryMessage = wasDiscarded
+                ? "Niedokończona sesja została odrzucona. Pliki na dysku nie zostały zmienione."
+                : "Wybrana sesja nie jest już dostępna do odrzucenia.";
+            _pendingDiscardScanId = null;
+            ReloadIncompleteSessions();
+        }
+        finally
+        {
+            _isDiscarding = false;
+        }
+    }
+
+    private string GetScanStateTitle()
+    {
+        return _isScanning ? "Skanowanie w toku" : "Ostatni wynik skanu";
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        var value = (double)bytes;
+        var unitIndex = 0;
+
+        while (value >= 1_024 && unitIndex < units.Length - 1)
+        {
+            value /= 1_024;
+            unitIndex++;
+        }
+
+        return $"{value:0.#} {units[unitIndex]}";
+    }
+
+    private static string FormatLocalDate(DateTime utcDateTime)
+    {
+        return utcDateTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm", PolishCulture);
+    }
+
+    private static string FormatRecommendationStatus(AnalysisRecommendationStatus status)
+    {
+        return status switch
+        {
+            AnalysisRecommendationStatus.New => "nowa",
+            AnalysisRecommendationStatus.Accepted => "zaakceptowana",
+            AnalysisRecommendationStatus.Rejected => "odrzucona",
+            AnalysisRecommendationStatus.Deferred => "odłożona",
+            _ => status.ToString()
+        };
+    }
+
+    private static string FormatMaximumDepth(int? maximumDepth)
+    {
+        return maximumDepth is null ? "Bez limitu" : maximumDepth.Value.ToString(PolishCulture);
+    }
+
+    private static string GetScanStatusClass(WorkspaceDashboardScan scan)
+    {
+        return scan.ErrorCount == 0 ? "status status--ready" : "status status--warning";
+    }
+
+    private static string GetScanStatusText(WorkspaceDashboardScan scan)
+    {
+        return scan.ErrorCount == 0
+            ? "Bez błędów"
+            : $"Błędy: {scan.ErrorCount.ToString("N0", PolishCulture)}";
+    }
+}
