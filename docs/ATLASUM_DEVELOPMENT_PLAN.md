@@ -214,6 +214,66 @@ Kryterium zakończenia:
 - niedostępny plik nie kończy całego widoku błędem,
 - miniatury nie powodują niekontrolowanego wzrostu pamięci.
 
+### Osobny tor Vault V2-V5
+
+Vault pozostaje opcjonalnym modułem późniejszym od podstawowego przepływu produktu. Każdą bramkę realizować osobno i nie rozpoczynać kolejnej bez zatwierdzenia kryterium poprzedniej.
+
+#### Vault V2 - stabilizacja podstawy
+
+- dokończyć smoke testy hostów, porównanie sesji, zapisane widoki i odzyskiwanie katalogu,
+- usunąć znane błędy oraz ostrzeżenia podatnych bezpośrednich zależności,
+- udokumentować granice danych i fakt, że podstawowy Atlasum nie otrzymuje haseł ani kluczy Vault,
+- nie tworzyć jeszcze implementacji kryptograficznej.
+
+Prompt dla AI:
+
+```text
+Zrealizuj wyłącznie jedną wskazaną lukę Vault V2. Nie dodawaj projektu Vault ani kryptografii. Sprawdź aktualny kod, dodaj najwęższy test, build oraz regresję adekwatną do zakresu.
+```
+
+#### Vault V3 - projekt bezpieczeństwa
+
+- przygotować model zagrożeń, lifecycle klucza i semantykę odzyskiwania,
+- wybrać dojrzałą bibliotekę po sprawdzeniu licencji, utrzymania i wsparcia dla platform,
+- zdefiniować wersjonowany format, stany modułu i ścieżki awarii,
+- przygotować syntetyczne dane testowe i przeprowadzić przegląd bezpieczeństwa.
+
+Prompt dla AI:
+
+```text
+Tryb PLAN ONLY. Zaprojektuj dokładnie jedną decyzję z Vault V3 na podstawie obecnego kodu. Nie edytuj plików, nie wybieraj własnej kryptografii i wskaż fakty, założenia, failure paths oraz test rozstrzygający.
+```
+
+#### Vault V4 - lokalny Vault MVP
+
+- utworzyć `Atlasum.Vault` i jego osobne testy,
+- zaimplementować `Create`, `Open`, `Read`, `Write`, `VerifyIntegrity`, `Lock` i backup,
+- działać wyłącznie na danych syntetycznych,
+- zachować atomowość zapisu, wykrywanie uszkodzeń i jawną obsługę złego hasła,
+- udowodnić, że podstawowy Atlasum działa bez modułu Vault.
+
+Prompt dla AI:
+
+```text
+Zrealizuj jeden vertical slice Vault V4 wskazany przez użytkownika. Najpierw potwierdź, że Vault V3 ma wymagane decyzje. Użyj wybranej biblioteki, nie implementuj kryptografii, dodaj test awaryjny i przejdź najwęższą walidację.
+```
+
+#### Vault V5 - integracja z Atlasum
+
+- dodać adapter infrastruktury i ograniczony kontrakt odblokowanej zawartości,
+- nie przekazywać do UI haseł, kluczy ani ścieżki wewnętrznej,
+- zapewnić ponowne blokowanie i poprawne zachowanie po zamknięciu hosta,
+- zweryfikować, że awaria Vault nie blokuje podstawowego katalogu,
+- wykonać niezależny przegląd bezpieczeństwa przed użyciem danych rzeczywistych.
+
+Prompt dla AI:
+
+```text
+Zrealizuj jeden wskazany kontrakt integracji Vault V5. Nie przenoś logiki kryptograficznej do Application ani Presentation. Dodaj test failure path, build i regresję warstw objętych zmianą.
+```
+
+Szczegółowe kryteria i zakres wersji znajdują się w [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md).
+
 ## 4. Plan AI jako osobny tor eksperymentalny
 
 AI nie powinno być pierwszym krokiem produkcyjnym. Można jednak wcześniej przygotować niezależny benchmark, bez podłączania modeli do operacji na plikach.
@@ -341,5 +401,7 @@ Na tym etapie nie planować jako głównego zakresu:
 8. Przygotować wydajność i kolejkę zadań.
 9. Zbudować niezależny benchmark modeli AI.
 10. Dopiero po wynikach benchmarku integrować wybrany model.
+
+Po zakończeniu podstawowej roadmapy można rozpocząć kolejno Vault V2, V3, V4 i V5. Nie należy łączyć implementacji Vault z inną bramką produktu.
 
 Po każdym punkcie należy wykonać najwęższy test, następnie build i regresję adekwatną do zakresu. Nie rozpoczynać kolejnego dużego slice'a, jeśli poprzedni nie ma działającego przepływu od kontraktu do UI i testu.

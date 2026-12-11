@@ -699,21 +699,106 @@ Zakres:
 
 Kryterium zakończenia: wspólny scenariusz katalogowania działa zgodnie na Windows, Androidzie i lokalnym Web UI; różnice platformowe są udokumentowane oraz ograniczone do adapterów.
 
-### Etap 6 - Vault jako osobny projekt bezpieczeństwa
+### Etap 6 - Vault jako osobny moduł bezpieczeństwa
 
-Cel: zbadać prywatny vault inspirowany wygodą Cryptomatora bez ryzykowania rzeczywistych danych użytkownika.
+Cel: przygotować opcjonalny `Atlasum.Vault` jako osobny moduł w tym samym solution i repozytorium, bez uzależniania od niego podstawowego Atlasum. Moduł odpowiada za poufność oraz kontrolę dostępu; Atlasum nadal odpowiada za katalog, analizy, backup i bezpieczne operacje.
 
-Zakres początkowy:
+Praca jest podzielona na bramki V2-V5. AI lub człowiek może realizować tylko jedną bramkę naraz i nie może przejść dalej bez spełnienia jej kryterium zakończenia.
 
-- model zagrożeń, format danych testowych, lifecycle klucza i scenariusze awarii przed implementacją UI,
-- wyłącznie sprawdzone prymitywy kryptograficzne z platformy .NET; bez własnych algorytmów kryptograficznych,
-- odseparowany kontrakt odblokowanego strumienia dla przyszłego podglądu mediów,
-- testy odporności na przerwany zapis, błędne hasło i uszkodzone metadane,
-- brak deklaracji gotowości produkcyjnej bez niezależnego przeglądu bezpieczeństwa.
+#### Vault V2 - stabilizacja granicy produktu
 
-Ten etap nie obejmuje telefonu, serwera, automatycznej synchronizacji ani parowania urządzeń. Jego zadaniem jest najpierw stworzyć i zweryfikować bezpieczny fundament dla danych jednego urządzenia.
+Cel: zakończyć podstawę, na której Vault może zostać dodany bez refaktoryzacji istniejących funkcji.
 
-Do czasu osiągnięcia tych kryteriów wrażliwe dane powinny pozostawać pod ochroną BitLockera lub Cryptomatora, a Atlasum może katalogować tylko dane z jawnie odblokowanej lokalizacji.
+Zakres:
+
+- domknąć ręczne smoke testy Web, Windows i Androida,
+- domknąć zapisane widoki i porównanie sesji,
+- usunąć znane błędy oraz ostrzeżenia podatności w bezpośrednich zależnościach,
+- zweryfikować backup, odzyskiwanie katalogu i brak modyfikacji plików przez read-only skany,
+- opisać kontrakt granicy `Vault`: podstawowy Atlasum nie otrzymuje haseł ani kluczy,
+- nie tworzyć jeszcze kodu szyfrującego.
+
+Kryterium przejścia:
+
+- regresja i build całego solution przechodzą,
+- ręczny scenariusz podstawowy przechodzi na wspieranych hostach,
+- granice danych Atlasum/Vault są udokumentowane,
+- decyzja o rozpoczęciu Vault zawiera zatwierdzony model właścicieli danych i kierunek odzyskiwania.
+
+#### Vault V3 - projekt bezpieczeństwa
+
+Cel: zaprojektować Vault przed zapisaniem pierwszego produkcyjnego bajtu zaszyfrowanych danych.
+
+Zakres:
+
+- model zagrożeń obejmujący przejęcie urządzenia, utratę hasła, kradzież tokenu odzyskiwania, przerwany zapis i uszkodzenie vaulta,
+- lifecycle klucza: utworzenie, odblokowanie, rotacja, blokowanie i odzyskanie,
+- wybór profesjonalnej, utrzymywanej biblioteki lub sprawdzonego mechanizmu .NET zamiast własnej kryptografii,
+- wersjonowany format metadanych i plan kompatybilności,
+- definicja stanów `Closed`, `Open`, `Locked`, `Corrupted` i `Unavailable`,
+- syntetyczny zestaw plików oraz testy graniczne i awaryjne,
+- niezależny przegląd projektu.
+
+Po tej bramce dozwolony jest spike techniczny na danych syntetycznych. Nie jest dozwolone przechowywanie prawdziwych, wrażliwych danych.
+
+Kryterium przejścia:
+
+- istnieje udokumentowany model zagrożeń i ścieżki awarii,
+- odzyskanie danych po utracie hasła lub klucza ma świadomie wybraną semantykę,
+- format i biblioteka mają wersję oraz plan aktualizacji,
+- przegląd bezpieczeństwa nie wykazał otwartej blokady o wysokim ryzyku.
+
+#### Vault V4 - lokalny Vault MVP
+
+Cel: utworzyć minimalny, testowalny vault pojedynczego urządzenia bez UI integrującego katalog.
+
+Minimalny kontrakt:
+
+```text
+Open -> Read / Write / VerifyIntegrity -> Lock
+Create -> GetStatus -> Backup
+```
+
+Zakres:
+
+- projekt `Atlasum.Vault` z własnymi testami,
+- tworzenie, odczyt, zapis, blokowanie i ponowne odblokowanie,
+- szyfrowanie całego pliku lub kontrolowanego zakresu przez zatwierdzoną bibliotekę,
+- atomowy i weryfikowalny zapis bez automatycznego usuwania oryginału,
+- wykrywanie uszkodzenia i nieprawidłowego hasła,
+- backup vaulta jako zaszyfrowanego artefaktu,
+- zerowanie lub możliwie krótki czas życia jawnych sekretów w pamięci,
+- brak prawdziwych danych użytkownika w testach i artefaktach.
+
+Kryterium przejścia:
+
+- testy jednostkowe i integracyjne przechodzą na danych syntetycznych,
+- przerwany zapis nie pozostawia cicho uszkodzonego aktywnego vaulta,
+- złe hasło i uszkodzone metadane dają jawny wynik błędu,
+- podstawowy Atlasum działa identycznie przy wyłączonym `Atlasum.Vault`.
+
+#### Vault V5 - kontrolowana integracja z Atlasum
+
+Cel: udostępnić odblokowane dane Vault wyłącznie przez jawny, ograniczony kontrakt prezentacji.
+
+Zakres:
+
+- adapter w `Atlasum.Infrastructure` bez przenoszenia logiki kryptograficznej poza `Atlasum.Vault`,
+- katalogowanie i podgląd tylko po jawnym odblokowaniu,
+- kontrolowany strumień do przeglądu mediów zamiast przekazywania ścieżki i hasła do UI,
+- automatyczne ponowne blokowanie zgodnie z polityką sesji,
+- bezpieczeństwo przy błędzie pośredniego procesu i zamknięciu hosta,
+- testy, że `Atlasum.Application`, `Presentation`, Web i MAUI nie otrzymują materiału klucza,
+- niezależny przegląd integracji przed użyciem prawdziwych danych.
+
+Kryterium przejścia:
+
+- użytkownik może odblokować vault, przeglądać dozwoloną zawartość i ponownie go zablokować,
+- wyłączenie, awaria albo brak Vault nie blokuje skanowania i katalogu zwykłych plików,
+- nie istnieje bezpośrednie połączenie tabel katalogowych z wewnętrznym formatem Vault,
+- audytowalne logi nie zawierają haseł, kluczy, jawnych nazw z wrażliwych obiektów ani zawartości.
+
+Do czasu przejścia V5 wrażliwe dane powinny pozostawać pod ochroną BitLockera lub innego dojrzałego narzędzia, takiego jak Cryptomator. Ten program nie obejmuje telefonu, serwera, automatycznej synchronizacji ani parowania urządzeń.
 
 ### Etap 7 - opcjonalne analizatory i automatyzacja
 
@@ -728,11 +813,11 @@ Możliwe kierunki:
 - walidacja każdego wyniku AI w `Atlasum.Core`, z wersją modelu, polityki i źródłem rekomendacji,
 - lokalne modele AI jako opcjonalni analizatorzy, nigdy jako właściciel reguł organizacji.
 
-### Etap 8 - końcowy, osobny program: szyfrowana synchronizacja urządzeń
+### Etap 8 - Vault V6, końcowy i osobny program: szyfrowana synchronizacja urządzeń
 
 Cel: umożliwić użytkownikowi dobrowolną synchronizację danych z wybranego folderu telefonu do własnego komputera lub własnego serwera, przy zachowaniu szyfrowania end-to-end (E2EE). E2EE oznacza tutaj, że zwykły serwer transportowy i magazyn danych nie otrzymują ani jawnej treści plików, ani kluczy pozwalających je odszyfrować.
 
-Warunek rozpoczęcia: `Atlasum.Vault` musi przejść niezależny przegląd bezpieczeństwa, a osobna decyzja architektoniczna musi zatwierdzić model zagrożeń. Ten etap zakłada istnienie mobilnego hosta `Atlasum.Maui`, ale nie rozpoczyna teraz implementacji synchronizacji, hostingu ani usługi serwerowej.
+Warunek rozpoczęcia: bramka Vault V5 musi zostać ukończona, `Atlasum.Vault` musi przejść niezależny przegląd bezpieczeństwa, a osobna decyzja architektoniczna musi zatwierdzić model zagrożeń. Ten etap zakłada istnienie mobilnego hosta `Atlasum.Maui`, ale nie rozpoczyna teraz implementacji synchronizacji, hostingu ani usługi serwerowej.
 
 Zakres projektowania przed pierwszym kodem produkcyjnym:
 
