@@ -534,6 +534,7 @@ src/
   Atlasum.Web.Tests/       # testy hosta webowego po ich uzasadnieniu
   Atlasum.Maui/            # natywny host produktu: Windows i Android najpierw
   Atlasum.Vault/           # późniejszy, oddzielny moduł bezpieczeństwa
+  Atlasum.SecureStorage/  # późniejszy program magazynu zaszyfrowanych obiektów
 tests/
   Atlasum.Core.Tests/
   Atlasum.IntegrationTests/
@@ -840,6 +841,29 @@ Poza zakresem teraz:
 - deklaracja, że rozwiązanie jest gotowe do ochrony danych produkcyjnych.
 
 Kryterium zakończenia: użytkownik świadomie paruje urządzenia, może cofnąć ich zaufanie, a dane pozostają możliwe do odszyfrowania wyłącznie na aktualnie zatwierdzonych urządzeniach; transfer pozostaje odporny na przerwanie i nie prowadzi do cichej utraty oryginałów.
+
+### Etap 9 - SecureStorage jako oddzielne rozszerzenie magazynu
+
+Cel: wykorzystać chmurę, na przykład Google Drive, jako dodatkową pojemność dla zaszyfrowanych obiektów Atlasum, bez przekazywania dostawcy haseł, kluczy, treści, nazw ani manifestu.
+
+Status: propozycja kolejnego programu po Vault V6. Etap nie zastępuje ani nie przyspiesza Vault V2-V6. Spike 20-50 godzin może powstać dopiero w ramach zatwierdzonego projektu bezpieczeństwa Vault V3 i wyłącznie na danych syntetycznych.
+
+Warunek rozpoczęcia: Vault V5 działa w kontrolowanym zakresie, Vault V6 przeszedł niezależny przegląd, a semantyka parowania, cofania zaufania, wersji i odzyskiwania jest zatwierdzona.
+
+Kolejne bramki:
+
+1. `SS0` - spike formatu, modelu zagrożeń i testów awarii na danych syntetycznych.
+2. `SS1` - wersjonowany lokalny magazyn z ramkami 4 MiB i większymi pakietami transportowymi.
+3. `SS2` - prywatny obszar roboczy, pobieranie na żądanie i bezpieczna edycja.
+4. `SS3` - adapter Google Drive przyjmujący wyłącznie szyfrogramy, z wznowieniem i atomową publikacją wersji.
+5. `SS4` - niezależne vaulty podrzędne, na przykład medyczny lub urzędowy.
+6. `SS5` - wielourządzeniowe wersje, konflikty, dodawanie urządzeń i cofanie zaufania.
+7. `SS6` - drugi zaszyfrowany backup, naprawa i migracja między dostawcami.
+8. `SS7` - opcjonalny wirtualny dysk dopiero po pomiarze realnej potrzeby.
+
+Poza zakresem MVP pozostają wirtualny dysk, publiczny backend, konta użytkowników, automatyczne usuwanie oryginałów, jawne miniatury oraz deklaracja gotowości po samym spike'ie. Kompletna decyzja znajduje się w [SECURE_STORAGE_ROADMAP.md](SECURE_STORAGE_ROADMAP.md).
+
+Kryterium zakończenia programu: użytkownik może utworzyć, odtworzyć i edytować dane na zaufanym urządzeniu po odblokowaniu hasłem, dostawca posiada wyłącznie szyfrogramy i niejawne identyfikatory, przerwany transfer zachowuje poprzednią wersję, a konflikt wielu urządzeń nie prowadzi do cichej utraty zmian. Gotowość do prawdziwych danych wymaga niezależnego przeglądu bezpieczeństwa i drugiej kopii zaszyfrowanego backupu.
 
 ## 8. Kierunki po pełnej roadmapie
 

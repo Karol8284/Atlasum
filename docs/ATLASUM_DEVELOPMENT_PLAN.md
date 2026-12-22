@@ -272,6 +272,19 @@ Prompt dla AI:
 Zrealizuj jeden wskazany kontrakt integracji Vault V5. Nie przenoś logiki kryptograficznej do Application ani Presentation. Dodaj test failure path, build i regresję warstw objętych zmianą.
 ```
 
+#### SecureStorage - oddzielny tor po Vault V6
+
+Zaszyfrowana przestrzeń w chmurze jest kolejnym programem, a nie alternatywą ani skrótem dla Vault V2-V6. Nie należy tworzyć adaptera Google Drive, gdy lokalny Vault, integracja V5, parowanie, cofnięcie zaufania i odzyskiwanie V6 nie są ukończone.
+
+- spike `SS0` może sprawdzić format i failure paths wyłącznie na danych syntetycznych,
+- do czasu zatwierdzenia Vault V3 spike nie może przechowywać prawdziwych danych,
+- kryptografię i manifest kontroluje `Atlasum.Vault`,
+- wersje i transfer kontroluje `Atlasum.SecureSync`,
+- Google Drive widzi wyłącznie zaszyfrowane obiekty i niejawne identyfikatory,
+- bramki `SS1-SS7` są osobnymi etapami, opisanymi w [SECURE_STORAGE_ROADMAP.md](SECURE_STORAGE_ROADMAP.md).
+
+Plan 20-50 godzin może dostarczyć lokalny spike oraz, po osobnym zatwierdzeniu, sondę transportu Drive. Sonda nie jest wdrożeniem bramki SS3. Nie może w tym czasie objąć produkcyjnego odzyskiwania wielu urządzeń, wirtualnego dysku, pełnego zakresu 5 TB ani deklaracji bezpieczeństwa dla danych rzeczywistych.
+
 Szczegółowe kryteria i zakres wersji znajdują się w [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md).
 
 ## 4. Plan AI jako osobny tor eksperymentalny
@@ -376,6 +389,18 @@ Synchronizacja urządzeń jest ostatnim osobnym programem. Warunki rozpoczęcia:
 - integralność fragmentów,
 - brak automatycznego usuwania oryginału.
 
+### SecureStorage
+
+Program SecureStorage rozpoczyna się dopiero po zatwierdzonej synchronizacji:
+
+- Google Drive pozostaje niezaufanym magazynem zaszyfrowanych obiektów,
+- nazwy, treści, manifest, miniatury i klucze nie opuszczają urządzenia w jawnej postaci,
+- fragment 4 MiB jest jednostką integralności, a większy pakiet transportowy ogranicza liczbę obiektów,
+- vault medyczny lub urzędowy używa niezależnego hasła i klucza,
+- przerwanie zapisu zachowuje poprzednią wersję,
+- konflikt dwóch urządzeń tworzy wersję konfliktową zamiast cichego nadpisania,
+- drugi zaszyfrowany magazyn poprzedza przejście na prawdziwe dane.
+
 ## 6. Rzeczy celowo odłożone
 
 Na tym etapie nie planować jako głównego zakresu:
@@ -402,6 +427,6 @@ Na tym etapie nie planować jako głównego zakresu:
 9. Zbudować niezależny benchmark modeli AI.
 10. Dopiero po wynikach benchmarku integrować wybrany model.
 
-Po zakończeniu podstawowej roadmapy można rozpocząć kolejno Vault V2, V3, V4 i V5. Nie należy łączyć implementacji Vault z inną bramką produktu.
+Po zakończeniu podstawowej roadmapy można rozpocząć kolejno Vault V2, V3, V4, V5 i V6. SecureStorage rozpoczyna się później jako osobny program `SS0-SS7`. Nie należy łączyć implementacji Vault, synchronizacji ani adaptera chmury z inną bramką produktu.
 
 Po każdym punkcie należy wykonać najwęższy test, następnie build i regresję adekwatną do zakresu. Nie rozpoczynać kolejnego dużego slice'a, jeśli poprzedni nie ma działającego przepływu od kontraktu do UI i testu.
