@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[4-9]*"
+      - "v[1-9][0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing v4-or-later tag to publish
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  preflight:
+    name: Validate product release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify major version
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v([4-9]|[1-9][0-9]+)(\.|$) ]]; then
+            echo "Product artifacts are enabled for v4 and later. V1-V3 are not assigned a Vault/Maui runtime implementation."
+            exit 1
+          fi
+
+  web-console:
+    name: Publish Web and Console
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish Linux x64 hosts
+        run: |
+          dotnet publish src/Atlasum.Web/Atlasum.Web.csproj \
+            -c Release \
+            -r linux-x64 \
+            --self-contained false \
+            -o dist/atlasum-web
+          dotnet publish src/Atlasum.Console/Atlasum.Console.csproj \
+            -c Release \
+            -r linux-x64 \
+            --self-contained false \
+            -o dist/atlasum-console
+          tar -czf atlasum-web-${RELEASE_TAG}-linux-x64.tar.gz -C dist/atlasum-web .
+          tar -czf atlasum-console-${RELEASE_TAG}-linux-x64.tar.gz -C dist/atlasum-console .
+
+      - name: Upload host archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web-console
+          path: |
+            atlasum-web-*.tar.gz
+            atlasum-console-*.tar.gz
+
+  maui-android:
+    name: Publish Android
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install MAUI Android workload
+        run: dotnet workload install maui-android
+
+      - name: Accept Android SDK licenses
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+
+      - name: Build Android package
+        run: >-
+          dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj
+          -f net10.0-android
+          -c Release
+          -p:TargetFrameworks=net10.0-android
+          -p:AcceptAndroidSDKLicenses=true
+
+      - name: Collect Android APK
+        run: |
+          mapfile -d '' packages < <(find src/Atlasum.Maui/bin/Release/net10.0-android -name '*.apk' -print0)
+          if [[ ${#packages[@]} -eq 0 ]]; then
+            echo "No Android APK was produced."
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          for package in "${packages[@]}"; do
+            cp "$package" "release-artifacts/$(basename "$package")"
+          done
+
+      - name: Upload Android package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-maui-android
+          path: release-artifacts/*.apk
+
+  maui-windows:
+    name: Publish Windows
+    needs: preflight
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install MAUI Windows workload
+        run: dotnet workload install maui-windows
+
+      - name: Build Windows package
+        run: >-
+          dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj
+          -f net10.0-windows10.0.19041.0
+          -c Release
+          -p:TargetFrameworks=net10.0-windows10.0.19041.0
+
+      - name: Archive Windows output
+        shell: pwsh
+        run: |
+          $output = "src/Atlasum.Maui/bin/Release/net10.0-windows10.0.19041.0"
+          if (-not (Test-Path $output)) {
+            throw "Windows output was not produced."
+          }
+          Compress-Archive -Path "$output/*" -DestinationPath "atlasum-maui-${env:RELEASE_TAG}-windows-x64.zip"
+
+      - name: Upload Windows archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-maui-windows
+          path: atlasum-maui-*.zip
+
+  publish:
+    name: Publish GitHub Release assets
+    if: always() && needs.web-console.result == 'success' && needs.maui-android.result == 'success' && needs.maui-windows.result == 'success'
+    needs:
+      - preflight
+      - web-console
+      - maui-android
+      - maui-windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        working-directory: dist
+        run: find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              --verify-tag \
+              --title "Atlasum ${RELEASE_TAG}" \
+              --generate-notes
+          fi
+          mapfile -t assets < <(find dist -maxdepth 1 -type f -print)
+          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
