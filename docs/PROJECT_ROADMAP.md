@@ -730,6 +730,8 @@ Kryterium przejścia:
 
 Cel: zaprojektować Vault przed zapisaniem pierwszego produkcyjnego bajtu zaszyfrowanych danych.
 
+Status: zrealizowane i zamknięte 2026-12-23. Decyzje V3 są zapisane w [VAULT_V3_SECURITY_DESIGN.md](VAULT_V3_SECURITY_DESIGN.md). Dokument domyka model zagrożeń, jawne ograniczenie ochrony otwartego procesu, semantykę hasła i recovery tokena, lifecycle kluczy, profil `BouncyCastle.Cryptography 2.7.0`, uwierzytelniony format V1, atomowy commit, stany i macierz testów S1-S22. Niezależny security review zakończył się `PASS`, bez otwartych ustaleń `CRITICAL`/`HIGH`. Wdrożenie nadal należy do osobnej bramki V4.
+
 Zakres:
 
 - model zagrożeń obejmujący przejęcie urządzenia, utratę hasła, kradzież tokenu odzyskiwania, przerwany zapis i uszkodzenie vaulta,
