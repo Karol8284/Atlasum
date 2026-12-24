@@ -4,15 +4,15 @@ Atlasum is a local-first application for inventorying, analyzing, and safely org
 
 ## Current status
 
-Vault V3 completed the security-design gate, and Vault V4 now provides a local encrypted library as a **technical preview**. The package is not integrated with Web, Console, MAUI, or the catalog; that belongs to V5. The full product release gate remains open because Windows and Android MAUI runtime smoke tests have not been completed in their native environments.
+Vault V3 completed the security-design gate, V4 provides a local encrypted library, and V5 adds controlled read-only Console integration. Both V4 and V5 remain **technical previews**. Web/MAUI UI and catalog integration are not implemented; the full product release gate remains open because Windows and Android MAUI runtime smoke tests have not been completed in their native environments.
 
 This status is evidence-based and distinguishes successful builds from platform runtime tests:
 
 | Area | Status | Latest evidence |
 | --- | --- | --- |
 | Core tests | PASS | 22/22 on 2026-12-23 |
-| Integration tests | PASS | 57/57 on 2026-12-23 |
-| Vault V4 tests | PASS | 13/13 on 2026-12-23 |
+| Integration tests | PASS | 64/64 on 2026-12-24 |
+| Vault V4/V5 tests | PASS | 14/14 Vault tests on 2026-12-24 |
 | Vault NuGet technical preview | PASS | Local `.nupkg` packed without warnings and passed a fresh-package consumer smoke |
 | Web and Console Release builds | PASS | Both built with 0 warnings and 0 errors on 2026-12-23 |
 | Published Web health check | PASS | `GET /health` returned HTTP 200 and `Healthy` |
@@ -57,6 +57,14 @@ dotnet build src/Atlasum.Console/Atlasum.Console.csproj -c Release
 dotnet pack src/Atlasum.Vault/Atlasum.Vault.csproj -c Release
 ```
 
+Preview a Vault from Console:
+
+```bash
+dotnet run --project src/Atlasum.Console -- vault preview <vault-path>
+```
+
+The password is read interactively without echo. The session is locked before the command exits.
+
 Run the local Web host:
 
 ```bash
@@ -81,6 +89,6 @@ The catalog database backup is not encrypted and is not a Vault backup. Close al
 
 ## Vault boundary
 
-Vault V3 defined the security model. Vault V4 implements a separate local library using BouncyCastle Argon2id/AES-GCM on synthetic data, but still does not integrate with product hosts or expose a Vault UI. The package is a technical preview: do not use it as a production Vault or with real sensitive data until the required Windows/Android runtime evidence is complete. V5 will define the controlled adapter and UI contract.
+Vault V3 defined the security model, V4 implements the local BouncyCastle Argon2id/AES-GCM library, and V5 adds a controlled read-only Console adapter. `Application` never accepts password, key, secret, or physical Vault path. The package and integration remain technical previews: do not use them with real sensitive data until the required Windows/Android runtime evidence is complete. Web/MAUI UI integration and V6 synchronization remain separate gates.
 
 See [the V4 implementation report](docs/VAULT_V4_IMPLEMENTATION.md) for validation evidence, package limitations, recovery semantics, and release conditions.

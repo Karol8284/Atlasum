@@ -785,6 +785,8 @@ Kryterium przejścia:
 
 Cel: udostępnić odblokowane dane Vault wyłącznie przez jawny, ograniczony kontrakt prezentacji.
 
+Status: techniczny preview zaimplementowany 2026-12-24 dla hosta Console. `Application` otrzymuje wyłącznie kontrakt listowania/streamu bez hasła, klucza, sekretu i ścieżki fizycznej; osobny projekt `Atlasum.Infrastructure.Vault` utrzymuje `VaultSession`, synchronizuje unieważnienie streamów i blokuje sesję przy wyjściu. Console pobiera hasło bez echo i wykonuje `vault preview`. Testy Core 22/22, Integration 64/64 oraz Vault 14/14 przechodzą, a niezależny security review V5 zakończył się `PASS`. Web/MAUI UI, synchronizacja i V6 pozostają poza zakresem. Szczegóły: [VAULT_V5_INTEGRATION.md](VAULT_V5_INTEGRATION.md).
+
 Zakres:
 
 - adapter w `Atlasum.Infrastructure` bez przenoszenia logiki kryptograficznej poza `Atlasum.Vault`,

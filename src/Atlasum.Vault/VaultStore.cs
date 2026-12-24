@@ -96,6 +96,11 @@ public static class VaultStore
     public static VaultSession Open(string vaultPath, ReadOnlyMemory<char> password)
     {
         var fullPath = GetFullPath(vaultPath);
+        if (!File.Exists(fullPath))
+        {
+            throw new VaultUnavailableException($"The vault does not exist: {fullPath}");
+        }
+
         var fileLock = VaultFileLock.Acquire(fullPath);
         try
         {
@@ -253,6 +258,11 @@ public static class VaultStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(recoveryToken);
         var fullPath = GetFullPath(vaultPath);
+        if (!File.Exists(fullPath))
+        {
+            throw new VaultUnavailableException($"The vault does not exist: {fullPath}");
+        }
+
         using var fileLock = VaultFileLock.Acquire(fullPath);
         var source = ReadFile(fullPath);
         var tokenBytes = VaultCrypto.HexToBytes(recoveryToken);

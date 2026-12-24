@@ -10,6 +10,15 @@ try
 {
 	var startupArguments = StartupArguments.Parse(args);
 	var databasePath = startupArguments.DatabasePath ?? AtlasumStoragePaths.GetDefaultDatabasePath();
+	if (ConsoleVaultPreview.IsVaultCommand(startupArguments.CommandArguments))
+	{
+		return ConsoleVaultPreview.Run(
+			startupArguments.CommandArguments,
+			System.Console.Out,
+			System.Console.Error,
+			ConsoleVaultPreview.ReadPasswordFromConsole);
+	}
+
 	var fileSystem = new LocalWorkspaceFileSystem();
 	var scanSessionRepository = new SqliteScanSessionRepository(databasePath);
 	var application = new ConsoleApplication(

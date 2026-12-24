@@ -63,6 +63,18 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Lists decrypted entry names and sizes without exposing storage paths.
+    /// </summary>
+    public IReadOnlyList<(string Name, long Length)> ListEntries()
+    {
+        EnsureOpen();
+        return _document.Entries
+            .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(entry => (entry.Key, (long)entry.Value.Length))
+            .ToArray();
+    }
+
+    /// <summary>
     /// Atomically publishes one encrypted entry update.
     /// </summary>
     public void Write(string entryName, ReadOnlyMemory<byte> content)
