@@ -91,13 +91,16 @@ Automatyczne testy obejmują zapis i ponowne odtworzenie widoków, porównanie s
 
 ## Raport walidacji release V2
 
-Najnowsza walidacja automatyczna: 2026-12-23 na Ubuntu 24.04, .NET SDK 11.0.101, dla projektów `net10.0`. Status builda nie jest dowodem uruchomienia hosta MAUI ani testu platformowego.
+Najnowsza walidacja automatyczna: 2026-12-24 na Ubuntu 24.04, .NET SDK 11.0.101, dla projektów `net10.0`. Status builda nie jest dowodem uruchomienia hosta MAUI ani testu platformowego.
 
 | Obszar | Status | Dowód |
 | --- | --- | --- |
-| Testy Core | PASS | Uruchomiono ponownie 2026-12-23: `DOTNET_ROLL_FORWARD=Major dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj --no-restore --nologo` — 22/22 |
-| Testy integracyjne | PASS | Uruchomiono ponownie 2026-12-23: `DOTNET_ROLL_FORWARD=Major dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj --no-restore --nologo` — 57/57 |
-| Build Web i Console | PASS | Uruchomiono ponownie 2026-12-23: `dotnet build src/Atlasum.Web/Atlasum.Web.csproj -c Release --no-restore --nologo` oraz analogiczny build Console — 0 błędów i ostrzeżeń |
+| Testy Core | PASS | Uruchomiono ponownie 2026-12-24: `DOTNET_ROLL_FORWARD=Major dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj -c Release --nologo` — 22/22 |
+| Testy integracyjne | PASS | Uruchomiono ponownie 2026-12-24: `DOTNET_ROLL_FORWARD=Major dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj -c Release --nologo` — 64/64 |
+| Testy Vault | PASS | `DOTNET_ROLL_FORWARD=Major dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj -c Release --nologo` — 14/14 |
+| Testy SecureSync | PASS | `DOTNET_ROLL_FORWARD=Major dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release --nologo` — 15/15 |
+| Pełna regresja .NET | PASS | Łącznie 115/115 testów na Linuxie; wynik nie zastępuje runtime Windows/Android |
+| Build Web i Console | PASS | Uruchomiono ponownie 2026-12-24: `dotnet build src/Atlasum.Web/Atlasum.Web.csproj -c Release --nologo` oraz analogiczny build Console — 0 błędów i ostrzeżeń |
 | Publish Web i Console | PASS | `dotnet publish src/Atlasum.Web/Atlasum.Web.csproj -c Release -r linux-x64 --self-contained false -o /tmp/atlasum-v2-publish-20261223/web --nologo` oraz `dotnet publish src/Atlasum.Console/Atlasum.Console.csproj -c Release -r linux-x64 --self-contained false -o /tmp/atlasum-v2-publish-20261223/console --nologo` — archiwa utworzono lokalnie; nie opublikowano ich jako GitHub Release |
 | Web health po publish | PASS | Uruchomiono `DOTNET_ROLL_FORWARD=Major dotnet /tmp/atlasum-v2-publish-20261223/web/Atlasum.Web.dll --urls http://127.0.0.1:5088`; `curl http://127.0.0.1:5278/health` zwrócił HTTP 200 i `Healthy` |
 | Audyt NuGet runtime | PASS | `dotnet list ... package --vulnerable --include-transitive` dla Infrastructure, Presentation, Console i Web — brak podatnych pakietów |
@@ -106,8 +109,9 @@ Najnowsza walidacja automatyczna: 2026-12-23 na Ubuntu 24.04, .NET SDK 11.0.101,
 | Web niezmienność skanu | PASS | `diff` manifestów `path|size|mtime` przed i po pierwszym skanie nie wykazał różnic |
 | Web backup/recovery | PASS | Utworzono i zweryfikowano backup, uszkodzono aktywną kopię, wykonano `database restore --confirm`; po restarcie zachowały się dwie sesje, widok i adnotacje, a `/health` zwrócił `Healthy` |
 | Full solution | BLOCKED | Linux nie może wykonać Windows XAML compiler; `dotnet build Atlasum.slnx --nologo` przechodzi do targetu Windows i kończy się `NETSDK1100` bez `EnableWindowsTargeting` |
-| Windows MAUI | BLOCKED | Próba 2026-12-23: `DOTNET_ROLL_FORWARD=Major dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj -f net10.0-windows10.0.19041.0 -c Release -p:EnableWindowsTargeting=true --nologo` kończy się `Exec format error` dla Windows `XamlCompiler.exe`; brak hosta Windows. Windows smoke test: NOT RUN |
-| Android MAUI | BLOCKED | Próba 2026-12-23: `DOTNET_ROLL_FORWARD=Major dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj -f net10.0-android -c Release -p:EnableWindowsTargeting=true -p:TargetFrameworks=net10.0-android --nologo` kończy się `XA5300` — brak Android SDK. `aka.ms`, `dl.google.com` i `developer.android.com` nie rozwiązują się przez DNS; brak `adb`, emulatora i urządzenia. Android smoke test: NOT RUN |
-| Sekrety i zmiany V3-V6 | PASS | Skan zmienionych źródeł nie znalazł przypisanych sekretów; nie utworzono `Atlasum.Vault`, kodu kryptograficznego ani elementów V3-V6 |
+| Windows MAUI | BLOCKED | Próba 2026-12-24: `DOTNET_ROLL_FORWARD=Major dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj -f net10.0-windows10.0.19041.0 -c Release -p:EnableWindowsTargeting=true --nologo` kończy się `Exec format error` dla Windows `XamlCompiler.exe`; brak hosta Windows. Windows smoke test: NOT RUN |
+| Android MAUI | BLOCKED | Próba 2026-12-24: `DOTNET_ROLL_FORWARD=Major dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj -f net10.0-android -c Release -p:EnableWindowsTargeting=true -p:TargetFrameworks=net10.0-android --nologo` kończy się `XA5300` — brak Android SDK. Nazwy `aka.ms`, `dl.google.com` i `developer.android.com` nadal nie rozwiązują się przez DNS; brak `adb`, emulatora i urządzenia. Android smoke test: NOT RUN |
+| GitHub Actions release validation | BLOCKED | Workflow dispatch z 2026-12-24 utworzył run `51634091623`, ale runner nie wystartował: GitHub zgłosił nieudaną płatność albo niewystarczający Actions spending limit. Czerwony wynik nie oznacza błędu kodu ani zakończenia testów |
+| Granica V2 | PASS | V2 wprowadza wieloplatformowy provider SQLite, schemat/migrację i recovery; projekty Vault/SecureSync oraz ich kryptografia zostały później dodane w oddzielnych, jawnie oznaczonych bramkach V3-V6 |
 
 Na podstawie tego raportu V2 jest przygotowane do release technicznego Web/CLI, ale bramka produktu pozostaje otwarta. Można ją zamknąć dopiero po smoke testach Windows i Android na właściwych hostach.
