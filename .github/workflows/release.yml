@@ -102,6 +102,7 @@ jobs:
 
   vault-package:
     name: Pack Atlasum.Vault
+    if: ${{ startsWith((github.event.inputs.tag || github.ref_name), 'v4.') }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -273,7 +274,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release assets
-    if: always() && needs.web-console.result == 'success' && needs.vault-package.result == 'success' && needs.maui-android.result == 'success' && needs.maui-windows.result == 'success'
+    if: always() && needs.web-console.result == 'success' && (needs.vault-package.result == 'success' || needs.vault-package.result == 'skipped') && needs.maui-android.result == 'success' && needs.maui-windows.result == 'success'
     needs:
       - preflight
       - web-console

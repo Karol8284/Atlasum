@@ -52,6 +52,16 @@ public sealed class VaultStoreTests
     }
 
     [Fact]
+    public void Missing_vault_does_not_create_lock_file()
+    {
+        using var workspace = new TestWorkspace();
+        var path = workspace.Path("missing.vault");
+
+        Assert.Throws<VaultUnavailableException>(() => VaultStore.Open(path, Password.AsMemory()));
+        Assert.False(File.Exists(path + ".lock"));
+    }
+
+    [Fact]
     public void Payload_tampering_is_reported_as_corruption()
     {
         using var workspace = new TestWorkspace();
