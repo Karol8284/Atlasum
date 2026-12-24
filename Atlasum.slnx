@@ -7,12 +7,14 @@
     <Project Path="src/Atlasum.Infrastructure.Vault/Atlasum.Infrastructure.Vault.csproj" />
     <Project Path="src/Atlasum.Maui/Atlasum.Maui.csproj" />
     <Project Path="src/Atlasum.Presentation/Atlasum.Presentation.csproj" />
+    <Project Path="src/Atlasum.SecureSync/Atlasum.SecureSync.csproj" />
     <Project Path="src/Atlasum.Vault/Atlasum.Vault.csproj" />
     <Project Path="src/Atlasum.Web/Atlasum.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj" />
     <Project Path="tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj" />
+    <Project Path="tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj" />
     <Project Path="tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj" />
   </Folder>
 </Solution>

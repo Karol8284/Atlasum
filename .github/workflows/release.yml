@@ -29,8 +29,9 @@ jobs:
       - name: Verify major version
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^v4\.[0-9]+\.[0-9]+-technical-preview\.[0-9]+$ ]] && \
+             [[ ! "$RELEASE_TAG" =~ ^v6\.[0-9]+\.[0-9]+-design-preview\.[0-9]+$ ]] && \
              [[ ! "$RELEASE_TAG" =~ ^v([5-9]|[1-9][0-9]+)(\.|$) ]]; then
-            echo "Vault V4 accepts only technical-preview tags until its production platform gate is complete."
+            echo "V4 and V6 require preview tags until their production platform gates are complete."
             exit 1
           fi
 
@@ -49,6 +50,9 @@ jobs:
           dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj -c Release
           dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj -c Release
           dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj -c Release
+          if [[ -d tests/Atlasum.SecureSync.Tests ]]; then
+            dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release
+          fi
 
       - name: Audit Vault dependency
         shell: bash
@@ -63,6 +67,7 @@ jobs:
 
   web-console:
     name: Publish Web and Console
+    if: ${{ !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -172,8 +177,42 @@ jobs:
             dist/*.nupkg
             dist/*.snupkg
 
+  secure-sync-package:
+    name: Pack Atlasum.SecureSync
+    if: ${{ startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack SecureSync design-preview package
+        run: |
+          dotnet pack src/Atlasum.SecureSync/Atlasum.SecureSync.csproj \
+            -c Release \
+            -p:PackageVersion="${RELEASE_TAG#v}" \
+            -o dist
+
+      - name: Inspect package contents
+        run: unzip -l dist/Atlasum.SecureSync.*.nupkg
+
+      - name: Upload SecureSync package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-secure-sync-package
+          path: dist/*.nupkg
+
   maui-android:
     name: Publish Android
+    if: ${{ !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -233,6 +272,7 @@ jobs:
 
   maui-windows:
     name: Publish Windows
+    if: ${{ !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
     needs: preflight
     runs-on: windows-latest
     timeout-minutes: 45
@@ -274,11 +314,27 @@ jobs:
 
   publish:
     name: Publish GitHub Release assets
-    if: always() && needs.web-console.result == 'success' && (needs.vault-package.result == 'success' || needs.vault-package.result == 'skipped') && needs.maui-android.result == 'success' && needs.maui-windows.result == 'success'
+    if: >-
+      always() &&
+      needs.preflight.result == 'success' &&
+      (
+        (
+          startsWith((github.event.inputs.tag || github.ref_name), 'v6.') &&
+          needs.secure-sync-package.result == 'success'
+        ) ||
+        (
+          !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') &&
+          needs.web-console.result == 'success' &&
+          (needs.vault-package.result == 'success' || needs.vault-package.result == 'skipped') &&
+          needs.maui-android.result == 'success' &&
+          needs.maui-windows.result == 'success'
+        )
+      )
     needs:
       - preflight
       - web-console
       - vault-package
+      - secure-sync-package
       - maui-android
       - maui-windows
     runs-on: ubuntu-latest
