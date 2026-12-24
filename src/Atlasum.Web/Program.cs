@@ -1,15 +1,20 @@
 using Atlasum.Application.Dashboard;
+using Atlasum.Application.GoogleDrive;
 using Atlasum.Application.Scanning;
 using Atlasum.Core.Analysis;
 using Atlasum.Core.Catalog;
+using Atlasum.Core.GoogleDrive;
 using Atlasum.Core.Inventory;
 using Atlasum.Core.Operations;
 using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
 using Atlasum.Infrastructure.FileSystem;
+using Atlasum.Infrastructure.GoogleDrive;
 using Atlasum.Infrastructure.Persistence;
 using Atlasum.Web;
 using Atlasum.Web.Components;
+using System.Security.Cryptography;
+using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -30,6 +35,19 @@ builder.Services
     .AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddHealthChecks();
+
+var googleDriveOptions = new GoogleDriveOptions
+{
+    ClientId = builder.Configuration["Atlasum:GoogleDrive:ClientId"],
+    ClientSecret = builder.Configuration["Atlasum:GoogleDrive:ClientSecret"],
+    RedirectUri = builder.Configuration["Atlasum:GoogleDrive:RedirectUri"]
+        ?? $"http://localhost:{webPort}/drive/callback"
+};
+builder.Services.AddSingleton(googleDriveOptions);
+builder.Services.AddSingleton<GoogleDriveProvider>();
+builder.Services.AddSingleton<IGoogleDriveProvider>(services =>
+    services.GetRequiredService<GoogleDriveProvider>());
+builder.Services.AddScoped<GoogleDriveWorkspaceService>();
 
 builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
 builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>
@@ -78,6 +96,70 @@ app.UseStaticFiles();
 app.UseAntiforgery();
 
 app.MapHealthChecks("/health");
+app.MapGet("/drive/connect", (GoogleDriveWorkspaceService drive, HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    try
+    {
+        var request = drive.BeginAuthorization();
+        context.Response.Cookies.Append(
+            "AtlasumDriveOAuthState",
+            request.State,
+            new CookieOptions
+            {
+                HttpOnly = true,
+                IsEssential = true,
+                MaxAge = TimeSpan.FromMinutes(10),
+                SameSite = SameSiteMode.Lax,
+                Secure = Uri.TryCreate(googleDriveOptions.RedirectUri, UriKind.Absolute, out var redirectUri) &&
+                         redirectUri.Scheme == Uri.UriSchemeHttps
+            });
+        return Results.Redirect(request.AuthorizationUri.AbsoluteUri);
+    }
+    catch (GoogleDriveException)
+    {
+        return Results.Redirect("/drive?oauth=not-configured");
+    }
+});
+app.MapGet("/drive/callback", async (
+    string? state,
+    string? code,
+    string? error,
+    GoogleDriveWorkspaceService drive,
+    HttpContext context,
+    CancellationToken cancellationToken) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var browserState = context.Request.Cookies["AtlasumDriveOAuthState"];
+    context.Response.Cookies.Delete("AtlasumDriveOAuthState");
+    if (!string.IsNullOrWhiteSpace(error))
+    {
+        return Results.Redirect("/drive?oauth=denied");
+    }
+
+    if (string.IsNullOrWhiteSpace(state) || string.IsNullOrWhiteSpace(code))
+    {
+        return Results.Redirect("/drive?oauth=invalid");
+    }
+
+    if (string.IsNullOrWhiteSpace(browserState) ||
+        !CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(browserState),
+            Encoding.UTF8.GetBytes(state)))
+    {
+        return Results.Redirect("/drive?oauth=invalid");
+    }
+
+    try
+    {
+        await drive.CompleteAuthorizationAsync(state, code, cancellationToken);
+        return Results.Redirect("/drive?oauth=success");
+    }
+    catch (GoogleDriveException)
+    {
+        return Results.Redirect("/drive?oauth=failed");
+    }
+});
 app.MapStaticAssets();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

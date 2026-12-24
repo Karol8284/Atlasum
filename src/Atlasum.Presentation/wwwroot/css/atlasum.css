@@ -38,6 +38,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid var(--focus); outline
 .brand-mark { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 6px; color: #ffffff; background: var(--forest); font-family: Bahnschrift, Candara, sans-serif; font-size: 1rem; }
 .host-state, .eyebrow, .item-count, .status { font-size: 0.75rem; font-weight: 700; letter-spacing: 0; }
 .host-state { padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--forest-dark); background: var(--mint); }
+.topbar-nav { display: flex; align-items: center; gap: 16px; }
+.topbar-nav a { color: var(--forest-dark); font-size: 0.88rem; font-weight: 700; text-decoration: none; }
+.topbar-nav a:hover { text-decoration: underline; }
 .main-content { padding-block: 48px 64px; }
 .dashboard-page { display: grid; gap: 42px; }
 .page-heading, .latest-scan, .section-heading, .footer { display: flex; align-items: end; justify-content: space-between; gap: 24px; }
@@ -196,6 +199,18 @@ button:disabled { cursor: wait; opacity: 0.55; }
 .message-panel { max-width: 620px; padding: 32px 0; border-top: 3px solid var(--coral); }
 .text-link, .footer a { color: var(--forest-dark); font-weight: 700; }
 .footer { min-height: 58px; align-items: center; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.82rem; }
+.drive-page { display: grid; gap: 36px; }
+.drive-connect-card { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 28px; border: 1px solid var(--line); border-top: 3px solid var(--forest); background: var(--surface); }
+.drive-connect-card p { max-width: 720px; margin: 10px 0 0; color: var(--muted); }
+.drive-configuration p, .drive-safety-note { color: var(--muted); }
+.drive-steps { display: grid; gap: 10px; max-width: 760px; padding-left: 22px; color: var(--ink); }
+.drive-steps code, .drive-configuration code { overflow-wrap: anywhere; color: var(--forest-dark); font-family: "Cascadia Mono", Consolas, monospace; font-size: 0.78rem; }
+.drive-breadcrumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.drive-breadcrumbs span { padding: 4px 8px; border: 1px solid var(--line); color: var(--forest-dark); background: var(--mint); font-size: 0.78rem; }
+.drive-breadcrumbs span:not(:last-child)::after { content: " /"; }
+.drive-scan-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.drive-scan-controls label { display: grid; gap: 5px; color: var(--forest-dark); font-size: 0.85rem; }
+.drive-scan-controls input { min-height: 40px; width: 120px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 8px; }
 
 @media (max-width: 760px) {
     .topbar, .main-content, .footer { width: min(100% - 24px, 1240px); }
@@ -225,6 +240,9 @@ button:disabled { cursor: wait; opacity: 0.55; }
     .catalog-relation-fields { grid-template-columns: 1fr; }
     .catalog-relations li { grid-template-columns: minmax(0, 1fr) auto; }
     .catalog-relations code { grid-column: 1 / -1; }
+    .topbar-nav { align-items: flex-end; flex-direction: column; gap: 7px; }
+    .drive-connect-card { align-items: flex-start; flex-direction: column; }
+    .drive-scan-controls { align-items: stretch; flex-direction: column; }
 }
 
 @media (max-width: 480px) {

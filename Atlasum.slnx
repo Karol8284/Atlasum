@@ -4,6 +4,7 @@
     <Project Path="src/Atlasum.Console/Atlasum.Console.csproj" />
     <Project Path="src/Atlasum.Core/Atlasum.Core.csproj" />
     <Project Path="src/Atlasum.Infrastructure/Atlasum.Infrastructure.csproj" />
+    <Project Path="src/Atlasum.Infrastructure.GoogleDrive/Atlasum.Infrastructure.GoogleDrive.csproj" />
     <Project Path="src/Atlasum.Infrastructure.Vault/Atlasum.Infrastructure.Vault.csproj" />
     <Project Path="src/Atlasum.Maui/Atlasum.Maui.csproj" />
     <Project Path="src/Atlasum.Presentation/Atlasum.Presentation.csproj" />

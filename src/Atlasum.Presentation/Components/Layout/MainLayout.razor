@@ -1,4 +1,6 @@
 @inherits LayoutComponentBase
+@using Atlasum.Application.GoogleDrive
+@inject IServiceProvider Services
 
 <div class="app-shell">
     <header class="topbar">
@@ -6,7 +8,14 @@
             <span class="brand-mark" aria-hidden="true">A</span>
             <span>Atlasum</span>
         </a>
-        <span class="host-state">LOCAL</span>
+        <nav class="topbar-nav" aria-label="Główna nawigacja">
+            <a href="/">Dashboard</a>
+            @if (Services.GetService(typeof(GoogleDriveWorkspaceService)) is not null)
+            {
+                <a href="/drive">Google Drive</a>
+            }
+            <span class="host-state">LOCAL</span>
+        </nav>
     </header>
 
     <main id="main-content" class="main-content">

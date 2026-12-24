@@ -3,10 +3,12 @@
   <ItemGroup>
     <ProjectReference Include="..\Atlasum.Application\Atlasum.Application.csproj" />
     <ProjectReference Include="..\Atlasum.Infrastructure\Atlasum.Infrastructure.csproj" />
+    <ProjectReference Include="..\Atlasum.Infrastructure.GoogleDrive\Atlasum.Infrastructure.GoogleDrive.csproj" />
     <ProjectReference Include="..\Atlasum.Presentation\Atlasum.Presentation.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
+    <UserSecretsId>Atlasum-Web-GoogleDrive-Local</UserSecretsId>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
