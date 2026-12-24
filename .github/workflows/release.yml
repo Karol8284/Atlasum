@@ -22,14 +22,42 @@ env:
 
 jobs:
   preflight:
-    name: Validate product release tag
+    name: Validate release tag and regressions
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - name: Verify major version
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v([4-9]|[1-9][0-9]+)(\.|$) ]]; then
-            echo "Product artifacts are enabled for v4 and later. V1-V3 are not assigned a Vault/Maui runtime implementation."
+          if [[ ! "$RELEASE_TAG" =~ ^v4\.[0-9]+\.[0-9]+-technical-preview\.[0-9]+$ ]] && \
+             [[ ! "$RELEASE_TAG" =~ ^v([5-9]|[1-9][0-9]+)(\.|$) ]]; then
+            echo "Vault V4 accepts only technical-preview tags until its production platform gate is complete."
+            exit 1
+          fi
+
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Run release regressions
+        run: |
+          dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj -c Release
+          dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj -c Release
+          dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj -c Release
+
+      - name: Audit Vault dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          output="$(dotnet list src/Atlasum.Vault/Atlasum.Vault.csproj package --vulnerable --include-transitive)"
+          printf '%s\n' "$output"
+          if grep -qF 'has the following vulnerable packages' <<<"$output"; then
+            echo "Vulnerable Vault dependencies were reported."
             exit 1
           fi
 
@@ -71,6 +99,77 @@ jobs:
           path: |
             atlasum-web-*.tar.gz
             atlasum-console-*.tar.gz
+
+  vault-package:
+    name: Pack Atlasum.Vault
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack Vault NuGet package
+        run: |
+          dotnet pack src/Atlasum.Vault/Atlasum.Vault.csproj \
+            -c Release \
+            -p:PackageVersion="${RELEASE_TAG#v}" \
+            -o dist
+
+      - name: Inspect package contents
+        run: |
+          unzip -l dist/Atlasum.Vault.*.nupkg
+          unzip -l dist/Atlasum.Vault.*.snupkg
+
+      - name: Smoke test packaged Vault API
+        run: |
+          dotnet new console --framework net10.0 --output /tmp/atlasum-v4-consumer --no-restore
+          dotnet add /tmp/atlasum-v4-consumer package Atlasum.Vault \
+            --version "${RELEASE_TAG#v}" \
+            --no-restore \
+            --source "$GITHUB_WORKSPACE/dist"
+          dotnet restore /tmp/atlasum-v4-consumer \
+            --source "$GITHUB_WORKSPACE/dist" \
+            --source https://api.nuget.org/v3/index.json
+          cat > /tmp/atlasum-v4-consumer/Program.cs <<'CS'
+          using Atlasum.Vault;
+
+          const string password = "consumer-password-1234567890!";
+          var root = Path.Combine(Path.GetTempPath(), "AtlasumVaultConsumer", Guid.NewGuid().ToString("N"));
+          Directory.CreateDirectory(root);
+          var path = Path.Combine(root, "synthetic.vault");
+          try
+          {
+              using var creation = VaultStore.Create(path, password.AsMemory());
+              if (creation.GetRecoveryToken().Length != 64)
+                  throw new Exception("Recovery token format failed.");
+              using var session = VaultStore.Open(path, password.AsMemory());
+              session.Write("synthetic-entry", "package consumer smoke"u8.ToArray());
+              if (!session.VerifyIntegrity().IsValid)
+                  throw new Exception("Package verification failed.");
+              Console.WriteLine("Packaged Vault API smoke PASS");
+          }
+          finally
+          {
+              Directory.Delete(root, recursive: true);
+          }
+          CS
+          dotnet run --project /tmp/atlasum-v4-consumer -c Release --no-restore
+
+      - name: Upload Vault package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-vault-package
+          path: |
+            dist/*.nupkg
+            dist/*.snupkg
 
   maui-android:
     name: Publish Android
@@ -174,10 +273,11 @@ jobs:
 
   publish:
     name: Publish GitHub Release assets
-    if: always() && needs.web-console.result == 'success' && needs.maui-android.result == 'success' && needs.maui-windows.result == 'success'
+    if: always() && needs.web-console.result == 'success' && needs.vault-package.result == 'success' && needs.maui-android.result == 'success' && needs.maui-windows.result == 'success'
     needs:
       - preflight
       - web-console
+      - vault-package
       - maui-android
       - maui-windows
     runs-on: ubuntu-latest
@@ -192,7 +292,12 @@ jobs:
 
       - name: Generate checksums
         working-directory: dist
-        run: find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+        run: |
+          temporary=.SHA256SUMS.tmp
+          find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name "$temporary" -print0 |
+            sort -z |
+            xargs -0 sha256sum > "$temporary"
+          mv "$temporary" SHA256SUMS
 
       - name: Create or update release
         env:
@@ -201,7 +306,11 @@ jobs:
         run: |
           set -euo pipefail
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" \
+            prerelease=()
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              prerelease=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${prerelease[@]}" \
               --verify-tag \
               --title "Atlasum ${RELEASE_TAG}" \
               --generate-notes
