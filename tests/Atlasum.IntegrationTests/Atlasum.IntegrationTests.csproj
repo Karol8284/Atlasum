@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\Atlasum.Console\Atlasum.Console.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Core\Atlasum.Core.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Infrastructure\Atlasum.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Atlasum.Infrastructure.GoogleDrive\Atlasum.Infrastructure.GoogleDrive.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Infrastructure.Vault\Atlasum.Infrastructure.Vault.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Vault\Atlasum.Vault.csproj" />
   </ItemGroup>

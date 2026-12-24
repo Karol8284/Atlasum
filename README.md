@@ -11,7 +11,7 @@ This status is evidence-based and distinguishes successful builds from platform 
 | Area | Status | Latest evidence |
 | --- | --- | --- |
 | Core tests | PASS | 22/22 on 2026-12-23 |
-| Integration tests | PASS | 64/64 on 2026-12-24 |
+| Integration tests | PASS | 71/71 on 2026-12-24 |
 | Vault V4/V5 tests | PASS | 14/14 Vault tests on 2026-12-24 |
 | SecureSync V6 design-preview tests | PASS | 15/15 on 2026-12-24 |
 | Vault NuGet technical preview | PASS | Local `.nupkg` packed without warnings and passed a fresh-package consumer smoke |
@@ -74,6 +74,12 @@ Run the local Web host:
 ```bash
 dotnet run --project src/Atlasum.Web/Atlasum.Web.csproj
 ```
+
+## Google Drive read-only UI
+
+The local Web host now includes `/drive` for metadata-only Google Drive browsing. OAuth uses PKCE and the `drive.metadata.readonly` scope; file content is not downloaded and Atlasum cannot upload or modify Drive files. Access tokens are process-local and are cleared on disconnect or restart.
+
+Google OAuth credentials are local secrets. See [docs/GOOGLE_DRIVE_READONLY.md](docs/GOOGLE_DRIVE_READONLY.md) for the Google Cloud Console setup, User Secrets commands, callback URI, validation and limitations.
 
 The Web health endpoint is available at `http://localhost:5278/health`.
 

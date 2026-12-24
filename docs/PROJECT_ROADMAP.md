@@ -851,6 +851,20 @@ Poza zakresem teraz:
 
 Kryterium zakończenia: użytkownik świadomie paruje urządzenia, może cofnąć ich zaufanie, a dane pozostają możliwe do odszyfrowania wyłącznie na aktualnie zatwierdzonych urządzeniach; transfer pozostaje odporny na przerwanie i nie prowadzi do cichej utraty oryginałów.
 
+### Etap UI - Google Drive metadata-only
+
+Cel: dodać zewnętrzne źródło Drive do lokalnego Web UI bez pobierania zawartości, modyfikacji plików i łączenia z Vault/SecureSync.
+
+Status: zaimplementowany read-only slice 2026-12-24. Web używa OAuth PKCE i `drive.metadata.readonly`, osobnego adaptera `Atlasum.Infrastructure.GoogleDrive`, tokenów process-local oraz strony `/drive` do przeglądania folderów i indeksowania metadanych. Konsola i bazowy Infrastructure nie referencjonują Google SDK; MAUI nie ładuje adaptera OAuth. Testy PKCE/scope/paginacji/depth/limit/cancel/branch error przechodzą 7/7, browser smoke unconfigured/configured UI przechodzi bez błędów, a pełna regresja wynosi 122/122. Live OAuth pozostaje `NOT RUN` bez dostarczonego Google OAuth clienta i konta testowego.
+
+Poza zakresem:
+
+- pobieranie lub upload zawartości,
+- dwukierunkowa synchronizacja,
+- zapis tokena na dysku,
+- Vault/SecureSync jako backend Drive,
+- MAUI/mobile Drive i shared-drive permission UX.
+
 ## 8. Kierunki po pełnej roadmapie
 
 Poniższe kierunki nie są zobowiązaniem produktowym. Należy je rozważać dopiero po spełnieniu kryteriów wcześniejszych etapów i po pomiarze rzeczywistych potrzeb użytkownika.
