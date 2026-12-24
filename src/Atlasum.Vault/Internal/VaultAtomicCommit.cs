@@ -38,6 +38,14 @@ internal static class VaultAtomicCommit
                        bufferSize: 64 * 1024,
                        FileOptions.WriteThrough))
             {
+                       if (!OperatingSystem.IsWindows())
+                       {
+                           File.SetUnixFileMode(
+                               temporaryPath,
+                               UnixFileMode.UserRead |
+                               UnixFileMode.UserWrite);
+                       }
+
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }

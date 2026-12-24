@@ -211,6 +211,22 @@ button:disabled { cursor: wait; opacity: 0.55; }
 .drive-scan-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
 .drive-scan-controls label { display: grid; gap: 5px; color: var(--forest-dark); font-size: 0.85rem; }
 .drive-scan-controls input { min-height: 40px; width: 120px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); padding: 8px; }
+.vaults-page { display: grid; gap: 36px; }
+.vault-form, .vault-inline-form { display: grid; gap: 12px; }
+.vault-form { max-width: 760px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.vault-form > button { justify-self: start; }
+.vault-form-field, .vault-inline-form label, .vault-form label { display: grid; gap: 6px; color: var(--forest-dark); font-size: 0.85rem; }
+.vault-form input, .vault-inline-form input { min-width: 0; min-height: 40px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; padding: 8px 10px; }
+.vault-form small { color: var(--muted); }
+.vault-grid { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.vault-card { display: grid; gap: 16px; padding: 20px; border: 1px solid var(--line); border-top: 3px solid var(--forest); background: var(--surface); }
+.vault-card__heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.vault-card__heading h3 { overflow-wrap: anywhere; margin: 0; }
+.vault-inline-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.vault-recovery { border-top: 1px solid var(--line); padding-top: 10px; }
+.vault-recovery summary { color: var(--forest-dark); font-weight: 700; cursor: pointer; }
+.vault-secret-panel { padding: 22px; border: 1px solid var(--coral); border-left: 4px solid var(--coral); background: var(--coral-soft); }
+.vault-secret-panel code { display: block; margin: 10px 0; overflow-wrap: anywhere; color: #742f23; font-size: 0.9rem; }
 
 @media (max-width: 760px) {
     .topbar, .main-content, .footer { width: min(100% - 24px, 1240px); }
@@ -243,6 +259,8 @@ button:disabled { cursor: wait; opacity: 0.55; }
     .topbar-nav { align-items: flex-end; flex-direction: column; gap: 7px; }
     .drive-connect-card { align-items: flex-start; flex-direction: column; }
     .drive-scan-controls { align-items: stretch; flex-direction: column; }
+    .vault-grid, .vault-form { grid-template-columns: 1fr; }
+    .vault-inline-form { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 480px) {

@@ -4,6 +4,7 @@
     <ProjectReference Include="..\Atlasum.Application\Atlasum.Application.csproj" />
     <ProjectReference Include="..\Atlasum.Infrastructure\Atlasum.Infrastructure.csproj" />
     <ProjectReference Include="..\Atlasum.Infrastructure.GoogleDrive\Atlasum.Infrastructure.GoogleDrive.csproj" />
+    <ProjectReference Include="..\Atlasum.Infrastructure.Vault\Atlasum.Infrastructure.Vault.csproj" />
     <ProjectReference Include="..\Atlasum.Presentation\Atlasum.Presentation.csproj" />
   </ItemGroup>
 

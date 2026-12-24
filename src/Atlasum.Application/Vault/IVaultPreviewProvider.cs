@@ -27,6 +27,17 @@ public interface IVaultPreviewProvider : IDisposable
 }
 
 /// <summary>
+/// Indicates whether a host can expose local Vault creation and lifecycle management.
+/// </summary>
+public interface IVaultHostCapability
+{
+    /// <summary>
+    /// Gets whether the host can manage local Vaults.
+    /// </summary>
+    bool CanManageLocalVaults { get; }
+}
+
+/// <summary>
 /// Describes one decrypted Vault entry without exposing its storage location.
 /// </summary>
 public sealed record VaultPreviewItem(string Name, long Length);

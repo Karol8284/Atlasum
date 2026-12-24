@@ -63,6 +63,18 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
     }
 
+    /// <summary>
+    /// Creates an encrypted backup while preserving the exclusive in-session verification state.
+    /// </summary>
+    internal string Backup(string outputPath)
+    {
+        lock (_sync)
+        {
+            EnsureOpen();
+            return _session.Backup(outputPath);
+        }
+    }
+
     /// <inheritdoc />
     public void Lock()
     {

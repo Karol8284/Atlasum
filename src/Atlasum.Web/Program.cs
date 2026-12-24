@@ -1,6 +1,7 @@
 using Atlasum.Application.Dashboard;
 using Atlasum.Application.GoogleDrive;
 using Atlasum.Application.Scanning;
+using Atlasum.Application.Vault;
 using Atlasum.Core.Analysis;
 using Atlasum.Core.Catalog;
 using Atlasum.Core.GoogleDrive;
@@ -10,6 +11,7 @@ using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
 using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.GoogleDrive;
+using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
 using Atlasum.Web;
 using Atlasum.Web.Components;
@@ -32,6 +34,8 @@ var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
     : configuredDatabasePath;
 
 builder.Services
+    .AddRazorPages();
+builder.Services
     .AddRazorComponents()
     .AddInteractiveServerComponents();
 builder.Services.AddHealthChecks();
@@ -48,6 +52,9 @@ builder.Services.AddSingleton<GoogleDriveProvider>();
 builder.Services.AddSingleton<IGoogleDriveProvider>(services =>
     services.GetRequiredService<GoogleDriveProvider>());
 builder.Services.AddScoped<GoogleDriveWorkspaceService>();
+builder.Services.AddSingleton<LocalVaultCatalogService>();
+builder.Services.AddSingleton<IVaultHostCapability>(services =>
+    services.GetRequiredService<LocalVaultCatalogService>());
 
 builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
 builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>
@@ -161,6 +168,7 @@ app.MapGet("/drive/callback", async (
     }
 });
 app.MapStaticAssets();
+app.MapRazorPages();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()
     .AddAdditionalAssemblies(typeof(Atlasum.Presentation.Components.Pages.Dashboard).Assembly);

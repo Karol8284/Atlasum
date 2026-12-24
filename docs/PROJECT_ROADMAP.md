@@ -865,6 +865,12 @@ Poza zakresem:
 - Vault/SecureSync jako backend Drive,
 - MAUI/mobile Drive i shared-drive permission UX.
 
+### Etap UI - lokalne sejfy niezależne od Drive
+
+Cel: umożliwić użytkownikowi tworzenie i zarządzanie lokalnymi `.vault` bez podłączania Google Drive i bez przenoszenia sekretów do wspólnego `Application`/`Presentation`.
+
+Status: zaimplementowany Web-host slice 2026-12-24. Strona `/vaults` obsługuje create, list/verify, open, lock, backup i recovery; sesja jest powiązana z losowym browser cookie, wygasa po 15 minutach, a host czyści wszystkie sesje przy shutdown. `Presentation` widzi jedynie capability link, natomiast formularz sekretów pozostaje w Razor Pages `Atlasum.Web`. 5/5 testów lifecycle, pełna regresja i browser create/open/backup/lock przechodzą. Dodawanie treści, UI media i Drive jako backup pozostają poza zakresem.
+
 ## 8. Kierunki po pełnej roadmapie
 
 Poniższe kierunki nie są zobowiązaniem produktowym. Należy je rozważać dopiero po spełnieniu kryteriów wcześniejszych etapów i po pomiarze rzeczywistych potrzeb użytkownika.

@@ -81,6 +81,12 @@ The local Web host now includes `/drive` for metadata-only Google Drive browsing
 
 Google OAuth credentials are local secrets. See [docs/GOOGLE_DRIVE_READONLY.md](docs/GOOGLE_DRIVE_READONLY.md) for the Google Cloud Console setup, User Secrets commands, callback URI, validation and limitations.
 
+## Local Vaults
+
+The local Web host also provides `/vaults` for creating, opening, backing up, recovering, and locking local `.vault` files. Vault lifecycle is independent from Google Drive. Passwords and recovery tokens are handled only by the Web host and `Atlasum.Infrastructure.Vault`, not by shared `Application` or `Presentation`.
+
+See [docs/LOCAL_VAULT_UI.md](docs/LOCAL_VAULT_UI.md) for lifecycle, storage paths, session expiry, tests, and platform limitations.
+
 The Web health endpoint is available at `http://localhost:5278/health`.
 
 The latest recorded test run used .NET SDK 11.0.101 on Ubuntu 24.04 while targeting `net10.0`. That environment required `DOTNET_ROLL_FORWARD=Major` to run the .NET 10 test assemblies. The exact commands, build results, platform blockers, and required host smoke scenarios are in [docs/VAULT_V2_BOUNDARY.md](docs/VAULT_V2_BOUNDARY.md).
