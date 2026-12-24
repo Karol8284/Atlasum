@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @using Atlasum.Application.GoogleDrive
+@using Atlasum.Application.Vault
 @inject IServiceProvider Services
 
 <div class="app-shell">
@@ -13,6 +14,10 @@
             @if (Services.GetService(typeof(GoogleDriveWorkspaceService)) is not null)
             {
                 <a href="/drive">Google Drive</a>
+            }
+            @if ((Services.GetService(typeof(IVaultHostCapability)) as IVaultHostCapability)?.CanManageLocalVaults == true)
+            {
+                <a href="/vaults">Sejfy</a>
             }
             <span class="host-state">LOCAL</span>
         </nav>
