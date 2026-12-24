@@ -825,6 +825,8 @@ Cel: umożliwić użytkownikowi dobrowolną synchronizację danych z wybranego f
 
 Warunek rozpoczęcia: bramka Vault V5 musi zostać ukończona, `Atlasum.Vault` musi przejść niezależny przegląd bezpieczeństwa, a osobna decyzja architektoniczna musi zatwierdzić model zagrożeń. Ten etap zakłada istnienie mobilnego hosta `Atlasum.Maui`, ale nie rozpoczyna teraz implementacji synchronizacji, hostingu ani usługi serwerowej.
 
+Status 2026-12-24: V6 design preview został zaimplementowany jako osobny, transport-neutralny projekt `Atlasum.SecureSync` na danych syntetycznych. Zawiera wzajemnie uwierzytelniony pairing OOB z Ed25519/X25519 i identity-bound HMAC proofs, trust/revoke, X25519+HKDF recipient envelope, AES-GCM chunków, podpis manifestu, idempotentny resume, concurrent-safe conflict detection i in-memory transport. Testy przechodzą 15/15, a review nie wykazało otwartych blokad implementacyjnych w zakresie spike. Produkcyjny etap pozostaje jawnie otwarty: brak OS key store, monotonic head, authorization servera, zaszyfrowanego manifestu, mobile hosta, transportu i recovery po utracie wszystkich urządzeń. Szczegóły: [VAULT_V6_SECURE_SYNC_DESIGN.md](VAULT_V6_SECURE_SYNC_DESIGN.md).
+
 Zakres projektowania przed pierwszym kodem produkcyjnym:
 
 - model zagrożeń obejmujący utratę lub kradzież urządzenia, przejęty komputer, niezaufaną sieć, nieuczciwy lub przejęty własny serwer, wyciek metadanych, utratę wszystkich urządzeń i odzyskanie dostępu,

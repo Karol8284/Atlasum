@@ -13,6 +13,7 @@ This status is evidence-based and distinguishes successful builds from platform 
 | Core tests | PASS | 22/22 on 2026-12-23 |
 | Integration tests | PASS | 64/64 on 2026-12-24 |
 | Vault V4/V5 tests | PASS | 14/14 Vault tests on 2026-12-24 |
+| SecureSync V6 design-preview tests | PASS | 15/15 on 2026-12-24 |
 | Vault NuGet technical preview | PASS | Local `.nupkg` packed without warnings and passed a fresh-package consumer smoke |
 | Web and Console Release builds | PASS | Both built with 0 warnings and 0 errors on 2026-12-23 |
 | Published Web health check | PASS | `GET /health` returned HTTP 200 and `Healthy` |
@@ -34,6 +35,8 @@ Do not treat the Linux build results as proof that Windows or Android runs corre
 | `Atlasum.Application` | Use cases and application workflows |
 | `Atlasum.Infrastructure` | SQLite and file-system adapters |
 | `Atlasum.Vault` | Optional local encrypted Vault V4 library; no host integration yet |
+| `Atlasum.Infrastructure.Vault` | Isolated V5 Console adapter; not loaded by Web or base Infrastructure |
+| `Atlasum.SecureSync` | V6 transport-neutral E2EE protocol design preview for synthetic testing |
 
 The application is local-first. The Web host listens on localhost; Linux is supported through Web and Console, not a native MAUI target. Windows and Android have platform-specific folder access and require native validation.
 
@@ -47,6 +50,7 @@ Run the focused automated suites:
 dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj
 dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj
 dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj
+dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj
 ```
 
 Build the Web and Console Release targets:
@@ -90,5 +94,7 @@ The catalog database backup is not encrypted and is not a Vault backup. Close al
 ## Vault boundary
 
 Vault V3 defined the security model, V4 implements the local BouncyCastle Argon2id/AES-GCM library, and V5 adds a controlled read-only Console adapter. `Application` never accepts password, key, secret, or physical Vault path. The package and integration remain technical previews: do not use them with real sensitive data until the required Windows/Android runtime evidence is complete. Web/MAUI UI integration and V6 synchronization remain separate gates.
+
+V6 `Atlasum.SecureSync` is a transport-neutral design preview with synthetic device pairing, encrypted resumable chunks, idempotency and conflict tests. It is not a backend, mobile application, or production synchronization service; see [the V6 design report](docs/VAULT_V6_SECURE_SYNC_DESIGN.md).
 
 See [the V4 implementation report](docs/VAULT_V4_IMPLEMENTATION.md) for validation evidence, package limitations, recovery semantics, and release conditions.
