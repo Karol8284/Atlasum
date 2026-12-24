@@ -755,6 +755,8 @@ Kryterium przejścia:
 
 Cel: utworzyć minimalny, testowalny vault pojedynczego urządzenia bez UI integrującego katalog.
 
+Status: zaimplementowany 2026-12-23 na danych syntetycznych. `Atlasum.Vault` i osobne testy zawierają `Create`, `Open`, `Read`, `Write`, `VerifyIntegrity`, `Lock`, `Backup` i `Recover`, format V1 z `BouncyCastle.Cryptography 2.7.0`, atomową publikację, wyłączną blokadę i jawne stany błędów. Lokalny suite Vault przechodzi 13/13, a niezależny security review zakończył się bez otwartych `CRITICAL`/`HIGH`. Szczegóły: [VAULT_V4_IMPLEMENTATION.md](VAULT_V4_IMPLEMENTATION.md). Runtime Windows i Android pozostaje platformowym dowodem wymaganym przed wydaniem produktu; V5 nadal nie jest rozpoczęte.
+
 Minimalny kontrakt:
 
 ```text
