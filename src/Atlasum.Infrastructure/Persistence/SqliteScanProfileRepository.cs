@@ -26,6 +26,8 @@ public sealed class SqliteScanProfileRepository : IScanProfileRepository
             Directory.CreateDirectory(databaseDirectory);
         }
 
+        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = fullDatabasePath,
@@ -136,7 +138,9 @@ public sealed class SqliteScanProfileRepository : IScanProfileRepository
     private void InitializeSchema()
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             PRAGMA foreign_keys = ON;
 
@@ -152,5 +156,7 @@ public sealed class SqliteScanProfileRepository : IScanProfileRepository
             );
             """;
         command.ExecuteNonQuery();
+        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
+        transaction.Commit();
     }
 }

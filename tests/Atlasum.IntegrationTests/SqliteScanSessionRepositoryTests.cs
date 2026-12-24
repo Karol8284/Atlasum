@@ -157,14 +157,16 @@ public sealed class SqliteScanSessionRepositoryTests
                         last_write_time_utc TEXT NOT NULL,
                         last_access_time_utc TEXT NOT NULL,
                         attributes INTEGER NOT NULL,
-                        PRIMARY KEY (scan_id, relative_path)
+                        PRIMARY KEY (scan_id, relative_path),
+                        FOREIGN KEY (scan_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
                     );
                     CREATE TABLE scan_errors (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         scan_id TEXT NOT NULL,
                         path TEXT NOT NULL,
                         error_type TEXT NOT NULL,
-                        message TEXT NOT NULL
+                        message TEXT NOT NULL,
+                        FOREIGN KEY (scan_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
                     );
                     """;
                 command.ExecuteNonQuery();

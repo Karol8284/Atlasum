@@ -27,6 +27,8 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
             Directory.CreateDirectory(databaseDirectory);
         }
 
+        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = fullDatabasePath,
@@ -367,7 +369,9 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
     private void InitializeSchema()
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             PRAGMA foreign_keys = ON;
 
@@ -410,14 +414,19 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
                 ON scan_files (scan_id, size_bytes DESC);
             """;
         command.ExecuteNonQuery();
-        EnsureCompletionColumn(connection);
+        EnsureCompletionColumn(connection, transaction);
+        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
+        transaction.Commit();
     }
 
-    private static void EnsureCompletionColumn(SqliteConnection connection)
+    private static void EnsureCompletionColumn(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
     {
         var hasCompletionColumn = false;
         {
             using var pragmaCommand = connection.CreateCommand();
+            pragmaCommand.Transaction = transaction;
             pragmaCommand.CommandText = "PRAGMA table_info(scan_sessions);";
             using var reader = pragmaCommand.ExecuteReader();
 
@@ -437,6 +446,7 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         }
 
         using var alterCommand = connection.CreateCommand();
+        alterCommand.Transaction = transaction;
         alterCommand.CommandText = "ALTER TABLE scan_sessions ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 1;";
         alterCommand.ExecuteNonQuery();
     }

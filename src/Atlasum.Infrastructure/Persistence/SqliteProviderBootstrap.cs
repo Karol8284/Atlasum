@@ -11,8 +11,7 @@ internal static class SqliteProviderBootstrap
 
     private static bool Initialize()
     {
-        SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_winsqlite3());
-        SQLitePCL.raw.FreezeProvider();
+        SQLitePCL.Batteries_V2.Init();
         return true;
     }
 }
