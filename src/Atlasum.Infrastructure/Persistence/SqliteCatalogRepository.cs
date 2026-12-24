@@ -26,6 +26,8 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
             Directory.CreateDirectory(databaseDirectory);
         }
 
+        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = fullDatabasePath,
@@ -176,7 +178,9 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
     public IReadOnlyList<CatalogSavedView> List()
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT id, name, text_query, category_path, tag, relation_type, updated_at_utc
             FROM catalog_saved_views
@@ -372,7 +376,9 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
     private void InitializeSchema()
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             PRAGMA foreign_keys = ON;
 
@@ -417,6 +423,8 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
                 ON catalog_saved_views (updated_at_utc DESC);
             """;
         command.ExecuteNonQuery();
+        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
+        transaction.Commit();
     }
 
     private static string EscapeLike(string value)

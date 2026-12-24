@@ -927,6 +927,7 @@ public sealed class ConsoleApplication
         output.WriteLine("  atlasum export <json|csv> <output-path> [scan-id]");
         output.WriteLine("  atlasum archive inspect <zip-path>");
         output.WriteLine("  atlasum backup verify <source-root> <backup-root> [--hash]");
+        ConsoleDatabaseMaintenance.WriteHelp(output);
         ConsoleVaultPreview.WriteHelp(output);
         WriteRecommendationHelp(output);
         WriteProfileHelp(output);

@@ -709,6 +709,8 @@ Praca jest podzielona na bramki V2-V5. AI lub człowiek może realizować tylko 
 
 Cel: zakończyć podstawę, na której Vault może zostać dodany bez refaktoryzacji istniejących funkcji.
 
+Status: część Web/CLI jest gotowa do release technicznego. SQLite korzysta ze współdzielonego providera wieloplatformowego, testy trwałości, widoków, porównania, migracji i odzyskiwania katalogu przechodzą, a zależności bezpośrednie nie mają zgłoszonych ostrzeżeń. Ręczny smoke test Web został wykonany i zapisany wraz z dowodami build/test/publish w [VAULT_V2_BOUNDARY.md](VAULT_V2_BOUNDARY.md). Bramka produktu pozostaje otwarta do czasu wykonania i zapisania ręcznych smoke testów Windows i Android.
+
 Zakres:
 
 - domknąć ręczne smoke testy Web, Windows i Androida,

@@ -26,6 +26,8 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
             Directory.CreateDirectory(databaseDirectory);
         }
 
+        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = fullDatabasePath,
@@ -146,7 +148,9 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
     public IReadOnlyList<OperationJournalEntry> GetJournal(Guid planId)
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             SELECT occurred_at_utc, event_type, message
             FROM operation_journal
@@ -227,7 +231,9 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
     private void InitializeSchema()
     {
         using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             PRAGMA foreign_keys = ON;
 
@@ -262,5 +268,7 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
                 ON operation_journal (plan_id, id);
             """;
         command.ExecuteNonQuery();
+        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
+        transaction.Commit();
     }
 }

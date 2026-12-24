@@ -1,0 +1,361 @@
+using Atlasum.ConsoleApp;
+using Atlasum.Core.Catalog;
+using Atlasum.Core.Inventory;
+using Atlasum.Core.Persistence;
+using Atlasum.Core.ScanProfiles;
+using Atlasum.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+
+namespace Atlasum.IntegrationTests;
+
+public sealed class SqliteDatabaseMaintenanceServiceTests
+{
+    [Fact]
+    public void BackupAndRestore_RestoreCatalogSnapshotWithoutOverwritingBackup()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var backupPath = Path.Combine(databaseDirectory, "atlasum-backup.db");
+        var itemPath = Path.Combine(databaseDirectory, "archive", "photo.jpg");
+
+        try
+        {
+            var sessionRepository = new SqliteScanSessionRepository(databasePath);
+            var catalogRepository = new SqliteCatalogRepository(databasePath);
+            _ = new SqliteOperationPlanRepository(databasePath);
+            var profileRepository = new SqliteScanProfileRepository(databasePath);
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            var session = ScanSession.Create(
+                Path.GetDirectoryName(itemPath)!,
+                DateTime.UtcNow.AddMinutes(-2),
+                DateTime.UtcNow.AddMinutes(-1),
+                [],
+                []);
+            var profile = new ScanProfile(
+                Guid.NewGuid(),
+                "Archive",
+                Path.GetDirectoryName(itemPath)!,
+                IncludeHiddenAndSystemFiles: false,
+                FollowReparsePoints: false,
+                MaximumDepth: null,
+                ExcludedDirectoryPaths: [],
+                UpdatedAtUtc: DateTime.UtcNow);
+
+            sessionRepository.Save(session);
+            catalogRepository.Save(new CatalogEntry(
+                itemPath,
+                "Photos/Trips",
+                "Original note",
+                [],
+                [],
+                DateTime.UtcNow));
+            new CatalogViewService(catalogRepository).Save(
+                "Trips",
+                new CatalogSearchFilter(CategoryPath: "Photos"));
+            profileRepository.Save(profile);
+
+            Assert.Equal(backupPath, maintenance.Backup(backupPath));
+            Assert.True(maintenance.Verify(backupPath).IsValid);
+            Assert.Throws<IOException>(() => maintenance.Backup(backupPath));
+
+            catalogRepository.Save(new CatalogEntry(
+                itemPath,
+                "Documents",
+                "Changed after backup",
+                [],
+                [],
+                DateTime.UtcNow));
+
+            maintenance.Restore(backupPath);
+
+            var restoredCatalog = new SqliteCatalogRepository(databasePath);
+            var restoredSession = new SqliteScanSessionRepository(databasePath).Get(session.Id);
+            var restoredEntry = restoredCatalog.Get(itemPath);
+            Assert.NotNull(restoredSession);
+            Assert.NotNull(restoredEntry);
+            Assert.Equal("Photos/Trips", restoredEntry.CategoryPath);
+            Assert.Equal("Original note", restoredEntry.Note);
+            Assert.Single(new CatalogViewService(restoredCatalog).List());
+            Assert.Equal("Archive", Assert.Single(new SqliteScanProfileRepository(databasePath).List()).Name);
+            Assert.Empty(Directory.EnumerateFiles(databaseDirectory, "*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_RejectsCorruptedBackupAndPreservesActiveDatabase()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var invalidBackupPath = Path.Combine(databaseDirectory, "invalid.db");
+
+        try
+        {
+            _ = new SqliteScanSessionRepository(databasePath);
+            _ = new SqliteCatalogRepository(databasePath);
+            _ = new SqliteOperationPlanRepository(databasePath);
+            _ = new SqliteScanProfileRepository(databasePath);
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            File.WriteAllText(invalidBackupPath, "not a sqlite database");
+
+            var verification = maintenance.Verify(invalidBackupPath);
+
+            Assert.False(verification.IsValid);
+            Assert.NotEmpty(verification.Errors);
+            Assert.Throws<InvalidDataException>(() => maintenance.Restore(invalidBackupPath));
+            Assert.True(maintenance.Verify(databasePath).IsValid);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Verify_RejectsSqliteDatabaseWithIncompleteAtlasumSchema()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "foreign.db");
+
+        try
+        {
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE scan_sessions (id TEXT PRIMARY KEY);";
+                command.ExecuteNonQuery();
+            }
+
+            var verification = maintenance.Verify(databasePath);
+
+            Assert.False(verification.IsValid);
+            Assert.Contains(
+                verification.Errors,
+                error => error.Contains("not an Atlasum database", StringComparison.Ordinal));
+            Assert.Contains(
+                verification.Errors,
+                error => error.Contains("scan_sessions.root_path", StringComparison.Ordinal));
+            Assert.Contains(
+                verification.Errors,
+                error => error.Contains("catalog_entries", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RepositoryInitialization_RejectsForeignDatabaseWithoutMutatingIt()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "foreign.db");
+
+        try
+        {
+            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "CREATE TABLE external_records (id TEXT PRIMARY KEY, value TEXT);";
+                command.ExecuteNonQuery();
+            }
+
+            var exception = Assert.Throws<InvalidDataException>(
+                () => new SqliteScanSessionRepository(databasePath));
+
+            Assert.Contains("not an Atlasum database", exception.Message);
+            using var verificationConnection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
+            verificationConnection.Open();
+            using var tableCommand = verificationConnection.CreateCommand();
+            tableCommand.CommandText =
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'scan_sessions';";
+            Assert.Equal(0L, tableCommand.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LegacyMigration_DoesNotDependOnRepositoryInitializationOrder()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    PRAGMA application_id = 0;
+                    PRAGMA user_version = 0;
+                    ALTER TABLE scan_sessions DROP COLUMN is_completed;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            _ = new SqliteScanProfileRepository(databasePath);
+            _ = new SqliteCatalogRepository(databasePath);
+
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            Assert.True(maintenance.Verify(databasePath).IsValid);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_OverwritesCorruptedActiveDatabaseFromVerifiedBackup()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var backupPath = Path.Combine(databaseDirectory, "atlasum-backup.db");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            maintenance.Backup(backupPath);
+            File.WriteAllText(databasePath, "corrupted active database");
+
+            maintenance.Restore(backupPath);
+
+            Assert.True(maintenance.Verify(databasePath).IsValid);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_RefusesDamagedDatabaseWhileSidecarExists()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var backupPath = Path.Combine(databaseDirectory, "atlasum-backup.db");
+        var sidecarPath = databasePath + "-wal";
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            maintenance.Backup(backupPath);
+            File.WriteAllText(databasePath, "corrupted active database");
+            File.WriteAllText(sidecarPath, "active sqlite sidecar");
+
+            var exception = Assert.Throws<IOException>(() => maintenance.Restore(backupPath));
+
+            Assert.Contains("Close all Atlasum hosts", exception.Message);
+            Assert.Equal("corrupted active database", File.ReadAllText(databasePath));
+            Assert.True(File.Exists(sidecarPath));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_RefusesValidActiveDatabaseWhileSidecarExists()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var backupPath = Path.Combine(databaseDirectory, "atlasum-backup.db");
+        var sidecarPath = databasePath + "-wal";
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            maintenance.Backup(backupPath);
+            File.WriteAllText(sidecarPath, "active sqlite sidecar");
+
+            var exception = Assert.Throws<IOException>(() => maintenance.Restore(backupPath));
+
+            Assert.Contains("Close all Atlasum hosts", exception.Message);
+            Assert.True(maintenance.Verify(databasePath).IsValid);
+            Assert.True(File.Exists(sidecarPath));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ConsoleRestore_RequiresConfirmation()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var backupPath = Path.Combine(databaseDirectory, "atlasum-backup.db");
+        var itemPath = Path.Combine(databaseDirectory, "archive", "photo.jpg");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var catalogRepository = new SqliteCatalogRepository(databasePath);
+            var catalog = new PersonalCatalogService(catalogRepository);
+            catalog.SetCategory(itemPath, "Original");
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            maintenance.Backup(backupPath);
+            catalog.SetCategory(itemPath, "Changed");
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+
+            Assert.Equal(
+                2,
+                ConsoleDatabaseMaintenance.Run(
+                    ["database", "restore", backupPath],
+                    maintenance,
+                    output,
+                    error));
+            Assert.Contains("--confirm", error.ToString());
+            Assert.Equal("Changed", catalogRepository.Get(itemPath)?.CategoryPath);
+
+            error.GetStringBuilder().Clear();
+            Assert.Equal(
+                0,
+                ConsoleDatabaseMaintenance.Run(
+                    ["database", "restore", backupPath, "--confirm"],
+                    maintenance,
+                    output,
+                    error));
+
+            Assert.Equal("Original", new SqliteCatalogRepository(databasePath).Get(itemPath)?.CategoryPath);
+            Assert.Contains("Restart all Atlasum hosts", output.ToString());
+            Assert.Empty(error.ToString());
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    private static void InitializeCompleteSchema(string databasePath)
+    {
+        _ = new SqliteScanSessionRepository(databasePath);
+        _ = new SqliteCatalogRepository(databasePath);
+        _ = new SqliteOperationPlanRepository(databasePath);
+        _ = new SqliteScanProfileRepository(databasePath);
+    }
+
+    private static string CreateTemporaryDirectory()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "Atlasum.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+}

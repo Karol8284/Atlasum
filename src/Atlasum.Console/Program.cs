@@ -10,6 +10,14 @@ try
 {
 	var startupArguments = StartupArguments.Parse(args);
 	var databasePath = startupArguments.DatabasePath ?? AtlasumStoragePaths.GetDefaultDatabasePath();
+	if (ConsoleDatabaseMaintenance.IsMaintenanceCommand(startupArguments.CommandArguments))
+	{
+		return ConsoleDatabaseMaintenance.Run(
+			startupArguments.CommandArguments,
+			new SqliteDatabaseMaintenanceService(databasePath),
+			System.Console.Out,
+			System.Console.Error);
+	}
 	if (ConsoleVaultPreview.IsVaultCommand(startupArguments.CommandArguments))
 	{
 		return ConsoleVaultPreview.Run(
