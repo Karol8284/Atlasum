@@ -895,6 +895,14 @@ Cel: umożliwić użytkownikowi tworzenie i zarządzanie lokalnymi `.vault` bez 
 
 Status: zaimplementowany Web-host slice 2026-12-24. Strona `/vaults` obsługuje create, list/verify, open, lock, backup i recovery; sesja jest powiązana z losowym browser cookie, wygasa po 15 minutach, a host czyści wszystkie sesje przy shutdown. `Presentation` widzi jedynie capability link, natomiast formularz sekretów pozostaje w Razor Pages `Atlasum.Web`. 5/5 testów lifecycle, pełna regresja i browser create/open/backup/lock przechodzą. Dodawanie treści, UI media i Drive jako backup pozostają poza zakresem.
 
+### Program mediów Vault + storage provider
+
+Cel: dodać lokalny intake i preview zdjęć/PDF/filmów, a następnie opcjonalny transport zaszyfrowanych blobów do Google Drive, OneDrive, Azure Blob i AWS S3.
+
+Status: zaprojektowany jako osobny program M0-M8. Pełny plan, kolejność bramek, kryteria testów, provider-neutral contract i ograniczenia bezpieczeństwa znajdują się w [MEDIA_VAULT_CLOUD_ROADMAP.md](MEDIA_VAULT_CLOUD_ROADMAP.md).
+
+Warunek kolejności: M0 lokalny kontrakt → M1 intake → M2 preview → M3 provider-neutral storage → dopiero potem providerzy M4-M7 i wielourządzeniowość M8. Nie wolno zaczynać implementacji Drive/OneDrive/Azure/S3 od uploadu jawnej zawartości ani pomijać lokalnego preview.
+
 ## 8. Kierunki po pełnej roadmapie
 
 Poniższe kierunki nie są zobowiązaniem produktowym. Należy je rozważać dopiero po spełnieniu kryteriów wcześniejszych etapów i po pomiarze rzeczywistych potrzeb użytkownika.
