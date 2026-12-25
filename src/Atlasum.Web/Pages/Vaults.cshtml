@@ -15,25 +15,30 @@
 </head>
 <body>
 <div class="app-shell">
+    <a class="skip-link" href="#main-content">Przejdź do treści</a>
     <header class="topbar">
         <a class="brand" href="/" aria-label="Atlasum dashboard">
             <span class="brand-mark" aria-hidden="true">A</span>
-            <span>Atlasum</span>
+            <span class="brand-copy">
+                <strong>Atlasum</strong>
+                <small>Local knowledge workspace</small>
+            </span>
         </a>
         <nav class="topbar-nav" aria-label="Główna nawigacja">
-            <a href="/">Dashboard</a>
-            <a href="/drive">Google Drive</a>
-            <a href="/vaults">Sejfy</a>
+            <a class="nav-link" href="/">Dashboard</a>
+            <a class="nav-link" href="/drive">Google Drive</a>
+            <a class="nav-link nav-link--active" aria-current="page" href="/vaults">Sejfy</a>
             <span class="host-state">LOCAL</span>
         </nav>
     </header>
 
-    <main id="main-content" class="main-content">
+    <main id="main-content" class="main-content" tabindex="-1">
         <div class="vaults-page">
             <section class="page-heading">
                 <div>
                     <p class="eyebrow">LOKALNE BEZPIECZEŃSTWO</p>
                     <h1>Sejfy</h1>
+                    <p class="page-subtitle">Twórz niezależne, zaszyfrowane przestrzenie lokalne i zarządzaj ich cyklem życia.</p>
                 </div>
                 @if (Model.OpenSession is not null)
                 {
@@ -200,7 +205,8 @@
     </main>
 
     <footer class="footer">
-        <span>Local Vault workspace</span>
+        <span>Atlasum · encrypted local storage</span>
+        <span class="footer-state">Sejfy niezależne od Google Drive</span>
     </footer>
 </div>
 </body>

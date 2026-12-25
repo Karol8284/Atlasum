@@ -2,32 +2,56 @@
 @using Atlasum.Application.GoogleDrive
 @using Atlasum.Application.Vault
 @inject IServiceProvider Services
+@inject NavigationManager Navigation
 
 <div class="app-shell">
+    <a class="skip-link" href="#main-content">Przejdź do treści</a>
     <header class="topbar">
         <a class="brand" href="/" aria-label="Atlasum dashboard">
             <span class="brand-mark" aria-hidden="true">A</span>
-            <span>Atlasum</span>
+            <span class="brand-copy">
+                <strong>Atlasum</strong>
+                <small>Local knowledge workspace</small>
+            </span>
         </a>
         <nav class="topbar-nav" aria-label="Główna nawigacja">
-            <a href="/">Dashboard</a>
+            <a class="@NavClass("/")" aria-current="@AriaCurrent("/")" href="/">Dashboard</a>
             @if (Services.GetService(typeof(GoogleDriveWorkspaceService)) is not null)
             {
-                <a href="/drive">Google Drive</a>
+                <a class="@NavClass("/drive")" aria-current="@AriaCurrent("/drive")" href="/drive">Google Drive</a>
             }
             @if ((Services.GetService(typeof(IVaultHostCapability)) as IVaultHostCapability)?.CanManageLocalVaults == true)
             {
-                <a href="/vaults">Sejfy</a>
+                <a class="@NavClass("/vaults")" aria-current="@AriaCurrent("/vaults")" href="/vaults">Sejfy</a>
             }
             <span class="host-state">LOCAL</span>
         </nav>
     </header>
 
-    <main id="main-content" class="main-content">
+    <main id="main-content" class="main-content" tabindex="-1">
         @Body
     </main>
 
     <footer class="footer">
-        <span>Local workspace</span>
+        <span>Atlasum · local-first · read-only by default</span>
+        <span class="footer-state">Dane pozostają na urządzeniu</span>
     </footer>
 </div>
+
+@code {
+    private bool IsCurrent(string path)
+    {
+        var relative = Navigation.ToBaseRelativePath(Navigation.Uri)
+            .Split('?', '#')[0]
+            .Trim('/');
+        var expected = path.Trim('/');
+        return expected.Length == 0
+            ? relative.Length == 0
+            : relative.Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+              relative.StartsWith(expected + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private string? NavClass(string path) => IsCurrent(path) ? "nav-link nav-link--active" : "nav-link";
+
+    private string? AriaCurrent(string path) => IsCurrent(path) ? "page" : null;
+}

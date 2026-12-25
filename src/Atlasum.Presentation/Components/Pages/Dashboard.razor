@@ -31,10 +31,14 @@
 <div class="dashboard-page">
     <section class="page-heading" aria-labelledby="dashboard-title">
         <div>
-            <p class="eyebrow">LOCAL WORKSPACE</p>
+            <p class="eyebrow">PRZESTRZEŃ LOKALNA</p>
             <h1 id="dashboard-title">Atlasum</h1>
+            <p class="page-subtitle">Skanuj, rozumiej i porządkuj archiwum bez skracania kontroli nad plikami.</p>
         </div>
-        <button class="refresh-button" type="button" @onclick="ReloadDashboard" disabled="@_isScanning">Odśwież dane</button>
+        <button class="refresh-button button-with-icon" type="button" @onclick="ReloadDashboard" disabled="@_isScanning">
+            <span aria-hidden="true">↻</span>
+            Odśwież dane
+        </button>
     </section>
 
     <section class="latest-scan" aria-labelledby="latest-scan-title">
@@ -48,7 +52,7 @@
             else
             {
                 <h2 id="latest-scan-title">Brak ukończonych skanów</h2>
-                <p>Uruchom skan z konsoli, aby zobaczyć podsumowanie.</p>
+                <p>Dodaj folder poniżej, aby utworzyć pierwszy lokalny snapshot.</p>
             }
         </div>
 
@@ -94,7 +98,7 @@
                 }
             </div>
         </form>
-        <p class="folder-scan-note">Web używa ścieżki wpisanej ręcznie. Windows MAUI udostępnia natywne okno wyboru, a Android Storage Access Framework tworzy prywatny lokalny snapshot do read-only skanu i może ponownie użyć ważnego grantu.</p>
+        <p class="folder-scan-note">Skan jest read-only: nie przenosi, nie usuwa i nie zmienia plików. Web używa wpisanej ścieżki; Windows i Android korzystają z natywnych pickerów.</p>
     </section>
 
     <section class="data-section catalog-search" aria-labelledby="catalog-search-title">
