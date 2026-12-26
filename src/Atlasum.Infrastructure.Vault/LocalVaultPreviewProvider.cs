@@ -10,7 +10,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
 {
     private readonly VaultSession _session;
     private readonly List<ZeroingReadOnlyStream> _streams = [];
-    private readonly object _sync = new();
+    private readonly SemaphoreSlim _operation = new(1, 1);
     private bool _disposed;
 
     private LocalVaultPreviewProvider(VaultSession session)
@@ -32,9 +32,14 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
     {
         get
         {
-            lock (_sync)
+            _operation.Wait();
+            try
             {
                 return !_disposed && _session.Status == VaultStatus.Open;
+            }
+            finally
+            {
+                _operation.Release();
             }
         }
     }
@@ -42,24 +47,74 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
     /// <inheritdoc />
     public IReadOnlyList<VaultPreviewItem> List()
     {
-        lock (_sync)
+        _operation.Wait();
+        try
         {
-            EnsureOpen();
+            EnsureOpenUnsafe();
             return _session.ListEntries()
                 .Select(entry => new VaultPreviewItem(entry.Name, entry.Length))
                 .ToArray();
+        }
+        finally
+        {
+            _operation.Release();
         }
     }
 
     /// <inheritdoc />
     public Stream OpenRead(string entryName)
     {
-        lock (_sync)
+        _operation.Wait();
+        try
         {
-            EnsureOpen();
+            EnsureOpenUnsafe();
             var stream = new ZeroingReadOnlyStream(_session.Read(entryName));
             _streams.Add(stream);
             return stream;
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Lists authenticated media metadata while the Vault session remains open.
+    /// </summary>
+    internal IReadOnlyList<MediaObject> ListMedia()
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return _session.ListMedia().Objects;
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Atomically imports one explicitly selected local media source.
+    /// </summary>
+    internal async Task<MediaObject> ImportMediaAsync(
+        Stream source,
+        long contentLength,
+        CancellationToken cancellationToken)
+    {
+        await _operation.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureOpenUnsafe();
+            return await _session.ImportMediaAsync(
+                source,
+                contentLength,
+                cancellationToken: cancellationToken);
+        }
+        finally
+        {
+            _operation.Release();
         }
     }
 
@@ -68,22 +123,23 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
     /// </summary>
     internal string Backup(string outputPath)
     {
-        lock (_sync)
+        _operation.Wait();
+        try
         {
-            EnsureOpen();
+            EnsureOpenUnsafe();
             return _session.Backup(outputPath);
+        }
+        finally
+        {
+            _operation.Release();
         }
     }
 
     /// <inheritdoc />
     public void Lock()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        lock (_sync)
+        _operation.Wait();
+        try
         {
             if (_disposed)
             {
@@ -99,14 +155,18 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
             _session.Lock();
             _disposed = true;
         }
+        finally
+        {
+            _operation.Release();
+        }
     }
 
     /// <inheritdoc />
     public void Dispose() => Lock();
 
-    private void EnsureOpen()
+    private void EnsureOpenUnsafe()
     {
-        if (_disposed || !IsOpen)
+        if (_disposed || _session.Status != VaultStatus.Open)
         {
             throw new InvalidOperationException("The Vault preview session is locked.");
         }

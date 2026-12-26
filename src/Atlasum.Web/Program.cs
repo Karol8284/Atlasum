@@ -26,7 +26,12 @@ if (webPort is < 1024 or > 65535)
     throw new InvalidOperationException("Atlasum:Web:Port must be between 1024 and 65535.");
 }
 
-builder.WebHost.ConfigureKestrel(options => options.ListenLocalhost(webPort));
+const long maximumMediaRequestBytes = 20L * 1024 * 1024;
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.ListenLocalhost(webPort);
+    options.Limits.MaxRequestBodySize = maximumMediaRequestBytes;
+});
 
 var configuredDatabasePath = builder.Configuration["Atlasum:DatabasePath"];
 var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
@@ -34,7 +39,17 @@ var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)
     : configuredDatabasePath;
 
 builder.Services
-    .AddRazorPages();
+    .AddRazorPages()
+    .AddRazorPagesOptions(options =>
+    {
+        options.Conventions.AddPageApplicationModelConvention(
+            "/Vaults",
+            model => model.Filters.Add(
+                new Microsoft.AspNetCore.Mvc.RequestFormLimitsAttribute
+                {
+                    MultipartBodyLengthLimit = maximumMediaRequestBytes
+                }));
+    });
 builder.Services
     .AddRazorComponents()
     .AddInteractiveServerComponents();

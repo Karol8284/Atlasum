@@ -57,7 +57,33 @@ M0 intentionally does not implement file intake, UI, range HTTP responses, cloud
 upload, or any provider adapter. Existing Vault V1 payloads without a media section
 remain readable, and new empty Vaults retain the legacy payload shape.
 
-Validation on 2026-12-25:
+## M1 local intake
+
+An explicitly unlocked `VaultSession` can import one local source:
+
+```csharp
+await using var source = File.OpenRead(selectedFile);
+var media = await session.ImportMediaAsync(
+    source,
+    source.Length,
+    cancellationToken: cancellationToken);
+```
+
+M1 validates the declared size before allocation, reads in bounded 1 MiB chunks,
+computes SHA-256 while reading, verifies the M0 signature allow-list, then
+publishes content and `MediaObject` metadata in one authenticated generation.
+Cancellation or an error before atomic replacement leaves the prior generation
+active. The original source is never moved, deleted, or rewritten.
+
+Because Vault V1 serializes and encrypts one monolithic payload, the default
+`MediaLimits.Intake` budget is 16 MiB per object and 16 chunks. Hosts must use
+that budget until a future chunked Vault format removes the multi-copy commit
+cost. The M0 stream contract remains limited to 64 MiB and is not changed by M1.
+
+M1 contains no preview endpoint, range response, cloud API, provider adapter, or
+UI-independent mutation port in `Atlasum.Application`.
+
+Validation for M0 on 2026-12-25:
 
 - focused Vault suite: 44/44,
 - full Core/Integration/Vault/SecureSync regression: 157/157,
@@ -65,6 +91,17 @@ Validation on 2026-12-25:
 - Vault package: `.nupkg` and `.snupkg` created successfully,
 - focused security review: no open `HIGH` or `CRITICAL`; the reported `MEDIUM`
   invalidation/delivery race was fixed and rechecked as resolved.
+- M1 remains a local, single-device intake gate; no production mobile claim is
+  made until Windows and Android runtime smoke tests pass.
+
+Validation for M1 on 2026-12-26:
+
+- Vault suite: 54/54,
+- full Core/Integration/Vault/SecureSync regression: 170/170,
+- Web and Console Release builds: 0 warnings and 0 errors,
+- Vault `.nupkg` and `.snupkg`: created successfully,
+- focused Web runtime intake/lock/reopen: PASS,
+- focused security review: no `HIGH` or `CRITICAL` findings.
 
 Recovery requires a valid 64-character hexadecimal recovery token and a replacement password. It atomically rotates both wrappers and returns a new recovery token:
 

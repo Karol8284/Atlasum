@@ -128,6 +128,76 @@ public sealed class LocalVaultCatalogServiceTests
             path => path.EndsWith("escape.vault", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Import_persists_media_after_lock_and_service_restart()
+    {
+        using var workspace = new VaultTestWorkspace();
+        byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+
+        using (var catalog = new LocalVaultCatalogService(workspace.Path))
+        {
+            using var creation = catalog.Create("Documents", Password.AsMemory());
+            catalog.Open(SessionId, "Documents", Password.AsMemory());
+            var imported = await catalog.ImportMediaAsync(
+                SessionId,
+                new MemoryStream(content, writable: false),
+                content.LongLength);
+            var active = catalog.GetOpenSession(SessionId);
+
+            Assert.NotNull(active);
+            Assert.Equal(imported, Assert.Single(active.Media));
+            Assert.Contains(imported.OpaquePath, active.Entries.Select(entry => entry.Name));
+            catalog.Lock(SessionId);
+        }
+
+        using var restarted = new LocalVaultCatalogService(workspace.Path);
+        var reopened = restarted.Open(
+            SessionId,
+            "Documents",
+            Password.AsMemory());
+        var media = Assert.Single(reopened.Media);
+        Assert.Equal("image/jpeg", media.MimeType);
+        Assert.Equal(content.LongLength, media.Length);
+        Assert.True(restarted.Verify("Documents").IsValid);
+    }
+
+    [Fact]
+    public async Task Cancelled_import_keeps_open_vault_and_previous_manifest()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using var catalog = new LocalVaultCatalogService(workspace.Path);
+        using var creation = catalog.Create("Documents", Password.AsMemory());
+        catalog.Open(SessionId, "Documents", Password.AsMemory());
+        using var cancellation = new CancellationTokenSource();
+        var stream = new CancellingStream(
+            cancellation,
+            [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => catalog.ImportMediaAsync(
+                SessionId,
+                stream,
+                stream.Length,
+                cancellation.Token));
+
+        var active = catalog.GetOpenSession(SessionId);
+        Assert.NotNull(active);
+        Assert.Empty(active.Media);
+        Assert.Empty(active.Entries);
+    }
+
+    [Fact]
+    public void Application_preview_interface_remains_read_only()
+    {
+        var methods = typeof(Atlasum.Application.Vault.IVaultPreviewProvider)
+            .GetMethods()
+            .Select(method => method.Name)
+            .ToArray();
+
+        Assert.DoesNotContain("ImportMediaAsync", methods);
+        Assert.DoesNotContain("Write", methods);
+    }
+
     private sealed class VaultTestWorkspace : IDisposable
     {
         public VaultTestWorkspace()
@@ -157,5 +227,19 @@ public sealed class LocalVaultCatalogServiceTests
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan duration) => _now += duration;
+    }
+
+    private sealed class CancellingStream(
+        CancellationTokenSource cancellation,
+        byte[] content) : MemoryStream(content, writable: false)
+    {
+        public override ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            cancellation.Cancel();
+            cancellationToken.ThrowIfCancellationRequested();
+            return base.ReadAsync(buffer, cancellationToken);
+        }
     }
 }

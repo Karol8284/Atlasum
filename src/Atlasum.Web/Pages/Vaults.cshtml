@@ -176,6 +176,16 @@
                         Sesja wygasa po 15 minutach bez użycia i jest blokowana przy zatrzymaniu hosta.
                     </p>
                     <div class="action-row">
+                        <form method="post" enctype="multipart/form-data" asp-page-handler="ImportMedia" class="vault-inline-form">
+                            <label for="vault-media-file">Dodaj JPG, PNG, WebP, PDF, MP4 lub WebM</label>
+                            <input id="vault-media-file"
+                                   name="MediaFile"
+                                   type="file"
+                                   accept=".jpg,.jpeg,.png,.webp,.pdf,.mp4,.webm,image/jpeg,image/png,image/webp,application/pdf,video/mp4,video/webm"
+                                   required />
+                            <button class="refresh-button" type="submit">Dodaj do sejfu</button>
+                            <small>Limit M1: 16 MiB. MIME musi zgadzać się z sygnaturą pliku. Oryginał pozostaje bez zmian.</small>
+                        </form>
                         <form method="post" asp-page-handler="Backup">
                             <button class="report-button" type="submit">Utwórz lokalny backup</button>
                         </form>
@@ -183,16 +193,42 @@
                             <button class="report-button" type="submit">Zablokuj teraz</button>
                         </form>
                     </div>
-                    @if (Model.OpenSession.Entries.Count == 0)
+                    @if (Model.OpenSession.Media.Count == 0)
                     {
-                        <p class="empty-copy">Sejf jest pusty. V5 UI pozostaje read-only; dodawanie treści przez UI należy do osobnego workflow.</p>
+                        <p class="empty-copy">Sejf nie zawiera jeszcze zatwierdzonych obiektów media. Wybierz plik powyżej, aby wykonać lokalny intake.</p>
                     }
                     else
                     {
                         <table>
+                            <thead><tr><th>Media</th><th>MIME</th><th>Rozmiar</th><th>SHA-256</th></tr></thead>
+                            <tbody>
+                                @foreach (var media in Model.OpenSession.Media)
+                                {
+                                    <tr>
+                                        <td><code>@media.Id</code></td>
+                                        <td>@media.MimeType</td>
+                                        <td>@Model.FormatBytes(media.Length)</td>
+                                        <td><code>@media.ContentHash[..12]…</code></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                    @{
+                        var mediaPaths = Model.OpenSession.Media
+                            .Select(media => media.OpaquePath)
+                            .ToHashSet(StringComparer.Ordinal);
+                        var legacyEntries = Model.OpenSession.Entries
+                            .Where(entry => !mediaPaths.Contains(entry.Name))
+                            .ToArray();
+                    }
+                    @if (legacyEntries.Length > 0)
+                    {
+                        <h3>Wpisy V4/V5 bez katalogu media</h3>
+                        <table>
                             <thead><tr><th>Wpis</th><th>Rozmiar</th></tr></thead>
                             <tbody>
-                                @foreach (var entry in Model.OpenSession.Entries)
+                                @foreach (var entry in legacyEntries)
                                 {
                                     <tr><td><code>@entry.Name</code></td><td>@Model.FormatBytes(entry.Length)</td></tr>
                                 }

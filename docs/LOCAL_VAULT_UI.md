@@ -17,7 +17,8 @@ Sekrety przyjmowane są wyłącznie w hostowej warstwie `Atlasum.Web`. `Applicat
 - encrypted backup,
 - recovery z tokenem i rotacją hasła/tokena,
 - automatyczne wygaśnięcie sesji po 15 minutach bez użycia,
-- lock wszystkich sesji przy disposal hosta.
+- lock wszystkich sesji przy disposal hosta,
+- M1 local intake JPG/PNG/WebP/PDF/MP4/WebM przez jawny file picker.
 
 Sejfy są przechowywane w:
 
@@ -44,12 +45,42 @@ Jeżeli .NET nie zwróci `LocalApplicationData`, Atlasum używa kolejno `XDG_DAT
 - nazwa sejfu musi pozostać bezpieczną nazwą pliku i nie może zawierać separatora ani wyjść poza katalog,
 - backup jest tworzony przez zweryfikowaną aktywną sesję i nie nadpisuje istniejącego pliku.
 
-Strona nie oferuje importu, edycji, uploadu zawartości ani podłączenia Google Drive do Vault.
+Strona nadal nie oferuje edycji istniejących wpisów, preview, uploadu cloud ani
+podłączenia Google Drive do Vault.
 
-## Walidacja 2026-12-24
+## M1 local media intake
 
-- testy lifecycle Vault katalogu: 5/5 PASS,
-- pełna regresja: 127/127 PASS (Core 22, Integration 76, Vault 14, SecureSync 15),
+Po odblokowaniu Vault strona Web przyjmuje jeden jawnie wybrany lokalny plik.
+Przyjazne rozszerzenia i typ przekazany przez browser są tylko wskazówką UI;
+decyzja MIME pochodzi z sygnatury binarnej. Strumień jest czytany w chunkach po
+1 MiB, hash SHA-256 jest liczony podczas odczytu, a content + `MediaObject` są
+publikowane atomowo w jednej nowej generacji.
+
+M1 używa konserwatywnego limitu 16 MiB na obiekt, ponieważ bieżący Vault V1 ma
+monolityczny payload i wymaga kilku pełnych kopii podczas szyfrowania/commitu.
+Kontrakt M0 nadal obsługuje obiekty do 64 MiB dla streamu, ale intake V1 nie
+obiecuje stałej pamięci dla pełnych 64 MiB. Zwiększenie tego limitu wymaga
+osobnej decyzji i zmiany formatu/streaming encryption, nie prostego podniesienia
+wartości.
+
+Windows i Android używają natywnego `FilePicker` w hostowym komponencie MAUI.
+Współdzielone `Application` i `Presentation` nie otrzymują hasła, klucza,
+fizycznej ścieżki Vault ani mutującego portu. Provider Android, który nie zwraca
+seekowalnego strumienia i wiarygodnej długości, jest odrzucany fail-closed.
+
+Anulowanie żądania pozostawia poprzednią generację Vault aktywną. Ostatni
+checkpoint cancellation występuje po zapisaniu tymczasowego pliku i przed
+`File.Move`; sam atomowy replace jest nieodwołalnym punktem commitu. Oryginalne
+źródło pozostaje bez zmian.
+
+M1 nadal nie udostępnia preview, range HTTP, miniatur, uploadu cloud ani żadnego
+providera.
+
+## Walidacja 2026-12-26
+
+- testy lifecycle + M1 Vault katalogu: 8/8 PASS,
+- Vault media: 54/54 PASS,
+- pełna regresja Core + Integration + Vault + SecureSync: 170/170 PASS,
 - Web Release build: 0 warningów, 0 błędów,
 - browser smoke:
   - strona i empty state: PASS,
@@ -59,9 +90,13 @@ Strona nie oferuje importu, edycji, uploadu zawartości ani podłączenia Google
   - empty preview: PASS,
   - encrypted backup: PASS,
   - lock: PASS,
-  - 0 błędów konsoli.
+  - 0 błędów konsoli,
+  - M1 upload syntetycznego JPG z fałszywym rozszerzeniem: PASS,
+  - lock/reopen zachowuje media manifest: PASS.
 
-Runtime Windows/Android pozostaje `NOT RUN`; nie używaj prawdziwych danych przed ukończeniem platform gate. Live Google OAuth i lokalna strona Vault są niezależne.
+Runtime Windows/Android nadal pozostaje `NOT RUN`; nie używaj prawdziwych danych
+przed ukończeniem platform gate. Live Google OAuth i lokalna strona Vault są
+niezależne.
 
 ## Komendy testowe
 

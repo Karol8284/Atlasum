@@ -122,6 +122,11 @@ Walidacja 2026-12-25:
 
 Cel: dodać zdjęcie, film lub PDF do Vault bez żadnego providera.
 
+Status implementacyjny: lokalny intake M1 jest zaimplementowany w `Atlasum.Vault`,
+adapterze `Atlasum.Infrastructure.Vault` oraz hostach Web/MAUI. Współdzielone
+`Application` i `Presentation` nadal nie przyjmują hasła, klucza ani fizycznej
+ścieżki Vault.
+
 Zakres:
 
 - jawny wybór pliku w Web/Windows/Android,
@@ -142,6 +147,33 @@ Kryterium przejścia:
 - użytkownik dodaje lokalnie syntetyczny JPG/PDF/MP4,
 - restart procesu zachowuje entry,
 - checksum i Vault integrity przechodzą.
+
+Stan po implementacji:
+
+- Web używa jawnie wybranego `IFormFile`; Windows/Android używają natywnego
+  `FilePicker`,
+- strumień jest czytany chunkami po 1 MiB, hashowany SHA-256 i walidowany przez
+  sygnaturę M0,
+- metadata `MediaObject` i plaintext entry są publikowane w jednej nowej
+  generacji Vault,
+- cancellation jest obserwowane podczas odczytu, zapisu tymczasowej generacji i
+  bezpośrednio przed atomowym `File.Move`,
+- domyślny limit intake M1 wynosi 16 MiB, aby ograniczyć jednoczesne pełne kopie
+  wymagane przez monolityczny payload Vault V1; allow-list/kontrakt M0 pozostaje
+  na 64 MiB,
+- oryginalny plik jest tylko odczytywany; Atlasum nie usuwa, nie przenosi i nie
+  zmienia jego ścieżki, rozmiaru ani mtime,
+- M2 preview, range HTTP, upload cloud i providery nie są implementowane.
+
+Walidacja 2026-12-26:
+
+- Vault intake: 54/54 testów `PASS`,
+- pełna regresja Core + Integration + Vault + SecureSync: 170/170 `PASS`,
+- Web i Console Release: 0 warningów, 0 błędów; Vault `.nupkg`/`.snupkg`: `PASS`,
+- Web runtime create/open/import/lock/reopen: `PASS` na syntetycznym JPG z
+  fałszywym rozszerzeniem; 0 błędów konsoli,
+- Windows/Android MAUI runtime: `NOT RUN` na hoście Linux,
+- bramki Windows/Android pozostają wymagane przed produkcyjnym claimem.
 
 ## Faza M2 - lokalny preview w odblokowanym Vault
 

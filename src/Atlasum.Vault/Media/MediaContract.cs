@@ -169,6 +169,16 @@ public sealed class MediaLimits
         maximumStreamDuration: TimeSpan.FromMinutes(5));
 
     /// <summary>
+    /// Gets the conservative intake limit for the current monolithic Vault V1 commit.
+    /// </summary>
+    public static MediaLimits Intake { get; } = new(
+        maximumObjectBytes: 16L * 1024 * 1024,
+        maximumChunkBytes: 1024 * 1024,
+        maximumChunkCount: 16,
+        maximumSignatureBytes: 4096,
+        maximumStreamDuration: TimeSpan.FromMinutes(5));
+
+    /// <summary>
     /// Creates an immutable set of media limits.
     /// </summary>
     public MediaLimits(
