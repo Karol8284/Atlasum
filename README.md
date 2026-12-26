@@ -4,18 +4,20 @@ Atlasum is a local-first application for inventorying, analyzing, and safely org
 
 ## Current status
 
-Vault V3 completed the security-design gate, V4 provides a local encrypted library, and V5 adds controlled read-only Console integration. Both V4 and V5 remain **technical previews**. Web/MAUI UI and catalog integration are not implemented; the full product release gate remains open because Windows and Android MAUI runtime smoke tests have not been completed in their native environments.
+Vault V3 completed the security-design gate, V4 provides a local encrypted library, V5 adds controlled read-only host integration, and M1 adds local media intake. These remain **technical previews**. Windows and Android MAUI runtime smoke tests have not been completed in their native environments, and the full product release gate remains open.
 
 This status is evidence-based and distinguishes successful builds from platform runtime tests:
 
 | Area | Status | Latest evidence |
 | --- | --- | --- |
 | Core tests | PASS | 22/22 on 2026-12-23 |
-| Integration tests | PASS | 76/76 on 2026-12-25 |
-| Vault V4/V5/M0 tests | PASS | 44/44 Vault tests on 2026-12-25 |
+| Integration tests | PASS | 79/79 M1 focused integration on 2026-12-26 |
+| Vault V4/V5/M0/M1 tests | PASS | 54/54 Vault tests on 2026-12-26 |
 | SecureSync V6 design-preview tests | PASS | 15/15 on 2026-12-24 |
+| Full regression | PASS | 170/170 Core, Integration, Vault and SecureSync tests on 2026-12-26 |
 | Vault NuGet technical preview | PASS | Local `.nupkg` packed without warnings and passed a fresh-package consumer smoke |
-| Web and Console Release builds | PASS | Both built with 0 warnings and 0 errors on 2026-12-23 |
+| Web and Console Release builds | PASS | Both built with 0 warnings and 0 errors on 2026-12-26 |
+| M1 Web intake smoke | PASS | Create/open/import/lock/reopen with synthetic mislabeled JPEG; 0 console errors |
 | Published Web health check | PASS | `GET /health` returned HTTP 200 and `Healthy` |
 | Full solution build on Linux | BLOCKED | The solution includes the Windows MAUI target and Windows XAML tooling |
 | Windows MAUI build and smoke test | BLOCKED / NOT RUN | Linux cannot execute the Windows XAML compiler; no Windows host was available |
@@ -35,7 +37,7 @@ Do not treat the Linux build results as proof that Windows or Android runs corre
 | `Atlasum.Application` | Use cases and application workflows |
 | `Atlasum.Infrastructure` | SQLite and file-system adapters |
 | `Atlasum.Vault` | Optional local encrypted Vault V4 library; no host integration yet |
-| `Atlasum.Infrastructure.Vault` | Isolated V5 Console adapter; not loaded by Web or base Infrastructure |
+| `Atlasum.Infrastructure.Vault` | Isolated Vault host adapter used by Console, Web and MAUI |
 | `Atlasum.SecureSync` | V6 transport-neutral E2EE protocol design preview for synthetic testing |
 
 The application is local-first. The Web host listens on localhost; Linux is supported through Web and Console, not a native MAUI target. Windows and Android have platform-specific folder access and require native validation.
@@ -85,6 +87,12 @@ Google OAuth credentials are local secrets. See [docs/GOOGLE_DRIVE_READONLY.md](
 
 The local Web host also provides `/vaults` for creating, opening, backing up, recovering, and locking local `.vault` files. Vault lifecycle is independent from Google Drive. Passwords and recovery tokens are handled only by the Web host and `Atlasum.Infrastructure.Vault`, not by shared `Application` or `Presentation`.
 
+M1 adds explicit local intake for JPEG, PNG, WebP, PDF, MP4 and WebM. The
+binary signature, declared size, hash and atomic generation are validated before
+media becomes visible. Web and MAUI use host-owned pickers and never delete or
+rewrite the original. The local V1 intake limit is 16 MiB until chunked Vault
+persistence is designed; the M0 64 MiB stream contract remains unchanged.
+
 See [docs/LOCAL_VAULT_UI.md](docs/LOCAL_VAULT_UI.md) for lifecycle, storage paths, session expiry, tests, and platform limitations.
 
 The Web health endpoint is available at `http://localhost:5278/health`.
@@ -105,7 +113,7 @@ The catalog database backup is not encrypted and is not a Vault backup. Close al
 
 ## Vault boundary
 
-Vault V3 defined the security model, V4 implements the local BouncyCastle Argon2id/AES-GCM library, and V5 adds a controlled read-only Console adapter. `Application` never accepts password, key, secret, or physical Vault path. The package and integration remain technical previews: do not use them with real sensitive data until the required Windows/Android runtime evidence is complete. Web/MAUI UI integration and V6 synchronization remain separate gates.
+Vault V3 defined the security model, V4 implements the local BouncyCastle Argon2id/AES-GCM library, V5 adds controlled read-only host integration, and M1 adds local media intake. `Application` never accepts password, key, secret, or physical Vault path. The package and integration remain technical previews: do not use them with real sensitive data until the required Windows/Android runtime evidence is complete. M2 preview and V6 synchronization remain separate gates.
 
 V6 `Atlasum.SecureSync` is a transport-neutral design preview with synthetic device pairing, encrypted resumable chunks, idempotency and conflict tests. It is not a backend, mobile application, or production synchronization service; see [the V6 design report](docs/VAULT_V6_SECURE_SYNC_DESIGN.md).
 

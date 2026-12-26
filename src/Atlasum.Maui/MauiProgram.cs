@@ -7,6 +7,8 @@ using Atlasum.Core.Operations;
 using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
 using Atlasum.Infrastructure.FileSystem;
+using Atlasum.Application.Vault;
+using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
 using Microsoft.Extensions.Logging;
 
@@ -28,6 +30,9 @@ public static class MauiProgram
         builder
             .UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
+        builder.Services.AddSingleton<LocalVaultCatalogService>();
+        builder.Services.AddSingleton<IVaultHostCapability>(services =>
+            services.GetRequiredService<LocalVaultCatalogService>());
 
         builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
         builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>

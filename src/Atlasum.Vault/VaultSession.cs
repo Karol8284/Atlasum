@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using Atlasum.Vault.Internal;
 
@@ -81,6 +82,163 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     {
         EnsureOpen();
         return new MediaManifest(_document.MediaObjects);
+    }
+
+    /// <summary>
+    /// Reads one bounded local source in chunks, validates it, and atomically publishes
+    /// its content and manifest metadata as one Vault generation.
+    /// </summary>
+    public async Task<MediaObject> ImportMediaAsync(
+        Stream source,
+        long contentLength,
+        MediaLimits? limits = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        EnsureOpen();
+        limits ??= MediaLimits.Intake;
+
+        if (!source.CanRead)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Unavailable,
+                "The selected media source is not readable.");
+        }
+
+        if (contentLength <= 0 || contentLength > limits.MaximumObjectBytes)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.ObjectSizeLimitExceeded,
+                "The selected media exceeds the configured object size limit.");
+        }
+
+        if (contentLength > int.MaxValue)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.ObjectSizeLimitExceeded,
+                "The selected media cannot be represented by the current Vault payload.");
+        }
+
+        var expectedChunks = (contentLength + limits.MaximumChunkBytes - 1) /
+            limits.MaximumChunkBytes;
+        if (expectedChunks > limits.MaximumChunkCount)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.ChunkCountLimitExceeded,
+                "The selected media exceeds the configured chunk count.");
+        }
+
+        if (source.CanSeek && source.Length != contentLength)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Corrupted,
+                "The selected media length changed before intake.");
+        }
+
+        var contentBytes = GC.AllocateUninitializedArray<byte>((int)contentLength);
+        var buffer = ArrayPool<byte>.Shared.Rent(limits.MaximumChunkBytes);
+        var contentPublished = false;
+        try
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var offset = 0;
+            while (offset < contentBytes.Length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var requested = Math.Min(limits.MaximumChunkBytes, contentBytes.Length - offset);
+                var read = await source.ReadAsync(
+                    buffer.AsMemory(0, requested),
+                    cancellationToken);
+                if (read == 0)
+                {
+                    throw new VaultMediaException(
+                        MediaFailureState.Corrupted,
+                        "The selected media ended before its declared length.");
+                }
+
+                hash.AppendData(buffer, 0, read);
+                buffer.AsSpan(0, read).CopyTo(contentBytes.AsSpan(offset, read));
+                offset += read;
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await source.ReadAsync(buffer.AsMemory(0, 1), cancellationToken) != 0)
+            {
+                throw new VaultMediaException(
+                    MediaFailureState.Corrupted,
+                    "The selected media exceeded its declared length.");
+            }
+
+            var signatureLength = (int)Math.Min(
+                limits.MaximumSignatureBytes,
+                contentBytes.Length);
+            var validation = MediaSignatureValidator.Validate(
+                contentBytes.AsSpan(0, signatureLength),
+                contentBytes.LongLength,
+                limits: limits);
+            if (!validation.IsValid)
+            {
+                throw new VaultMediaException(
+                    validation.FailureState,
+                    "The selected file is not a supported, verified media object.");
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            var now = DateTimeOffset.UtcNow;
+            var id = Guid.NewGuid();
+            var media = new MediaObject(
+                id,
+                $"media-{id:N}",
+                validation.DetectedType!.MimeType,
+                contentBytes.LongLength,
+                now,
+                now,
+                Convert.ToHexStringLower(hash.GetHashAndReset()),
+                _file.DataEpoch);
+            if (_document.Entries.TryAdd(media.OpaquePath, contentBytes))
+            {
+                _document.MediaObjects.Add(media);
+            }
+            else
+            {
+                throw new VaultCorruptedException(
+                    "The generated media identifier collides with an existing Vault entry.");
+            }
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await CommitOpenDocumentAsync(cancellationToken);
+                contentPublished = true;
+                return media;
+            }
+            catch
+            {
+                _document.Entries.Remove(media.OpaquePath);
+                _document.MediaObjects.Remove(media);
+                throw;
+            }
+        }
+        catch (IOException)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Unavailable,
+                "The selected media could not be read.");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Unavailable,
+                "The selected media could not be read.");
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            if (!contentPublished)
+            {
+                CryptographicOperations.ZeroMemory(contentBytes);
+            }
+        }
     }
 
     /// <summary>
@@ -254,6 +412,32 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     {
         var currentBytes = ReadActiveFile();
         CryptographicOperations.ZeroMemory(currentBytes);
+    }
+
+    private async Task CommitOpenDocumentAsync(CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureActiveFileUnchanged();
+        var nextGeneration = checked(_file.Generation + 1);
+        var bytes = VaultStore.Serialize(_file, _dataKey!, _document, nextGeneration);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var nextFile = VaultBinaryCodec.Parse(bytes);
+            var nextDigest = VaultCrypto.Sha256(bytes);
+            cancellationToken.ThrowIfCancellationRequested();
+            await VaultAtomicCommit.ReplaceAsync(
+                _vaultPath,
+                bytes,
+                CommitFault,
+                cancellationToken);
+            _file = nextFile;
+            _activeFileDigest = nextDigest;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 
     private byte[] ReadActiveFile()
