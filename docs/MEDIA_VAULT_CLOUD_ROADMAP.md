@@ -73,6 +73,10 @@ Usunięcie lokalnej kopii nigdy nie następuje automatycznie po pierwszym upload
 
 Cel: zamknąć format i kontrakty przed implementacją preview.
 
+Status implementacyjny: kontrakt M0, opcjonalny manifest mediów i testy syntetyczne
+są zaimplementowane w `Atlasum.Vault`. Bramka M0 nie zmienia V5 adaptera i nie
+dodaje intake, UI, HTTP range, uploadu ani providerów.
+
 Zakres:
 
 - katalog mediów jako część manifestu Vault, nie osobna baza providerów,
@@ -92,6 +96,27 @@ Kryterium przejścia:
 
 - istnieje testowany manifest media i kontrakt streamu,
 - security review nie ma otwartego `HIGH/CRITICAL`.
+
+Stan po implementacji:
+
+- format payloadu z sekcją media jest wersjonowany i zachowuje odczyt starszych
+  payloadów V1 bez sekcji mediów,
+- allow-list jest ograniczona do JPEG, PNG, WebP, PDF, MP4 i WebM,
+- sygnatura musi zgadzać się z deklarowanym MIME; rozszerzenie nie uczestniczy
+  w decyzji,
+- domyślne limity: 64 MiB na obiekt, 1 MiB na chunk, 64 chunky, 4 KiB probe
+  i 5-minutowy lease,
+- interfejs nie przyjmuje hasła, klucza, ścieżki fizycznej ani publicznego URL,
+- M1/M2 pozostają poza zakresem i nie są implementowane przez tę zmianę.
+
+Walidacja 2026-12-25:
+
+- Vault: 44/44,
+- pełna regresja Core + Integration + Vault + SecureSync: 157/157,
+- build Release Web i Console: 0 ostrzeżeń, 0 błędów,
+- security review: brak otwartego `HIGH/CRITICAL`; wykryty `MEDIUM` race między
+  invalidation/expiry a delivery został naprawiony i ponownie zweryfikowany jako
+  `Resolved`.
 
 ## Faza M1 - lokalny intake do Vault
 

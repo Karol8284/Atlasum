@@ -43,7 +43,7 @@ public static class VaultStore
             var recoveryWrapperBytes = VaultBinaryCodec.Serialize(recoveryWrapper);
             var catalogNonce = VaultCrypto.RandomBytes(VaultCrypto.NonceLength);
             var payloadNonce = VaultCrypto.RandomBytes(VaultCrypto.NonceLength);
-            var payload = VaultPayloadCodec.Serialize(new Dictionary<string, byte[]>());
+            var payload = VaultPayloadCodec.Serialize(new VaultDocument());
             var encryptedPayload = VaultCrypto.Encrypt(
                 dataKey,
                 payloadNonce,
@@ -368,7 +368,7 @@ public static class VaultStore
         var passwordWrapperBytes = VaultBinaryCodec.Serialize(activePasswordWrapper);
         var recoveryWrapperBytes = VaultBinaryCodec.Serialize(activeRecoveryWrapper);
         var catalogNonce = VaultCrypto.RandomBytes(VaultCrypto.NonceLength);
-        var payloadPlaintext = VaultPayloadCodec.Serialize(document.Entries);
+        var payloadPlaintext = VaultPayloadCodec.Serialize(document);
         try
         {
             var payloadNonce = VaultCrypto.RandomBytes(VaultCrypto.NonceLength);

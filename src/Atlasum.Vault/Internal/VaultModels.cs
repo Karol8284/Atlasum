@@ -37,6 +37,7 @@ internal sealed class VaultFile
 internal sealed class VaultDocument
 {
     internal Dictionary<string, byte[]> Entries { get; } = new(StringComparer.Ordinal);
+    internal List<MediaObject> MediaObjects { get; } = [];
 }
 
 internal sealed record VaultFileSnapshot(VaultFile File, byte[] Digest);
