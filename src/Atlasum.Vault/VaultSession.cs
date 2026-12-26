@@ -75,6 +75,15 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Lists authenticated media metadata without exposing a physical storage path.
+    /// </summary>
+    public MediaManifest ListMedia()
+    {
+        EnsureOpen();
+        return new MediaManifest(_document.MediaObjects);
+    }
+
+    /// <summary>
     /// Atomically publishes one encrypted entry update.
     /// </summary>
     public void Write(string entryName, ReadOnlyMemory<byte> content)

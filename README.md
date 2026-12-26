@@ -11,8 +11,8 @@ This status is evidence-based and distinguishes successful builds from platform 
 | Area | Status | Latest evidence |
 | --- | --- | --- |
 | Core tests | PASS | 22/22 on 2026-12-23 |
-| Integration tests | PASS | 71/71 on 2026-12-24 |
-| Vault V4/V5 tests | PASS | 14/14 Vault tests on 2026-12-24 |
+| Integration tests | PASS | 76/76 on 2026-12-25 |
+| Vault V4/V5/M0 tests | PASS | 44/44 Vault tests on 2026-12-25 |
 | SecureSync V6 design-preview tests | PASS | 15/15 on 2026-12-24 |
 | Vault NuGet technical preview | PASS | Local `.nupkg` packed without warnings and passed a fresh-package consumer smoke |
 | Web and Console Release builds | PASS | Both built with 0 warnings and 0 errors on 2026-12-23 |
