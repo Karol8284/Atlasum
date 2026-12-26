@@ -1,5 +1,6 @@
 using Atlasum.Application.Vault;
 using Atlasum.Vault;
+using System.Security.Cryptography;
 
 namespace Atlasum.Infrastructure.Vault;
 
@@ -111,6 +112,40 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
                 source,
                 contentLength,
                 cancellationToken: cancellationToken);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Opens a bounded, verified slice of one media entry in the active Vault.
+    /// </summary>
+    internal Stream OpenMediaRead(Guid mediaObjectId, long offset, long length)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            var media = _session.ListMedia().Objects
+                .SingleOrDefault(item => item.Id == mediaObjectId);
+            if (media is null)
+            {
+                throw new KeyNotFoundException("The media object does not exist.");
+            }
+
+            if (media.Availability != MediaAvailability.AvailableLocal)
+            {
+                throw new VaultMediaException(
+                    MediaFailureState.Unavailable,
+                    "The media object is not available locally.");
+            }
+
+            var slice = _session.ReadMediaRange(media, offset, length);
+            var stream = new ZeroingReadOnlyStream(slice);
+            _streams.Add(stream);
+            return stream;
         }
         finally
         {

@@ -168,6 +168,28 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
+    /// Opens a verified, bounded media slice for the active browser-owned Vault.
+    /// </summary>
+    public Stream OpenMediaRead(
+        string sessionId,
+        Guid mediaObjectId,
+        long offset,
+        long length)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before reading media.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.OpenMediaRead(mediaObjectId, offset, length);
+        }
+    }
+
+    /// <summary>
     /// Locks and removes one browser-owned session.
     /// </summary>
     public void Lock(string sessionId)

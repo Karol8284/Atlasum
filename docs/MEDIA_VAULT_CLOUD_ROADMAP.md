@@ -202,6 +202,24 @@ Kryterium przejścia:
 - testy Windows i Web przechodzą,
 - Android UI ma co najmniej bezpieczną decyzję `Supported`/`Unsupported`.
 
+Status implementacyjny:
+
+- Web udostępnia endpoint `/vault/media/{mediaObjectId}` wyłącznie dla aktywnej
+  sesji przeglądarki,
+- endpoint zwraca `200`, `206`, `416`, `423`, `409`, `415` lub `503` według
+  kontrolowanego stanu media,
+- odpowiedzi mają `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Accept-Ranges: bytes` i brak public URL,
+- Range parser obsługuje losowy zakres, suffix i open-ended range,
+- istniejący stream jest zerowany i unieważniany przez lock hosta.
+
+Walidacja 2026-12-26:
+
+- focused Integration range: 10/10,
+- Web Release build: 0 warnings, 0 errors,
+- runtime smoke: 206/200/416/no-store/423 PASS,
+- Windows/Android native preview: NOT RUN.
+
 ## Faza M3 - provider-neutral encrypted blob
 
 Cel: oddzielić Vault od konkretnych dostawców cloud.
