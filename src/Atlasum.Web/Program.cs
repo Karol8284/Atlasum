@@ -13,6 +13,7 @@ using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.GoogleDrive;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Vault;
 using Atlasum.Web;
 using Atlasum.Web.Components;
 using System.Security.Cryptography;
@@ -118,6 +119,109 @@ app.UseStaticFiles();
 app.UseAntiforgery();
 
 app.MapHealthChecks("/health");
+app.MapGet("/vault/media/{mediaObjectId:guid}", async (
+    Guid mediaObjectId,
+    HttpContext context,
+    LocalVaultCatalogService catalog,
+    CancellationToken cancellationToken) =>
+{
+    const string browserSessionCookie = "AtlasumVaultBrowserSession";
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.Pragma = "no-cache";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+
+    var sessionId = context.Request.Cookies[browserSessionCookie];
+    if (string.IsNullOrWhiteSpace(sessionId))
+    {
+        return Results.StatusCode(StatusCodes.Status423Locked);
+    }
+
+    var openSession = catalog.GetOpenSession(sessionId);
+    if (openSession is null)
+    {
+        return Results.StatusCode(StatusCodes.Status423Locked);
+    }
+
+    var media = openSession.Media
+        .SingleOrDefault(item => item.Id == mediaObjectId);
+    if (media is null)
+    {
+        return Results.NotFound();
+    }
+
+    if (media.Availability != MediaAvailability.AvailableLocal)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    var range = MediaRangeParser.Parse(
+        context.Request.Headers.Range.ToString(),
+        media.Length);
+    if (!range.IsValid)
+    {
+        context.Response.Headers.AcceptRanges = "bytes";
+        context.Response.Headers.ContentRange = $"bytes */{media.Length}";
+        return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+    }
+
+    var start = range.Range?.Start ?? 0;
+    var length = range.Range?.Length ?? media.Length;
+    Stream stream;
+    try
+    {
+        stream = catalog.OpenMediaRead(
+            sessionId,
+            mediaObjectId,
+            start,
+            length);
+    }
+    catch (VaultMediaException exception) when (
+        exception.FailureState == MediaFailureState.Locked)
+    {
+        return Results.StatusCode(StatusCodes.Status423Locked);
+    }
+    catch (VaultMediaException exception) when (
+        exception.FailureState == MediaFailureState.UnsupportedMediaType ||
+        exception.FailureState == MediaFailureState.SignatureMismatch)
+    {
+        return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+    }
+    catch (VaultMediaException)
+    {
+        return Results.StatusCode(StatusCodes.Status409Conflict);
+    }
+    catch (KeyNotFoundException)
+    {
+        return Results.NotFound();
+    }
+    catch (InvalidOperationException)
+    {
+        return Results.StatusCode(StatusCodes.Status423Locked);
+    }
+
+    await using (stream)
+    {
+        context.Response.Headers.AcceptRanges = "bytes";
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.ContentType = media.MimeType;
+        context.Response.ContentLength = length;
+
+        if (range.IsRangeRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status206PartialContent;
+            context.Response.Headers.ContentRange =
+                $"bytes {start}-{start + length - 1}/{media.Length}";
+        }
+        else
+        {
+            context.Response.StatusCode = StatusCodes.Status200OK;
+        }
+
+        await stream.CopyToAsync(context.Response.Body, cancellationToken);
+        return Results.Empty;
+    }
+});
 app.MapGet("/drive/connect", (GoogleDriveWorkspaceService drive, HttpContext context) =>
 {
     context.Response.Headers.CacheControl = "no-store";

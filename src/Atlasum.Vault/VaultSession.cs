@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using System.Text;
 using Atlasum.Vault.Internal;
 
 namespace Atlasum.Vault;
@@ -73,6 +74,71 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => (entry.Key, (long)entry.Value.Length))
             .ToArray();
+    }
+
+    /// <summary>
+    /// Reads one verified range without copying the complete media entry.
+    /// </summary>
+    public byte[] ReadMediaRange(
+        MediaObject media,
+        long offset,
+        long length)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(media);
+        VaultPayloadCodec.ValidateName(media.OpaquePath);
+        if (!_document.Entries.TryGetValue(media.OpaquePath, out var content))
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Unavailable,
+                "The media entry does not exist.");
+        }
+
+        if (content.LongLength != media.Length)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Corrupted,
+                "The media content length is inconsistent with its manifest.");
+        }
+
+        var actualHash = Convert.ToHexStringLower(
+            SHA256.HashData(content));
+        if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(actualHash),
+                Encoding.ASCII.GetBytes(media.ContentHash)))
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Corrupted,
+                "The media content hash is inconsistent with its manifest.");
+        }
+
+        var signatureLength = (int)Math.Min(
+            MediaLimits.Default.MaximumSignatureBytes,
+            content.Length);
+        var signature = MediaSignatureValidator.Validate(
+            content.AsSpan(0, signatureLength),
+            content.LongLength,
+            media.MimeType);
+        if (!signature.IsValid)
+        {
+            throw new VaultMediaException(
+                signature.FailureState,
+                "The media content signature is inconsistent with its manifest.");
+        }
+
+        if (offset < 0 ||
+            length <= 0 ||
+            offset > content.LongLength ||
+            length > content.LongLength - offset)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Corrupted,
+                "The requested media range is invalid.");
+        }
+
+        var slice = GC.AllocateUninitializedArray<byte>((int)length);
+        content.AsSpan((int)offset, (int)length).CopyTo(slice);
+        return slice;
     }
 
     /// <summary>
