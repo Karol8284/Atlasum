@@ -321,6 +321,14 @@ Kryterium przejścia:
 - testy adaptera wykorzystują ten sam zestaw niezależny od providera,
 - realny OneDrive smoke jest `PASS`.
 
+Status implementacyjny:
+
+- istnieje `OneDriveEncryptedBlobStore : IEncryptedBlobStore`,
+- Graph upload session uses app-folder scope and 1 MiB chunks,
+- remote metadata is ETag/CTag/ID/size, with a local pending/committed manifest,
+- ciphertext-only range, verify, delete pending and commit are implemented,
+- real Microsoft OAuth/token and tenant smoke: NOT RUN.
+
 ## Faza M6 - Azure Blob Storage
 
 Cel: zapewnić provider do własnego zaszyfrowanego magazynu użytkownika.
