@@ -51,6 +51,24 @@ public sealed class GoogleDriveProviderTests
             () => provider.CompleteAuthorizationAsync(authorization.State, ""));
     }
 
+    [Fact]
+    public void Encrypted_blob_authorization_uses_drive_file_scope_and_PKCE()
+    {
+        using var provider = CreateConfiguredProvider();
+
+        var authorization = provider.BeginEncryptedBlobAuthorization();
+        var query = ParseQuery(authorization.AuthorizationUri.Query);
+
+        Assert.Contains(
+            "https://www.googleapis.com/auth/drive.file",
+            Uri.UnescapeDataString(query["scope"]));
+        Assert.DoesNotContain("drive", query["scope"].Replace("drive.file", "", StringComparison.Ordinal));
+        Assert.True(query.ContainsKey("state"));
+        Assert.Equal(query["state"], authorization.State);
+        Assert.True(query.ContainsKey("code_challenge"));
+        Assert.Equal("S256", query["code_challenge_method"]);
+    }
+
     private static GoogleDriveProvider CreateConfiguredProvider() =>
         new(new GoogleDriveOptions
         {
