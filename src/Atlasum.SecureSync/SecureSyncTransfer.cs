@@ -22,6 +22,9 @@ public sealed class SyncUploadSession : IDisposable
     /// </summary>
     public SyncManifest Manifest => _package.Manifest;
 
+    internal IReadOnlyList<EncryptedSyncChunk> GetEncryptedChunks() =>
+        _package.Chunks;
+
     /// <summary>
     /// Uploads all missing chunks and then atomically commits the manifest.
     /// </summary>
@@ -89,6 +92,8 @@ public sealed class SecureSyncReplica : IDisposable
     private readonly HashSet<Guid> _appliedCommits = [];
     private readonly SemaphoreSlim _applyGate = new(1, 1);
     private bool _disposed;
+
+    internal DeviceTrustRegistry Trust => _trust;
 
     /// <summary>
     /// Creates a local replica for one approved in-memory device identity.

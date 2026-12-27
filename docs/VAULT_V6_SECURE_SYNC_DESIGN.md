@@ -143,6 +143,15 @@ W spike object ID musi być opaque. Użycie nazw plików lub ścieżek naruszał
 
 Wynik 2026-12-24: **15/15 PASS**.
 
+Rozszerzenie M8 2026-12-26:
+
+- media sync payload jest zaszyfrowany przez istniejące recipient envelopes,
+- offline queue zapisuje tylko commit metadata i encrypted upload wire bytes,
+- queued upload można odtworzyć i ponowić,
+- konflikt dwóch równoległych media commitów jest jawny,
+- produkcyjny transport, QR/OOB UI, OS key store i persistent rollback head
+  pozostają osobnym gate.
+
 Macierz obejmuje dodatkowo:
 
 - równoczesny apply dwóch konkurujących wersji z tym samym base,
