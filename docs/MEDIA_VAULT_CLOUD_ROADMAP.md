@@ -245,6 +245,21 @@ Kryterium przejścia:
 - ten sam kontrakt działa z local blob store w testach,
 - adapter cloud nie zawiera logiki Vault ani AES.
 
+Status implementacyjny:
+
+- `IEncryptedBlobStore` i `EncryptedObjectPackage` są w `Atlasum.Vault`,
+- `LocalEncryptedBlobStore` jest pierwszym providerem testowym i nie zna
+  plaintext ani AES Vault,
+- `Put` tworzy tylko pending manifest/blob, `Commit` publikuje go atomowo,
+- `Verify`, `GetRange`, `DeletePending` i replay mają jawne stany,
+- konflikt ID/generation/hash jest odrzucany zamiast nadpisywania.
+
+Walidacja 2026-12-26:
+
+- M3 local blob suite: 6/6,
+- ciphertext-only boundary i replay suite są syntetyczne,
+- realny cloud provider nie został dodany w tej fazie.
+
 ## Faza M4 - Google Drive upload/backup
 
 Cel: umożliwić użytkownikowi jawnie wysłanie wybranego zaszyfrowanego Vault/preview package do Drive.
