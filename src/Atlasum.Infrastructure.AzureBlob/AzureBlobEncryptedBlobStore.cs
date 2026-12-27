@@ -340,9 +340,58 @@ public sealed class AzureBlobEncryptedBlobStore : IEncryptedBlobStore
         var committedName = GetCommittedName(
             package.ObjectId,
             package.Generation);
+        using (var destinationRequest = new HttpRequestMessage(
+                   HttpMethod.Head,
+                   GetBlobUri(committedName)))
+        using (var destinationResponse = await _httpClient.SendAsync(
+                   destinationRequest,
+                   cancellationToken))
+        {
+            if (destinationResponse.StatusCode == HttpStatusCode.OK)
+            {
+                var destinationLength =
+                    destinationResponse.Content.Headers.ContentLength;
+                var destinationHash =
+                    destinationResponse.Headers.TryGetValues(
+                        "x-ms-meta-sha256",
+                        out var hashValues)
+                        ? hashValues.FirstOrDefault()
+                        : null;
+                if (destinationLength != package.Length ||
+                    !string.Equals(
+                        destinationHash,
+                        package.ContentHash,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new VaultMediaException(
+                        MediaFailureState.Corrupted,
+                        "The Azure committed destination conflicts with the package.");
+                }
+
+                await WriteManifestAsync(
+                    package,
+                    new AzureBlobManifest(
+                        package,
+                        EncryptedBlobState.Committed,
+                        committedName,
+                        null),
+                    cancellationToken);
+                return CreateReceipt(package, EncryptedBlobState.Committed);
+            }
+
+            if (destinationResponse.StatusCode != HttpStatusCode.NotFound)
+            {
+                throw await CreateAzureExceptionAsync(
+                    "The Azure committed destination could not be checked.",
+                    destinationResponse,
+                    cancellationToken);
+            }
+        }
+
         using var copyRequest = new HttpRequestMessage(
             HttpMethod.Put,
             GetBlobUri(committedName));
+        copyRequest.Headers.Add("If-None-Match", "*");
         copyRequest.Headers.Add(
             "x-ms-copy-source",
             GetBlobUri(pendingName).AbsoluteUri);

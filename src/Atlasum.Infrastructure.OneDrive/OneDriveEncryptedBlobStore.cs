@@ -82,6 +82,37 @@ public sealed class OneDriveEncryptedBlobStore : IEncryptedBlobStore
                 }
             }
 
+            var existingRemoteBeforeUpload = await GetRemoteMetadataAsync(
+                package,
+                cancellationToken);
+            if (existingRemoteBeforeUpload is not null)
+            {
+                var verification = await VerifyPackageAsync(
+                    package,
+                    existingRemoteBeforeUpload,
+                    cancellationToken);
+                if (!verification.IsValid)
+                {
+                    throw new VaultMediaException(
+                        MediaFailureState.Corrupted,
+                        "The OneDrive object exists but conflicts with the package.");
+                }
+
+                await WriteManifestAsync(
+                    package,
+                    new OneDriveBlobManifest(
+                        package,
+                        EncryptedBlobState.Pending,
+                        existingRemoteBeforeUpload.Id,
+                        existingRemoteBeforeUpload.ETag,
+                        null),
+                    cancellationToken);
+                return CreateReceipt(
+                    package,
+                    existingRemoteBeforeUpload,
+                    EncryptedBlobState.Pending);
+            }
+
             var name = GetOpaqueName(package);
             using var sessionRequest = new HttpRequestMessage(
                 HttpMethod.Post,
@@ -92,7 +123,7 @@ public sealed class OneDriveEncryptedBlobStore : IEncryptedBlobStore
                     item = new Dictionary<string, string>
                     {
                         ["name"] = name,
-                        ["@microsoft.graph.conflictBehavior"] = "replace"
+                        ["@microsoft.graph.conflictBehavior"] = "fail"
                     }
                 });
             sessionRequest.Content = new StringContent(
