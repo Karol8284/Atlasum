@@ -16,16 +16,22 @@ namespace Atlasum.Infrastructure.GoogleDrive;
 public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
 {
     private const string Scope = DriveService.ScopeConstants.DriveMetadataReadonly;
+    private const string EncryptedBlobScope = DriveService.ScopeConstants.DriveFile;
     private const string UserId = "atlasum-local-web";
     private static readonly TimeSpan PendingAuthorizationLifetime = TimeSpan.FromMinutes(10);
 
     private readonly GoogleDriveOptions _options;
     private readonly PkceGoogleAuthorizationCodeFlow? _flow;
+    private readonly PkceGoogleAuthorizationCodeFlow? _encryptedBlobFlow;
     private readonly MemoryDataStore _dataStore = new();
+    private readonly MemoryDataStore _encryptedBlobDataStore = new();
     private readonly ConcurrentDictionary<string, PendingAuthorization> _pending = new();
+    private readonly ConcurrentDictionary<string, PendingAuthorization> _encryptedBlobPending = new();
     private readonly object _connectionSync = new();
     private UserCredential? _credential;
     private DriveService? _drive;
+    private UserCredential? _encryptedBlobCredential;
+    private DriveService? _encryptedBlobDrive;
     private bool _disposed;
 
     /// <summary>
@@ -46,6 +52,18 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
                     },
                     Scopes = [Scope],
                     DataStore = _dataStore,
+                    Prompt = "consent"
+                });
+            _encryptedBlobFlow = new PkceGoogleAuthorizationCodeFlow(
+                new GoogleAuthorizationCodeFlow.Initializer
+                {
+                    ClientSecrets = new ClientSecrets
+                    {
+                        ClientId = _options.ClientId,
+                        ClientSecret = _options.ClientSecret
+                    },
+                    Scopes = [EncryptedBlobScope],
+                    DataStore = _encryptedBlobDataStore,
                     Prompt = "consent"
                 });
         }
@@ -91,6 +109,115 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
         }
 
         return new GoogleDriveAuthorizationRequest(request.Build(), state);
+    }
+
+    /// <summary>
+    /// Starts separate drive.file authorization for encrypted object backup.
+    /// </summary>
+    public GoogleDriveAuthorizationRequest BeginEncryptedBlobAuthorization()
+    {
+        EnsureConfigured();
+        PruneExpiredEncryptedBlobStates();
+        var stateBytes = RandomNumberGenerator.GetBytes(32);
+        var state = Convert.ToBase64String(stateBytes)
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+        var request = _encryptedBlobFlow!.CreateAuthorizationCodeRequest(
+            _options.RedirectUri,
+            out var codeVerifier);
+        request.State = state;
+        if (request is GoogleAuthorizationCodeRequestUrl googleRequest)
+        {
+            googleRequest.AccessType = "offline";
+            googleRequest.Prompt = "consent";
+            googleRequest.IncludeGrantedScopes = "true";
+        }
+
+        if (!_encryptedBlobPending.TryAdd(state, new PendingAuthorization(codeVerifier, DateTime.UtcNow)))
+        {
+            throw new GoogleDriveException("Could not create a unique encrypted blob OAuth state.");
+        }
+
+        return new GoogleDriveAuthorizationRequest(request.Build(), state);
+    }
+
+    /// <summary>
+    /// Completes separate drive.file authorization.
+    /// </summary>
+    public async Task CompleteEncryptedBlobAuthorizationAsync(
+        string state,
+        string code,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureConfigured();
+        ArgumentException.ThrowIfNullOrWhiteSpace(state);
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        if (!_encryptedBlobPending.TryRemove(state, out var pending) ||
+            DateTime.UtcNow - pending.CreatedAtUtc > PendingAuthorizationLifetime)
+        {
+            throw new GoogleDriveException("The encrypted blob OAuth state is missing, expired, or already used.");
+        }
+
+        try
+        {
+            var token = await _encryptedBlobFlow!.ExchangeCodeForTokenAsync(
+                "atlasum-encrypted-blob",
+                code,
+                pending.CodeVerifier,
+                _options.RedirectUri,
+                cancellationToken).ConfigureAwait(false);
+            var credential = new UserCredential(
+                _encryptedBlobFlow,
+                "atlasum-encrypted-blob",
+                token);
+            var drive = new DriveService(new BaseClientService.Initializer
+            {
+                HttpClientInitializer = credential,
+                ApplicationName = "Atlasum Encrypted Vault"
+            });
+
+            lock (_connectionSync)
+            {
+                _encryptedBlobDrive?.Dispose();
+                _encryptedBlobDrive = drive;
+                _encryptedBlobCredential = credential;
+            }
+        }
+        catch (Exception exception) when (
+            exception is Google.GoogleApiException
+            or HttpRequestException
+            or Google.Apis.Auth.OAuth2.Responses.TokenResponseException)
+        {
+            throw new GoogleDriveException(
+                "Google encrypted blob authorization could not be completed.",
+                exception);
+        }
+    }
+
+    /// <summary>
+    /// Gets whether separate encrypted blob authorization is connected.
+    /// </summary>
+    public bool IsEncryptedBlobConnected
+    {
+        get
+        {
+            lock (_connectionSync)
+            {
+                return _encryptedBlobCredential is not null &&
+                    _encryptedBlobDrive is not null;
+            }
+        }
+    }
+
+    internal DriveService GetEncryptedBlobDrive()
+    {
+        lock (_connectionSync)
+        {
+            return _encryptedBlobDrive
+                ?? throw new GoogleDriveException(
+                    "Connect a Google account with the encrypted blob scope before backup.");
+        }
     }
 
     /// <inheritdoc />
@@ -149,12 +276,23 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
             await _flow.DeleteTokenAsync(UserId, cancellationToken).ConfigureAwait(false);
         }
 
+        if (_encryptedBlobFlow is not null)
+        {
+            await _encryptedBlobFlow.DeleteTokenAsync(
+                "atlasum-encrypted-blob",
+                cancellationToken).ConfigureAwait(false);
+        }
+
         lock (_connectionSync)
         {
             _drive?.Dispose();
             _drive = null;
             _credential = null;
+            _encryptedBlobDrive?.Dispose();
+            _encryptedBlobDrive = null;
+            _encryptedBlobCredential = null;
         }
+        _encryptedBlobPending.Clear();
     }
 
     /// <inheritdoc />
@@ -237,10 +375,15 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
             _drive?.Dispose();
             _drive = null;
             _credential = null;
+            _encryptedBlobDrive?.Dispose();
+            _encryptedBlobDrive = null;
+            _encryptedBlobCredential = null;
         }
 
         _pending.Clear();
+        _encryptedBlobPending.Clear();
         _dataStore.Clear();
+        _encryptedBlobDataStore.Clear();
     }
 
     private bool IsConnectedUnsafe => _credential is not null && _drive is not null;
@@ -263,6 +406,18 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
             if (entry.Value.CreatedAtUtc < cutoff)
             {
                 _pending.TryRemove(entry.Key, out _);
+            }
+        }
+    }
+
+    private void PruneExpiredEncryptedBlobStates()
+    {
+        var cutoff = DateTime.UtcNow - PendingAuthorizationLifetime;
+        foreach (var entry in _encryptedBlobPending)
+        {
+            if (entry.Value.CreatedAtUtc < cutoff)
+            {
+                _encryptedBlobPending.TryRemove(entry.Key, out _);
             }
         }
     }

@@ -288,6 +288,16 @@ Kryterium przejścia:
 - download blob + local decrypt + preview przechodzą,
 - live OAuth i testy błędów są zapisane.
 
+Status implementacyjny:
+
+- istnieje `GoogleDriveEncryptedBlobStore : IEncryptedBlobStore`,
+- osobne OAuth `drive.file` jest dostępne przez `BeginEncryptedBlobAuthorization`,
+- upload używa appDataFolder i opaque names; payload nie zawiera plaintext,
+- package ma ID/generation/SHA-256/encryption epoch,
+- local manifest przechowuje pending/committed state,
+- live resumable upload/download/revoke: NOT RUN do czasu dostarczenia testowego
+  Google account i OAuth credentials.
+
 ## Faza M5 - OneDrive
 
 Cel: udostępnić ten sam kontrakt z Microsoft Graph/OneDrive.
