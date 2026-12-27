@@ -25,6 +25,8 @@
     <ProjectReference Include="..\..\src\Atlasum.Infrastructure\Atlasum.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Infrastructure.GoogleDrive\Atlasum.Infrastructure.GoogleDrive.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Infrastructure.OneDrive\Atlasum.Infrastructure.OneDrive.csproj" />
+    <ProjectReference Include="..\..\src\Atlasum.Infrastructure.AzureBlob\Atlasum.Infrastructure.AzureBlob.csproj" />
+    <ProjectReference Include="..\..\src\Atlasum.Infrastructure.S3\Atlasum.Infrastructure.S3.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Infrastructure.Vault\Atlasum.Infrastructure.Vault.csproj" />
     <ProjectReference Include="..\..\src\Atlasum.Vault\Atlasum.Vault.csproj" />
   </ItemGroup>
