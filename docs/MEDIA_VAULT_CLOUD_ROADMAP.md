@@ -415,6 +415,17 @@ Kryterium przejścia:
 - cofnięte urządzenie nie otrzymuje nowego envelope,
 - konflikt nigdy nie kończy się cichym last-write-wins.
 
+Status implementacyjny:
+
+- `MediaSyncCoordinator` synchronizuje opaque media payload przez
+  `SecureSyncEnvelope`,
+- `MediaSyncOfflineQueue` persists commit metadata i encrypted upload wire
+  bytes bez plaintext,
+- queued upload can be restored for retry, conflict is explicit, revoke uses
+  existing trust registry,
+- live QR/OOB pairing, OS key store, server authorization, persisted monotonic
+  head and real mobile/desktop transport: NOT RUN.
+
 ## Release gates
 
 | Release | Minimalny dowód |
