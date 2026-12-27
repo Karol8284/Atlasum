@@ -351,6 +351,13 @@ Kryterium przejścia:
 - koszt/retention/deletion policy zaakceptowane,
 - sekrety nie trafiają do klienta ani repozytorium.
 
+Status implementacyjny:
+
+- istnieje `AzureBlobEncryptedBlobStore : IEncryptedBlobStore`,
+- adapter używa SAS/delegated HTTP, block upload/blocklist i copy commit,
+- ETag/content SHA-256/size są egzekwowane przez metadata i HEAD,
+- live storage account, container i koszt: NOT RUN.
+
 ## Faza M7 - AWS S3
 
 Cel: dodać S3 jako równoległy provider-neutral adapter.
@@ -372,6 +379,13 @@ Kryterium przejścia:
 
 - S3 multipart/resume/restore przechodzi ten sam suite co Azure i Drive,
 - IAM policy jest udokumentowana i zweryfikowana.
+
+Status implementacyjny:
+
+- istnieje `S3EncryptedBlobStore : IEncryptedBlobStore`,
+- multipart initiate/upload/complete i copy commit są zaimplementowane,
+- ETag, SHA-256 metadata, range i pending/committed manifest są obecne,
+- live bucket, versioning, IAM/billing i KMS: NOT RUN.
 
 ## Faza M8 - synchronizacja media między urządzeniami
 
