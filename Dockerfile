@@ -46,7 +46,8 @@ WORKDIR /app
 RUN mkdir -p /data && chown -R $APP_UID:$APP_UID /data /app
 USER $APP_UID
 
-ENV Atlasum__Web__Port=5278 \
+ENV ASPNETCORE_HTTP_PORTS="" \
+    Atlasum__Web__Port=5278 \
     Atlasum__Web__BindAnyInterface=true \
     Atlasum__DatabasePath=/data/atlasum.db \
     DOTNET_NOLOGO=true \

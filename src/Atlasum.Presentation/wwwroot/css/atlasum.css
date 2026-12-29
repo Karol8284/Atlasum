@@ -286,6 +286,10 @@ button:disabled { cursor: wait; opacity: 0.55; }
 .vault-preview-meta { display: grid; gap: 10px 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 0.82rem; }
 .vault-preview-meta dt { color: var(--muted); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; }
 .vault-preview-meta dd { margin: 2px 0 0; overflow-wrap: anywhere; color: var(--ink); }
+.vault-section-divider { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.vault-project-backup { display: grid; gap: 18px; }
+.vault-checkbox-field { display: inline-flex; align-items: center; gap: 8px; color: var(--forest-dark); font-size: 0.85rem; cursor: pointer; }
+.vault-checkbox-field input[type="checkbox"] { width: 16px; height: 16px; min-height: 16px; accent-color: var(--forest); }
 
 @media (max-width: 960px) {
     .vault-media-workspace { grid-template-columns: 1fr; }

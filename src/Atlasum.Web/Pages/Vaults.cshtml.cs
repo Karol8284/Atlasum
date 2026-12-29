@@ -69,12 +69,48 @@ public sealed class VaultsPageModel : PageModel
 
     public IReadOnlyList<LocalVaultSummary> Vaults { get; private set; } = [];
     public LocalVaultOpenResult? OpenSession { get; private set; }
+    public ProjectBackupManifest ProjectManifest { get; private set; } = new();
+    public IReadOnlyDictionary<Guid, AutoBackupStatus> AutoBackupStatuses { get; private set; } =
+        new Dictionary<Guid, AutoBackupStatus>();
     public IReadOnlyList<MediaObject> FilteredMedia { get; private set; } = [];
     public MediaObject? SelectedMedia { get; private set; }
     public string ActiveMediaFilter { get; private set; } = "all";
     public string? Message { get; private set; }
     public bool IsError { get; private set; }
     public string? OneTimeRecoveryToken { get; private set; }
+
+    [BindProperty]
+    public string? MappingName { get; set; }
+
+    [BindProperty]
+    public string? SourceFolderPath { get; set; }
+
+    [BindProperty]
+    public string? TargetVaultPrefix { get; set; }
+
+    [BindProperty]
+    public string? ExclusionPatterns { get; set; }
+
+    [BindProperty]
+    public bool AutoBackupEnabled { get; set; }
+
+    [BindProperty]
+    public int DebounceSeconds { get; set; } = ProjectBackupMapping.DefaultDebounceSeconds;
+
+    [BindProperty]
+    public int RetentionCount { get; set; } = ProjectBackupMapping.DefaultRetentionCount;
+
+    [BindProperty]
+    public Guid MappingId { get; set; }
+
+    [BindProperty]
+    public string? RestoreDestinationDirectory { get; set; }
+
+    [BindProperty]
+    public bool RestoreOverwrite { get; set; }
+
+    [BindProperty]
+    public ulong? SnapshotGeneration { get; set; }
 
     /// <summary>
     /// Loads local Vault metadata and the browser-owned open session.
@@ -310,6 +346,145 @@ public sealed class VaultsPageModel : PageModel
     }
 
     /// <summary>
+    /// Creates or updates a project folder mapping inside the unlocked Vault.
+    /// </summary>
+    public IActionResult OnPostSaveMapping()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(MappingName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(SourceFolderPath);
+            ArgumentException.ThrowIfNullOrWhiteSpace(TargetVaultPrefix);
+
+            var exclusions = string.IsNullOrWhiteSpace(ExclusionPatterns)
+                ? ProjectBackupMapping.DefaultExclusions
+                : ExclusionPatterns
+                    .Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .ToArray();
+
+            var mapping = new ProjectBackupMapping(
+                MappingId == Guid.Empty ? Guid.NewGuid() : MappingId,
+                MappingName.Trim(),
+                SourceFolderPath.Trim(),
+                TargetVaultPrefix.Trim(),
+                exclusions,
+                AutoBackupEnabled: AutoBackupEnabled,
+                DebounceSeconds: Math.Clamp(DebounceSeconds, 1, 3600),
+                RetentionCount: Math.Clamp(RetentionCount, 1, 100));
+
+            _catalog.SaveProjectMapping(sessionId, mapping);
+            Message = $"Zapisano mapowanie '{mapping.Name}' ({mapping.TargetVaultPrefix}).";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
+    /// Removes a project folder mapping while keeping retained snapshot history intact.
+    /// </summary>
+    public IActionResult OnPostRemoveMapping()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            _catalog.RemoveProjectMapping(sessionId, MappingId);
+            Message = "Usunięto mapowanie folderu (historia snapshotów została zachowana).";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidOperationException
+            or VaultException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
+    /// Runs an immediate incremental read-only snapshot for the selected mapping.
+    /// </summary>
+    public IActionResult OnPostRunSnapshot()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            var report = _catalog.RunProjectSnapshot(sessionId, MappingId);
+            Message =
+                $"Snapshot #{report.Generation} ({report.TargetVaultPrefix}): " +
+                $"dodano {report.AddedCount}, zaktualizowano {report.UpdatedCount}, " +
+                $"bez zmian {report.UnchangedCount}, usunięto {report.RemovedCount}, " +
+                $"wykluczono {report.ExcludedCount}, błędy {report.Errors.Count}.";
+            IsError = report.Errors.Count > 0;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or DirectoryNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
+    /// Restores files under a logical prefix or retained generation into a target folder.
+    /// </summary>
+    public IActionResult OnPostRestoreSnapshot()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(TargetVaultPrefix);
+            ArgumentException.ThrowIfNullOrWhiteSpace(RestoreDestinationDirectory);
+
+            var report = _catalog.RestoreProjectSnapshot(
+                sessionId,
+                TargetVaultPrefix.Trim(),
+                RestoreDestinationDirectory.Trim(),
+                RestoreOverwrite,
+                SnapshotGeneration);
+            Message =
+                $"Przywrócono {report.RestoredCount} plików do '{report.DestinationDirectory}' " +
+                $"(pominięto {report.SkippedCount}, błędy {report.Errors.Count}).";
+            IsError = report.Errors.Count > 0;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
     /// Returns true when the given Vault is currently unlocked in this browser session.
     /// </summary>
     public bool IsOpenInSession(string vaultName)
@@ -411,8 +586,13 @@ public sealed class VaultsPageModel : PageModel
         {
             FilteredMedia = [];
             SelectedMedia = null;
+            ProjectManifest = new ProjectBackupManifest();
+            AutoBackupStatuses = new Dictionary<Guid, AutoBackupStatus>();
             return;
         }
+
+        ProjectManifest = _catalog.GetProjectManifest(sessionId);
+        AutoBackupStatuses = _catalog.GetAutoBackupStatuses(sessionId);
 
         FilteredMedia = ActiveMediaFilter == "all"
             ? OpenSession.Media

@@ -218,6 +218,64 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         }
     }
 
+    [Fact]
+    public async Task VaultsPage_ShouldRenderProjectMappingsSnapshotHistoryAndIndexedFiles()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+        var catalog = _factory.Services.GetRequiredService<LocalVaultCatalogService>();
+        var vaultName = $"ProjectUi-{Guid.NewGuid():N}"[..24];
+        var sessionId = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        const string password = "StrongProjectUiPassword-2026!#9";
+        var sourceDir = Path.Combine(Path.GetTempPath(), "Atlasum.Web.ProjectUi", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(sourceDir, "notes"));
+        File.WriteAllText(Path.Combine(sourceDir, "notes", "readme.md"), "# Atlasum V8");
+
+        try
+        {
+            using (var created = catalog.Create(vaultName, password.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            catalog.Open(sessionId, vaultName, password.AsMemory());
+            var mapping = new Atlasum.Vault.ProjectBackupMapping(
+                Guid.NewGuid(),
+                "PrivateSpaceSample",
+                sourceDir,
+                "projekty/sample",
+                Atlasum.Vault.ProjectBackupMapping.DefaultExclusions,
+                AutoBackupEnabled: false,
+                DebounceSeconds: 20,
+                RetentionCount: 5);
+
+            catalog.SaveProjectMapping(sessionId, mapping);
+            var report = catalog.RunProjectSnapshot(sessionId, mapping.MappingId);
+            Assert.Equal(1, report.AddedCount);
+
+            using var pageRequest = new HttpRequestMessage(HttpMethod.Get, "/vaults");
+            pageRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            var pageResponse = await client.SendAsync(pageRequest);
+            var html = await pageResponse.Content.ReadAsStringAsync();
+
+            Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
+            Assert.Contains("PrivateSpaceSample", html, StringComparison.Ordinal);
+            Assert.Contains("projekty/sample/notes/readme.md", html, StringComparison.Ordinal);
+            Assert.Contains("Historia snapshot", html, StringComparison.Ordinal);
+            Assert.Contains("Wykonaj backup teraz", html, StringComparison.Ordinal);
+        }
+        finally
+        {
+            catalog.Lock(sessionId);
+            if (Directory.Exists(sourceDir))
+            {
+                Directory.Delete(sourceDir, recursive: true);
+            }
+        }
+    }
+
     public sealed class AtlasumWebFactory : WebApplicationFactory<Program>, IDisposable
     {
         private readonly string _tempDirectory = Path.Combine(

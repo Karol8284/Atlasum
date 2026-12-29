@@ -97,6 +97,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 throw new InvalidOperationException("A Vault session is already active for this browser.");
             }
 
+            RefreshAutoBackupEnginesUnsafe(sessionId, session);
             return new LocalVaultOpenResult(
                 name,
                 session.OpenedAtUtc,
@@ -201,7 +202,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Atomically backs up the open Vault to the process-owned backup directory.
+    /// Creates an encrypted backup in the process-owned backup directory.
     /// </summary>
     public string Backup(string sessionId)
     {
@@ -217,6 +218,131 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
             var fileName = $"{session.Name}-{_timeProvider.GetUtcNow():yyyyMMdd-HHmmss-fffffff}.vault.backup";
             var backupPath = Path.Combine(_backupDirectory, fileName);
             return session.Provider.Backup(backupPath);
+        }
+    }
+
+    /// <summary>
+    /// Reads the encrypted project backup manifest for the active session.
+    /// </summary>
+    public ProjectBackupManifest GetProjectManifest(string sessionId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before reading project backups.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.ReadProjectManifest();
+        }
+    }
+
+    /// <summary>
+    /// Saves or updates a folder mapping and synchronizes its opt-in auto-backup worker.
+    /// </summary>
+    public ulong SaveProjectMapping(string sessionId, ProjectBackupMapping mapping)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before saving a folder mapping.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            var generation = session.Provider.SaveProjectMapping(mapping);
+            RefreshAutoBackupEnginesUnsafe(sessionId, session);
+            return generation;
+        }
+    }
+
+    /// <summary>
+    /// Removes a folder mapping and stops its auto-backup worker while preserving history.
+    /// </summary>
+    public ulong RemoveProjectMapping(string sessionId, Guid mappingId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before removing a folder mapping.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            var generation = session.Provider.RemoveProjectMapping(mappingId);
+            RefreshAutoBackupEnginesUnsafe(sessionId, session);
+            return generation;
+        }
+    }
+
+    /// <summary>
+    /// Runs an immediate read-only incremental snapshot for the selected mapping.
+    /// </summary>
+    public ProjectSnapshotReport RunProjectSnapshot(string sessionId, Guid mappingId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before running a snapshot.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            var manifest = session.Provider.ReadProjectManifest();
+            var mapping = manifest.Mappings.FirstOrDefault(item => item.MappingId == mappingId)
+                ?? throw new KeyNotFoundException("The selected folder mapping does not exist.");
+            return session.Provider.SnapshotProjectFolder(mapping);
+        }
+    }
+
+    /// <summary>
+    /// Restores files under a logical prefix or retained snapshot generation with SHA-256 verification.
+    /// </summary>
+    public ProjectRestoreReport RestoreProjectSnapshot(
+        string sessionId,
+        string targetVaultPrefix,
+        string destinationDirectory,
+        bool overwrite = false,
+        ulong? snapshotGeneration = null)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before restoring a snapshot.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.RestoreProjectFolder(
+                targetVaultPrefix,
+                destinationDirectory,
+                overwrite,
+                snapshotGeneration);
+        }
+    }
+
+    /// <summary>
+    /// Gets live auto-backup engine statuses for all configured mappings in the active session.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, AutoBackupStatus> GetAutoBackupStatuses(string sessionId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                return new Dictionary<Guid, AutoBackupStatus>();
+            }
+
+            return session.AutoBackupEngines.ToDictionary(
+                pair => pair.Key,
+                pair => pair.Value.Status);
         }
     }
 
@@ -345,7 +471,66 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         if (_sessions.TryRemove(sessionId, out var session))
         {
+            foreach (var engine in session.AutoBackupEngines.Values)
+            {
+                engine.PauseForLock();
+                engine.Dispose();
+            }
+
+            session.AutoBackupEngines.Clear();
             session.Provider.Dispose();
+        }
+    }
+
+    private void RefreshAutoBackupEnginesUnsafe(string sessionId, OpenSession session)
+    {
+        var manifest = session.Provider.ReadProjectManifest();
+        var activeMappingIds = manifest.Mappings
+            .Select(item => item.MappingId)
+            .ToHashSet();
+
+        foreach (var existingId in session.AutoBackupEngines.Keys.ToArray())
+        {
+            if (!activeMappingIds.Contains(existingId))
+            {
+                session.AutoBackupEngines[existingId].PauseForLock();
+                session.AutoBackupEngines[existingId].Dispose();
+                session.AutoBackupEngines.Remove(existingId);
+            }
+        }
+
+        foreach (var mapping in manifest.Mappings)
+        {
+            if (session.AutoBackupEngines.TryGetValue(mapping.MappingId, out var existing))
+            {
+                existing.PauseForLock();
+                existing.Dispose();
+                session.AutoBackupEngines.Remove(mapping.MappingId);
+            }
+
+            var engine = new AutoBackupEngine(
+                mapping,
+                (currentMapping, _) =>
+                {
+                    lock (_sync)
+                    {
+                        if (!_sessions.TryGetValue(sessionId, out var activeSession))
+                        {
+                            return Task.FromResult(false);
+                        }
+
+                        if (!Directory.Exists(currentMapping.SourceFolderPath))
+                        {
+                            return Task.FromResult(false);
+                        }
+
+                        activeSession.Provider.SnapshotProjectFolder(currentMapping);
+                        return Task.FromResult(true);
+                    }
+                },
+                _timeProvider);
+            engine.Start();
+            session.AutoBackupEngines[mapping.MappingId] = engine;
         }
     }
 
@@ -399,6 +584,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         public LocalVaultPreviewProvider Provider { get; } = provider;
         public DateTimeOffset OpenedAtUtc { get; } = openedAtUtc;
         public DateTimeOffset LastUsedAtUtc { get; set; } = lastUsedAtUtc;
+        public Dictionary<Guid, AutoBackupEngine> AutoBackupEngines { get; } = [];
     }
 }
 

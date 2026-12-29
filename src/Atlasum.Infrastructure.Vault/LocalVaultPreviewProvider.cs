@@ -170,6 +170,100 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
     }
 
+    /// <summary>
+    /// Reads the encrypted project backup manifest for this open session.
+    /// </summary>
+    internal ProjectBackupManifest ReadProjectManifest()
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.ReadManifest(_session);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Saves or updates a folder mapping inside the encrypted project manifest.
+    /// </summary>
+    internal ulong SaveProjectMapping(ProjectBackupMapping mapping)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.SaveMapping(_session, mapping);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Removes a mapping configuration while retaining snapshot history.
+    /// </summary>
+    internal ulong RemoveProjectMapping(Guid mappingId)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.RemoveMapping(_session, mappingId);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Executes an incremental read-only snapshot for a mapped folder.
+    /// </summary>
+    internal ProjectSnapshotReport SnapshotProjectFolder(ProjectBackupMapping mapping)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.SnapshotFolder(_session, mapping);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Restores files under a logical prefix (or retained snapshot generation) with SHA-256 verification.
+    /// </summary>
+    internal ProjectRestoreReport RestoreProjectFolder(
+        string targetVaultPrefix,
+        string destinationDirectory,
+        bool overwrite,
+        ulong? snapshotGeneration)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.RestoreFolder(
+                _session,
+                targetVaultPrefix,
+                destinationDirectory,
+                overwrite,
+                snapshotGeneration);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
     /// <inheritdoc />
     public void Lock()
     {

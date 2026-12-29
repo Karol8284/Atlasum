@@ -354,6 +354,139 @@
                             </tbody>
                         </table>
                     }
+
+                    <hr class="vault-section-divider" />
+                    <section id="project-backup-section" class="vault-project-backup" aria-labelledby="project-backup-title">
+                        <div class="section-heading">
+                            <div>
+                                <p class="eyebrow">V7–V8 · BACKUP PROJEKTÓW I AUTO-SYNC</p>
+                                <h3 id="project-backup-title">Powiązane foldery (np. Private Space)</h3>
+                            </div>
+                            <span class="item-count">@Model.ProjectManifest.Mappings.Count</span>
+                        </div>
+                        <p class="drive-safety-note">
+                            Folder źródłowy jest odczytywany wyłącznie read-only. Wykluczenia chronią przed zapisywaniem <code>.venv</code>, <code>bin</code>, <code>obj</code> i plików tymczasowych.
+                            Auto-backup działa wyłącznie jako opt-in i zatrzymuje się natychmiast po zablokowaniu Sejfu.
+                        </p>
+
+                        <form method="post" asp-page-handler="SaveMapping" class="vault-form">
+                            <div class="vault-form-field">
+                                <label for="mapping-name">Nazwa mapowania</label>
+                                <input id="mapping-name" name="MappingName" required maxlength="80" placeholder="np. Private Space" />
+                            </div>
+                            <div class="vault-form-field">
+                                <label for="mapping-source">Folder źródłowy (read-only)</label>
+                                <input id="mapping-source" name="SourceFolderPath" required placeholder="/host-archive/Private Space" />
+                            </div>
+                            <div class="vault-form-field">
+                                <label for="mapping-prefix">Podfolder w Sejfie</label>
+                                <input id="mapping-prefix" name="TargetVaultPrefix" required placeholder="projekty/private-space" />
+                            </div>
+                            <div class="vault-form-field">
+                                <label for="mapping-exclusions">Wykluczenia (rozdzielone przecinkami)</label>
+                                <input id="mapping-exclusions" name="ExclusionPatterns" value="@string.Join(", ", Atlasum.Vault.ProjectBackupMapping.DefaultExclusions)" />
+                            </div>
+                            <div class="vault-form-field">
+                                <label for="mapping-debounce">Debounce (s)</label>
+                                <input id="mapping-debounce" name="DebounceSeconds" type="number" min="1" max="3600" value="20" />
+                            </div>
+                            <div class="vault-form-field">
+                                <label for="mapping-retention">Retencja generacji</label>
+                                <input id="mapping-retention" name="RetentionCount" type="number" min="1" max="100" value="10" />
+                            </div>
+                            <label class="vault-checkbox-field">
+                                <input name="AutoBackupEnabled" type="checkbox" value="true" />
+                                Automatyczny backup w tle (gdy Sejf jest odblokowany)
+                            </label>
+                            <button class="refresh-button" type="submit">Zapisz mapowanie</button>
+                        </form>
+
+                        @if (Model.ProjectManifest.Mappings.Count > 0)
+                        {
+                            <div class="vault-grid">
+                                @foreach (var mapping in Model.ProjectManifest.Mappings)
+                                {
+                                    Model.AutoBackupStatuses.TryGetValue(mapping.MappingId, out var status);
+                                    <article class="vault-card">
+                                        <div class="vault-card__heading">
+                                            <div>
+                                                <p class="eyebrow">MAPOWANIE · @mapping.TargetVaultPrefix</p>
+                                                <h4>@mapping.Name</h4>
+                                            </div>
+                                            <span class="status @(mapping.AutoBackupEnabled ? "status--ready" : string.Empty)">
+                                                @(status?.State.ToString().ToUpperInvariant() ?? (mapping.AutoBackupEnabled ? "WATCHING" : "DISABLED"))
+                                            </span>
+                                        </div>
+                                        <dl class="profile-details">
+                                            <div><dt>Źródło</dt><dd><code>@mapping.SourceFolderPath</code></dd></div>
+                                            <div><dt>Retencja</dt><dd>@mapping.RetentionCount generacji</dd></div>
+                                            <div><dt>Debounce</dt><dd>@mapping.DebounceSeconds s</dd></div>
+                                            @if (status?.LastSuccessUtc is not null)
+                                            {
+                                                <div><dt>Ostatni auto-backup</dt><dd>@status.LastSuccessUtc.Value.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</dd></div>
+                                            }
+                                        </dl>
+                                        <div class="action-row">
+                                            <form method="post" asp-page-handler="RunSnapshot">
+                                                <input type="hidden" name="MappingId" value="@mapping.MappingId" />
+                                                <button class="refresh-button" type="submit">Wykonaj backup teraz</button>
+                                            </form>
+                                            <form method="post" asp-page-handler="RemoveMapping">
+                                                <input type="hidden" name="MappingId" value="@mapping.MappingId" />
+                                                <button class="report-button" type="submit">Usuń mapowanie</button>
+                                            </form>
+                                        </div>
+                                    </article>
+                                }
+                            </div>
+                        }
+
+                        @if (Model.ProjectManifest.History.Count > 0)
+                        {
+                            <h4>Historia snapshotów (retencja i rollback)</h4>
+                            <table>
+                                <thead><tr><th>Generacja</th><th>Podfolder</th><th>Pliki</th><th>Data (UTC)</th><th>Odtwarzanie</th></tr></thead>
+                                <tbody>
+                                    @foreach (var snapshot in Model.ProjectManifest.History.OrderByDescending(item => item.Generation))
+                                    {
+                                        <tr>
+                                            <td><code>#@snapshot.Generation</code></td>
+                                            <td><code>@snapshot.TargetVaultPrefix</code></td>
+                                            <td>@snapshot.Files.Count</td>
+                                            <td>@snapshot.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                            <td>
+                                                <form method="post" asp-page-handler="RestoreSnapshot" class="vault-inline-form">
+                                                    <input type="hidden" name="TargetVaultPrefix" value="@snapshot.TargetVaultPrefix" />
+                                                    <input type="hidden" name="SnapshotGeneration" value="@snapshot.Generation" />
+                                                    <input name="RestoreDestinationDirectory" required placeholder="/data/restore" />
+                                                    <button class="report-button" type="submit">Przywróć</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+
+                        @if (Model.ProjectManifest.Files.Count > 0)
+                        {
+                            <h4>Zindeksowane pliki projektów (@Model.ProjectManifest.Files.Count)</h4>
+                            <table>
+                                <thead><tr><th>Ścieżka logiczna</th><th>Rozmiar</th><th>SHA-256</th><th>Gen</th></tr></thead>
+                                <tbody>
+                                    @foreach (var file in Model.ProjectManifest.Files.OrderBy(item => item.LogicalPath, StringComparer.OrdinalIgnoreCase))
+                                    {
+                                        <tr>
+                                            <td><code>@file.LogicalPath</code></td>
+                                            <td>@Model.FormatBytes(file.Length)</td>
+                                            <td><code>@file.ContentHash[..12]…</code></td>
+                                            <td><code>#@file.Generation</code></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                    </section>
                 </section>
             }
         </div>

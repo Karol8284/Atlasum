@@ -157,8 +157,8 @@ flowchart LR
 | Etap | Nazwa | Linia | Status | Zależności |
 | --- | --- | --- | --- | --- |
 | `V7.1` | `LogicalPath`, mapowania folderów, batch snapshot i `restore` 1:1 | `V7` | `DONE` | `LogicalPathValidator`, `ProjectBackupMapping`, `VaultSession.CommitBatch`, `ProjectBackupService`, testy `PASS` |
-| `V7.2` | Chmurowy `backup / verify / restore` (M3–M7) + drzewo i multi-file UI w `/vaults` | `V7` | `PARTIAL` | Silnik chmurowy `PushVaultToCloudAsync` / `PullVaultFromCloudAsync` gotowy i przetestowany (`LocalEncryptedBlobStore`); UI drzewa/multi-file w `/vaults` jako osobny krok |
+| `V7.2` | Chmurowy `backup / verify / restore` (M3–M7) + drzewo i multi-file UI w `/vaults` | `V7` | `DONE` (`v8.0.0`) | Silnik chmurowy `PushVaultToCloudAsync` / `PullVaultFromCloudAsync` + sekcja mapowań, snapshotów i indeksu `LogicalPath` w `/vaults` |
 | `V7.3` | Jawny `Push / Pull` między maszynami + wykrywanie konfliktów | `V7` | `DONE` | `ProjectSyncStatus.Conflict` + testy obu kierunków (`push`/`pull`) = `PASS` |
 | `V8.1` | Detektor zmian (`FileSystemWatcher` + `Polling`) + debounce + filtry temp | `V8` | `DONE` | `AutoBackupEngine` + testy debounce i filtrów temp = `PASS` |
 | `V8.2` | Silnik opt-in auto-backupu w tle, kolejka offline i retencja generacji | `V8` | `DONE` | Retencja generacji w `ProjectBackupService`, `PauseForLock`, `OfflineQueued` = `PASS` |
-| `V8.3` | Ustawienia Sejfu w UI, panel statusu, historia wersji i bramka stabilności | `V8` | `NOT STARTED` | Panel ustawień auto-backupu i historii wersji w `/vaults` oraz stress test na realnych danych |
+| `V8.3` | Ustawienia Sejfu w UI, panel statusu, historia wersji i bramka stabilności | `V8` | `DONE` (`v8.0.0`) | Formularz mapowań + przełącznik opt-in auto-backupu, live status, historia snapshotów z `Przywróć` w `/vaults` + testy HTTP = `PASS` |
