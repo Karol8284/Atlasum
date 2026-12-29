@@ -1,0 +1,651 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Atlasum.Vault;
+
+namespace Atlasum.Infrastructure.Vault;
+
+/// <summary>
+/// Manages encrypted project folder mappings, incremental batch snapshots,
+/// retention history, verified restores, and conflict-aware cloud sync.
+/// </summary>
+public static class ProjectBackupService
+{
+    private static readonly JsonSerializerOptions s_jsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = false
+    };
+
+    /// <summary>
+    /// Reads the encrypted project backup manifest from an open Vault session.
+    /// </summary>
+    public static ProjectBackupManifest ReadManifest(VaultSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (!session.ContainsEntry(ProjectBackupManifest.EntryName))
+        {
+            return new ProjectBackupManifest();
+        }
+
+        var bytes = session.Read(ProjectBackupManifest.EntryName);
+        try
+        {
+            var manifest = JsonSerializer.Deserialize<ProjectBackupManifest>(bytes, s_jsonOptions);
+            return manifest ?? new ProjectBackupManifest();
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+        }
+    }
+
+    /// <summary>
+    /// Creates or updates a folder mapping inside the encrypted project manifest.
+    /// </summary>
+    public static ulong SaveMapping(VaultSession session, ProjectBackupMapping mapping)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(mapping);
+        mapping.Validate();
+
+        var normalized = mapping with
+        {
+            SourceFolderPath = Path.GetFullPath(mapping.SourceFolderPath),
+            TargetVaultPrefix = LogicalPathValidator.NormalizePrefix(mapping.TargetVaultPrefix),
+            ExclusionPatterns = mapping.ExclusionPatterns.Count == 0
+                ? ProjectBackupMapping.DefaultExclusions
+                : mapping.ExclusionPatterns
+        };
+
+        var manifest = ReadManifest(session);
+        var existingIndex = manifest.Mappings.FindIndex(item => item.MappingId == normalized.MappingId);
+        if (existingIndex >= 0)
+        {
+            manifest.Mappings[existingIndex] = normalized;
+        }
+        else
+        {
+            manifest.Mappings.Add(normalized);
+        }
+
+        var manifestBytes = SerializeManifest(manifest);
+        return session.CommitBatch(new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [ProjectBackupManifest.EntryName] = manifestBytes
+        });
+    }
+
+    /// <summary>
+    /// Removes a mapping configuration without deleting retained snapshot history.
+    /// </summary>
+    public static ulong RemoveMapping(VaultSession session, Guid mappingId)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var manifest = ReadManifest(session);
+        manifest.Mappings.RemoveAll(item => item.MappingId == mappingId);
+        var manifestBytes = SerializeManifest(manifest);
+        return session.CommitBatch(new Dictionary<string, byte[]>(StringComparer.Ordinal)
+        {
+            [ProjectBackupManifest.EntryName] = manifestBytes
+        });
+    }
+
+    /// <summary>
+    /// Performs a read-only incremental snapshot of a mapped local folder in one atomic Vault batch commit.
+    /// </summary>
+    public static ProjectSnapshotReport SnapshotFolder(VaultSession session, ProjectBackupMapping mapping)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(mapping);
+        mapping.Validate();
+
+        var sourceRoot = Path.GetFullPath(mapping.SourceFolderPath);
+        if (!Directory.Exists(sourceRoot))
+        {
+            throw new DirectoryNotFoundException($"Source folder does not exist: {sourceRoot}");
+        }
+
+        var prefix = LogicalPathValidator.NormalizePrefix(mapping.TargetVaultPrefix);
+        var manifest = ReadManifest(session);
+        var existingForPrefix = manifest.Files
+            .Where(file => IsUnderPrefix(file.LogicalPath, prefix))
+            .ToDictionary(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase);
+
+        var upserts = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var nextFilesForPrefix = new List<ProjectFileRecord>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var errors = new List<string>();
+        var added = 0;
+        var updated = 0;
+        var unchanged = 0;
+        var excluded = 0;
+        var nextGeneration = checked(session.CurrentGeneration + 1);
+
+        var rootWithSep = sourceRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? sourceRoot
+            : sourceRoot + Path.DirectorySeparatorChar;
+
+        foreach (var filePath in EnumerateFilesSafely(sourceRoot, mapping.ExclusionPatterns, ref excluded, errors))
+        {
+            if (!filePath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var relativePath = Path.GetRelativePath(sourceRoot, filePath);
+            string logicalPath;
+            try
+            {
+                logicalPath = LogicalPathValidator.Combine(prefix, relativePath);
+            }
+            catch (ArgumentException exception)
+            {
+                errors.Add($"{relativePath}: {exception.Message}");
+                continue;
+            }
+
+            seenPaths.Add(logicalPath);
+            FileInfo info;
+            try
+            {
+                info = new FileInfo(filePath);
+                if (!info.Exists)
+                {
+                    continue;
+                }
+
+                if (info.Length > mapping.MaxFileSizeBytes)
+                {
+                    errors.Add($"{relativePath}: exceeds {mapping.MaxFileSizeBytes} bytes limit.");
+                    continue;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                errors.Add($"{relativePath}: {exception.Message}");
+                continue;
+            }
+
+            byte[] content;
+            string hash;
+            try
+            {
+                content = File.ReadAllBytes(filePath);
+                hash = Convert.ToHexStringLower(SHA256.HashData(content));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                errors.Add($"{relativePath}: {exception.Message}");
+                continue;
+            }
+
+            if (existingForPrefix.TryGetValue(logicalPath, out var previous) &&
+                string.Equals(previous.ContentHash, hash, StringComparison.OrdinalIgnoreCase) &&
+                previous.Length == content.LongLength &&
+                session.ContainsEntry(previous.OpaquePath))
+            {
+                CryptographicOperations.ZeroMemory(content);
+                nextFilesForPrefix.Add(previous);
+                unchanged++;
+                continue;
+            }
+
+            var id = Guid.NewGuid();
+            var opaquePath = $"proj-{id:N}";
+            var record = new ProjectFileRecord(
+                id,
+                opaquePath,
+                logicalPath,
+                content.LongLength,
+                hash,
+                info.LastWriteTimeUtc,
+                nextGeneration);
+            upserts[opaquePath] = content;
+            nextFilesForPrefix.Add(record);
+            if (previous is null)
+            {
+                added++;
+            }
+            else
+            {
+                updated++;
+            }
+        }
+
+        var removed = existingForPrefix.Keys.Count(path => !seenPaths.Contains(path));
+
+        // Update current manifest file index (keep all files outside this prefix untouched).
+        manifest.Files.RemoveAll(file => IsUnderPrefix(file.LogicalPath, prefix));
+        manifest.Files.AddRange(nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase));
+
+        // Append retained snapshot generation (keeps older opaque entries for rollback/ransomware protection).
+        manifest.History.Add(new ProjectSnapshotGeneration(
+            nextGeneration,
+            mapping.MappingId,
+            prefix,
+            DateTimeOffset.UtcNow,
+            nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase).ToArray()));
+
+        // Apply retention policy per mapping and delete only entries no longer referenced by any retained generation or current index.
+        var mappingHistory = manifest.History
+            .Where(item => item.MappingId == mapping.MappingId)
+            .OrderByDescending(item => item.Generation)
+            .ToArray();
+        if (mappingHistory.Length > mapping.RetentionCount)
+        {
+            var expiredGenerations = mappingHistory.Skip(mapping.RetentionCount).ToHashSet();
+            manifest.History.RemoveAll(item => expiredGenerations.Contains(item));
+        }
+
+        var referencedOpaquePaths = manifest.Files
+            .Select(file => file.OpaquePath)
+            .Concat(manifest.History.SelectMany(generation => generation.Files.Select(file => file.OpaquePath)))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var removals = session.ListEntries()
+            .Select(entry => entry.Name)
+            .Where(name => name.StartsWith("proj-", StringComparison.Ordinal) && !referencedOpaquePaths.Contains(name))
+            .ToArray();
+
+        if (added == 0 && updated == 0 && removed == 0 && removals.Length == 0 && manifest.History.Count > 1)
+        {
+            // No data changed; skip rewriting the Vault file.
+            return new ProjectSnapshotReport(
+                mapping.MappingId,
+                prefix,
+                session.CurrentGeneration,
+                0,
+                0,
+                unchanged,
+                0,
+                excluded,
+                errors);
+        }
+
+        upserts[ProjectBackupManifest.EntryName] = SerializeManifest(manifest);
+        var committedGeneration = session.CommitBatch(upserts, removals);
+
+        return new ProjectSnapshotReport(
+            mapping.MappingId,
+            prefix,
+            committedGeneration,
+            added,
+            updated,
+            unchanged,
+            removed,
+            excluded,
+            errors);
+    }
+
+    /// <summary>
+    /// Restores files under a Vault logical prefix (optionally from a retained snapshot generation)
+    /// into a destination folder and verifies SHA-256 of every restored file.
+    /// </summary>
+    public static ProjectRestoreReport RestoreFolder(
+        VaultSession session,
+        string targetVaultPrefix,
+        string destinationDirectory,
+        bool overwrite = false,
+        ulong? snapshotGeneration = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+
+        var prefix = LogicalPathValidator.NormalizePrefix(targetVaultPrefix);
+        var manifest = ReadManifest(session);
+
+        IReadOnlyList<ProjectFileRecord> filesToRestore;
+        if (snapshotGeneration is ulong requestedGeneration)
+        {
+            var generation = manifest.History.FirstOrDefault(
+                item => item.Generation == requestedGeneration &&
+                        string.Equals(item.TargetVaultPrefix, prefix, StringComparison.OrdinalIgnoreCase));
+            if (generation is null)
+            {
+                throw new KeyNotFoundException(
+                    $"Snapshot generation {requestedGeneration} for prefix '{prefix}' was not found.");
+            }
+
+            filesToRestore = generation.Files;
+        }
+        else
+        {
+            filesToRestore = manifest.Files
+                .Where(file => IsUnderPrefix(file.LogicalPath, prefix))
+                .ToArray();
+        }
+
+        var rootFull = Path.GetFullPath(destinationDirectory);
+        Directory.CreateDirectory(rootFull);
+
+        var restored = 0;
+        var skipped = 0;
+        var errors = new List<string>();
+
+        foreach (var file in filesToRestore)
+        {
+            try
+            {
+                var relativePath = StripPrefix(file.LogicalPath, prefix);
+                var destinationPath = LogicalPathValidator.ResolveSafeDestination(rootFull, relativePath);
+                if (File.Exists(destinationPath) && !overwrite)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var content = session.Read(file.OpaquePath);
+                try
+                {
+                    var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));
+                    if (!string.Equals(actualHash, file.ContentHash, StringComparison.OrdinalIgnoreCase) ||
+                        content.LongLength != file.Length)
+                    {
+                        throw new VaultCorruptedException(
+                            $"SHA-256 or length verification failed for '{file.LogicalPath}'.");
+                    }
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+                    File.WriteAllBytes(destinationPath, content);
+                    File.SetLastWriteTimeUtc(destinationPath, file.LastWriteTimeUtc.UtcDateTime);
+                    restored++;
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(content);
+                }
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException
+                or KeyNotFoundException
+                or VaultException
+                or IOException
+                or UnauthorizedAccessException)
+            {
+                errors.Add($"{file.LogicalPath}: {exception.Message}");
+            }
+        }
+
+        return new ProjectRestoreReport(prefix, rootFull, restored, skipped, errors);
+    }
+
+    /// <summary>
+    /// Uploads an encrypted Vault file package to a cloud blob store with conflict detection.
+    /// </summary>
+    public static async Task<ProjectSyncResult> PushVaultToCloudAsync(
+        IEncryptedBlobStore store,
+        Guid vaultObjectId,
+        ulong generation,
+        ulong? expectedBaseGeneration,
+        ulong? remoteHeadGeneration,
+        string encryptedVaultFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(encryptedVaultFilePath);
+
+        if (remoteHeadGeneration.HasValue &&
+            expectedBaseGeneration.HasValue &&
+            remoteHeadGeneration.Value != expectedBaseGeneration.Value)
+        {
+            return new ProjectSyncResult(
+                ProjectSyncStatus.Conflict,
+                generation,
+                remoteHeadGeneration,
+                "Remote snapshot generation changed since the last local sync. Resolve the conflict before pushing.");
+        }
+
+        var ciphertext = await File.ReadAllBytesAsync(encryptedVaultFilePath, cancellationToken);
+        var hash = Convert.ToHexStringLower(SHA256.HashData(ciphertext));
+        var package = new EncryptedObjectPackage(
+            vaultObjectId,
+            generation,
+            ciphertext.LongLength,
+            hash,
+            encryptionEpoch: 1);
+
+        try
+        {
+            await using var putStream = new MemoryStream(ciphertext, writable: false);
+            _ = await store.PutAsync(package, putStream, cancellationToken);
+            var verification = await store.VerifyAsync(package, cancellationToken);
+            if (!verification.IsValid)
+            {
+                await store.DeletePendingAsync(vaultObjectId, generation, cancellationToken);
+                return new ProjectSyncResult(
+                    ProjectSyncStatus.Failed,
+                    generation,
+                    remoteHeadGeneration,
+                    verification.Failure ?? "Encrypted package verification failed.");
+            }
+
+            _ = await store.CommitAsync(package, cancellationToken);
+            return new ProjectSyncResult(
+                ProjectSyncStatus.Synced,
+                generation,
+                generation,
+                "Encrypted Vault snapshot committed to cloud store.");
+        }
+        catch (Exception exception) when (
+            exception is IOException
+            or HttpRequestException
+            or TimeoutException)
+        {
+            return new ProjectSyncResult(
+                ProjectSyncStatus.OfflineQueued,
+                generation,
+                remoteHeadGeneration,
+                exception.Message);
+        }
+    }
+
+    /// <summary>
+    /// Downloads and cryptographically verifies a committed encrypted Vault snapshot from a cloud blob store.
+    /// </summary>
+    public static async Task<ProjectSyncResult> PullVaultFromCloudAsync(
+        IEncryptedBlobStore store,
+        EncryptedObjectPackage expectedPackage,
+        string destinationVaultPath,
+        ulong? localGeneration,
+        ulong? expectedBaseGeneration,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(expectedPackage);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationVaultPath);
+
+        if (localGeneration.HasValue &&
+            expectedBaseGeneration.HasValue &&
+            localGeneration.Value != expectedBaseGeneration.Value)
+        {
+            return new ProjectSyncResult(
+                ProjectSyncStatus.Conflict,
+                localGeneration.Value,
+                expectedPackage.Generation,
+                "Local Vault generation diverged from the base generation. Pull aborted to avoid silent overwrite.");
+        }
+
+        await using var stream = await store.GetRangeAsync(
+            expectedPackage.ObjectId,
+            expectedPackage.Generation,
+            0,
+            expectedPackage.Length,
+            cancellationToken);
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer, cancellationToken);
+        var bytes = buffer.ToArray();
+
+        var actualHash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        if (bytes.LongLength != expectedPackage.Length ||
+            !CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(actualHash),
+                Encoding.ASCII.GetBytes(expectedPackage.ContentHash)))
+        {
+            return new ProjectSyncResult(
+                ProjectSyncStatus.Failed,
+                localGeneration ?? 0,
+                expectedPackage.Generation,
+                "Downloaded encrypted package failed SHA-256 or length verification.");
+        }
+
+        var fullPath = Path.GetFullPath(destinationVaultPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        var tempPath = fullPath + ".tmp";
+        await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
+        File.Move(tempPath, fullPath, overwrite: true);
+
+        return new ProjectSyncResult(
+            ProjectSyncStatus.Synced,
+            expectedPackage.Generation,
+            expectedPackage.Generation,
+            "Encrypted Vault snapshot verified and pulled locally.");
+    }
+
+    internal static bool IsExcluded(string relativePath, IReadOnlyList<string> patterns)
+    {
+        var normalized = relativePath.Replace('\\', '/');
+        var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var fileName = segments.Length > 0 ? segments[^1] : normalized;
+
+        foreach (var rawPattern in patterns)
+        {
+            if (string.IsNullOrWhiteSpace(rawPattern))
+            {
+                continue;
+            }
+
+            var pattern = rawPattern.Replace('\\', '/').Trim();
+            if (pattern.Contains('/'))
+            {
+                if (normalized.Equals(pattern, StringComparison.OrdinalIgnoreCase) ||
+                    normalized.StartsWith(pattern + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (pattern.Contains('*'))
+            {
+                var regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace("\\*", ".*") + "$";
+                if (System.Text.RegularExpressions.Regex.IsMatch(
+                        fileName,
+                        regex,
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (segments.Any(segment => string.Equals(segment, pattern, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<string> EnumerateFilesSafely(
+        string root,
+        IReadOnlyList<string> exclusions,
+        ref int excludedCount,
+        List<string> errors)
+    {
+        var results = new List<string>();
+        var stack = new Stack<string>();
+        stack.Push(root);
+
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            IEnumerable<string> directories;
+            try
+            {
+                directories = Directory.EnumerateDirectories(current);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                errors.Add($"{current}: {exception.Message}");
+                continue;
+            }
+
+            foreach (var directory in directories)
+            {
+                var relativeDir = Path.GetRelativePath(root, directory);
+                if (IsExcluded(relativeDir, exclusions))
+                {
+                    excludedCount++;
+                    continue;
+                }
+
+                stack.Push(directory);
+            }
+
+            IEnumerable<string> files;
+            try
+            {
+                files = Directory.EnumerateFiles(current);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                errors.Add($"{current}: {exception.Message}");
+                continue;
+            }
+
+            foreach (var file in files)
+            {
+                var relativeFile = Path.GetRelativePath(root, file);
+                if (IsExcluded(relativeFile, exclusions))
+                {
+                    excludedCount++;
+                    continue;
+                }
+
+                results.Add(file);
+            }
+        }
+
+        return results;
+    }
+
+    private static bool IsUnderPrefix(string logicalPath, string prefix) =>
+        logicalPath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
+
+    private static string StripPrefix(string logicalPath, string prefix)
+    {
+        var prefixWithSlash = prefix + "/";
+        if (!logicalPath.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"Path '{logicalPath}' is not under prefix '{prefix}'.");
+        }
+
+        return logicalPath[prefixWithSlash.Length..];
+    }
+
+    private static byte[] SerializeManifest(ProjectBackupManifest manifest) =>
+        JsonSerializer.SerializeToUtf8Bytes(manifest, s_jsonOptions);
+}
+
+/// <summary>
+/// Outcome status of an explicit or queued cloud snapshot sync operation.
+/// </summary>
+public enum ProjectSyncStatus
+{
+    Synced,
+    Conflict,
+    OfflineQueued,
+    Failed
+}
+
+/// <summary>
+/// Result of pushing or pulling an encrypted Vault snapshot package.
+/// </summary>
+public sealed record ProjectSyncResult(
+    ProjectSyncStatus Status,
+    ulong LocalGeneration,
+    ulong? RemoteGeneration,
+    string Message);

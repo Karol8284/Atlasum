@@ -350,6 +350,122 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Atomically applies multiple entry upserts and removals in a single Vault generation.
+    /// </summary>
+    public ulong CommitBatch(
+        IReadOnlyDictionary<string, byte[]> upserts,
+        IReadOnlyCollection<string>? removals = null)
+    {
+        EnsureOpen();
+        ArgumentNullException.ThrowIfNull(upserts);
+
+        var previousValues = new Dictionary<string, byte[]?>(StringComparer.Ordinal);
+        var stagedCopies = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+
+        foreach (var (name, content) in upserts)
+        {
+            VaultPayloadCodec.ValidateName(name);
+            ArgumentNullException.ThrowIfNull(content);
+            previousValues[name] = _document.Entries.TryGetValue(name, out var existing) ? existing : null;
+            stagedCopies[name] = content.ToArray();
+        }
+
+        if (removals is not null)
+        {
+            foreach (var name in removals)
+            {
+                VaultPayloadCodec.ValidateName(name);
+                if (!previousValues.ContainsKey(name))
+                {
+                    previousValues[name] = _document.Entries.TryGetValue(name, out var existing) ? existing : null;
+                }
+            }
+        }
+
+        foreach (var (name, copy) in stagedCopies)
+        {
+            _document.Entries[name] = copy;
+        }
+
+        if (removals is not null)
+        {
+            foreach (var name in removals)
+            {
+                if (!stagedCopies.ContainsKey(name))
+                {
+                    _document.Entries.Remove(name);
+                }
+            }
+        }
+
+        try
+        {
+            EnsureActiveFileUnchanged();
+            var nextGeneration = checked(_file.Generation + 1);
+            var bytes = VaultStore.Serialize(_file, _dataKey!, _document, nextGeneration);
+            var nextFile = VaultBinaryCodec.Parse(bytes);
+            var nextDigest = VaultCrypto.Sha256(bytes);
+            VaultAtomicCommit.Replace(_vaultPath, bytes, CommitFault);
+            _file = nextFile;
+            _activeFileDigest = nextDigest;
+            CryptographicOperations.ZeroMemory(bytes);
+
+            foreach (var previous in previousValues.Values)
+            {
+                if (previous is not null)
+                {
+                    CryptographicOperations.ZeroMemory(previous);
+                }
+            }
+
+            return nextGeneration;
+        }
+        catch
+        {
+            foreach (var (name, previous) in previousValues)
+            {
+                if (previous is null)
+                {
+                    _document.Entries.Remove(name);
+                }
+                else
+                {
+                    _document.Entries[name] = previous;
+                }
+            }
+
+            foreach (var copy in stagedCopies.Values)
+            {
+                CryptographicOperations.ZeroMemory(copy);
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Gets the current authenticated Vault generation.
+    /// </summary>
+    public ulong CurrentGeneration
+    {
+        get
+        {
+            EnsureOpen();
+            return _file.Generation;
+        }
+    }
+
+    /// <summary>
+    /// Checks whether an opaque entry exists in the currently unlocked Vault.
+    /// </summary>
+    public bool ContainsEntry(string entryName)
+    {
+        EnsureOpen();
+        VaultPayloadCodec.ValidateName(entryName);
+        return _document.Entries.ContainsKey(entryName);
+    }
+
+    /// <summary>
     /// Performs authenticated verification of both wrappers, catalog, manifest and payload.
     /// </summary>
     public VaultVerificationResult VerifyIntegrity()
