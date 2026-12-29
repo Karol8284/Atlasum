@@ -101,7 +101,8 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 name,
                 session.OpenedAtUtc,
                 session.LastUsedAtUtc,
-                provider.List());
+                provider.List(),
+                provider.ListMedia());
         }
     }
 
@@ -123,7 +124,68 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 session.Name,
                 session.OpenedAtUtc,
                 session.LastUsedAtUtc,
-                session.Provider.List());
+                session.Provider.List(),
+                session.Provider.ListMedia());
+        }
+    }
+
+    /// <summary>
+    /// Imports one explicitly selected media stream into the active browser-owned Vault.
+    /// </summary>
+    public async Task<MediaObject> ImportMediaAsync(
+        string sessionId,
+        Stream source,
+        long contentLength,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        LocalVaultPreviewProvider provider;
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before importing media.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            provider = session.Provider;
+        }
+
+        var media = await provider.ImportMediaAsync(
+            source,
+            contentLength,
+            cancellationToken);
+        lock (_sync)
+        {
+            if (_sessions.TryGetValue(sessionId, out var active))
+            {
+                active.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            }
+        }
+
+        return media;
+    }
+
+    /// <summary>
+    /// Opens a verified, bounded media slice for the active browser-owned Vault.
+    /// </summary>
+    public Stream OpenMediaRead(
+        string sessionId,
+        Guid mediaObjectId,
+        long offset,
+        long length)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var session))
+            {
+                throw new InvalidOperationException("Open a Vault before reading media.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.OpenMediaRead(mediaObjectId, offset, length);
         }
     }
 
@@ -356,4 +418,5 @@ public sealed record LocalVaultOpenResult(
     string Name,
     DateTimeOffset OpenedAtUtc,
     DateTimeOffset LastUsedAtUtc,
-    IReadOnlyList<VaultPreviewItem> Entries);
+    IReadOnlyList<VaultPreviewItem> Entries,
+    IReadOnlyList<MediaObject> Media);

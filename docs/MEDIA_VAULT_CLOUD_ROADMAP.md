@@ -73,6 +73,10 @@ Usunięcie lokalnej kopii nigdy nie następuje automatycznie po pierwszym upload
 
 Cel: zamknąć format i kontrakty przed implementacją preview.
 
+Status implementacyjny: kontrakt M0, opcjonalny manifest mediów i testy syntetyczne
+są zaimplementowane w `Atlasum.Vault`. Bramka M0 nie zmienia V5 adaptera i nie
+dodaje intake, UI, HTTP range, uploadu ani providerów.
+
 Zakres:
 
 - katalog mediów jako część manifestu Vault, nie osobna baza providerów,
@@ -93,9 +97,35 @@ Kryterium przejścia:
 - istnieje testowany manifest media i kontrakt streamu,
 - security review nie ma otwartego `HIGH/CRITICAL`.
 
+Stan po implementacji:
+
+- format payloadu z sekcją media jest wersjonowany i zachowuje odczyt starszych
+  payloadów V1 bez sekcji mediów,
+- allow-list jest ograniczona do JPEG, PNG, WebP, PDF, MP4 i WebM,
+- sygnatura musi zgadzać się z deklarowanym MIME; rozszerzenie nie uczestniczy
+  w decyzji,
+- domyślne limity: 64 MiB na obiekt, 1 MiB na chunk, 64 chunky, 4 KiB probe
+  i 5-minutowy lease,
+- interfejs nie przyjmuje hasła, klucza, ścieżki fizycznej ani publicznego URL,
+- M1/M2 pozostają poza zakresem i nie są implementowane przez tę zmianę.
+
+Walidacja 2026-12-25:
+
+- Vault: 44/44,
+- pełna regresja Core + Integration + Vault + SecureSync: 157/157,
+- build Release Web i Console: 0 ostrzeżeń, 0 błędów,
+- security review: brak otwartego `HIGH/CRITICAL`; wykryty `MEDIUM` race między
+  invalidation/expiry a delivery został naprawiony i ponownie zweryfikowany jako
+  `Resolved`.
+
 ## Faza M1 - lokalny intake do Vault
 
 Cel: dodać zdjęcie, film lub PDF do Vault bez żadnego providera.
+
+Status implementacyjny: lokalny intake M1 jest zaimplementowany w `Atlasum.Vault`,
+adapterze `Atlasum.Infrastructure.Vault` oraz hostach Web/MAUI. Współdzielone
+`Application` i `Presentation` nadal nie przyjmują hasła, klucza ani fizycznej
+ścieżki Vault.
 
 Zakres:
 
@@ -117,6 +147,33 @@ Kryterium przejścia:
 - użytkownik dodaje lokalnie syntetyczny JPG/PDF/MP4,
 - restart procesu zachowuje entry,
 - checksum i Vault integrity przechodzą.
+
+Stan po implementacji:
+
+- Web używa jawnie wybranego `IFormFile`; Windows/Android używają natywnego
+  `FilePicker`,
+- strumień jest czytany chunkami po 1 MiB, hashowany SHA-256 i walidowany przez
+  sygnaturę M0,
+- metadata `MediaObject` i plaintext entry są publikowane w jednej nowej
+  generacji Vault,
+- cancellation jest obserwowane podczas odczytu, zapisu tymczasowej generacji i
+  bezpośrednio przed atomowym `File.Move`,
+- domyślny limit intake M1 wynosi 16 MiB, aby ograniczyć jednoczesne pełne kopie
+  wymagane przez monolityczny payload Vault V1; allow-list/kontrakt M0 pozostaje
+  na 64 MiB,
+- oryginalny plik jest tylko odczytywany; Atlasum nie usuwa, nie przenosi i nie
+  zmienia jego ścieżki, rozmiaru ani mtime,
+- M2 preview, range HTTP, upload cloud i providery nie są implementowane.
+
+Walidacja 2026-12-26:
+
+- Vault intake: 54/54 testów `PASS`,
+- pełna regresja Core + Integration + Vault + SecureSync: 170/170 `PASS`,
+- Web i Console Release: 0 warningów, 0 błędów; Vault `.nupkg`/`.snupkg`: `PASS`,
+- Web runtime create/open/import/lock/reopen: `PASS` na syntetycznym JPG z
+  fałszywym rozszerzeniem; 0 błędów konsoli,
+- Windows/Android MAUI runtime: `NOT RUN` na hoście Linux,
+- bramki Windows/Android pozostają wymagane przed produkcyjnym claimem.
 
 ## Faza M2 - lokalny preview w odblokowanym Vault
 
@@ -145,6 +202,24 @@ Kryterium przejścia:
 - testy Windows i Web przechodzą,
 - Android UI ma co najmniej bezpieczną decyzję `Supported`/`Unsupported`.
 
+Status implementacyjny:
+
+- Web udostępnia endpoint `/vault/media/{mediaObjectId}` wyłącznie dla aktywnej
+  sesji przeglądarki,
+- endpoint zwraca `200`, `206`, `416`, `423`, `409`, `415` lub `503` według
+  kontrolowanego stanu media,
+- odpowiedzi mają `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Accept-Ranges: bytes` i brak public URL,
+- Range parser obsługuje losowy zakres, suffix i open-ended range,
+- istniejący stream jest zerowany i unieważniany przez lock hosta.
+
+Walidacja 2026-12-26:
+
+- focused Integration range: 10/10,
+- Web Release build: 0 warnings, 0 errors,
+- runtime smoke: 206/200/416/no-store/423 PASS,
+- Windows/Android native preview: NOT RUN.
+
 ## Faza M3 - provider-neutral encrypted blob
 
 Cel: oddzielić Vault od konkretnych dostawców cloud.
@@ -169,6 +244,21 @@ Kryterium przejścia:
 
 - ten sam kontrakt działa z local blob store w testach,
 - adapter cloud nie zawiera logiki Vault ani AES.
+
+Status implementacyjny:
+
+- `IEncryptedBlobStore` i `EncryptedObjectPackage` są w `Atlasum.Vault`,
+- `LocalEncryptedBlobStore` jest pierwszym providerem testowym i nie zna
+  plaintext ani AES Vault,
+- `Put` tworzy tylko pending manifest/blob, `Commit` publikuje go atomowo,
+- `Verify`, `GetRange`, `DeletePending` i replay mają jawne stany,
+- konflikt ID/generation/hash jest odrzucany zamiast nadpisywania.
+
+Walidacja 2026-12-26:
+
+- M3 local blob suite: 6/6,
+- ciphertext-only boundary i replay suite są syntetyczne,
+- realny cloud provider nie został dodany w tej fazie.
 
 ## Faza M4 - Google Drive upload/backup
 
@@ -198,6 +288,16 @@ Kryterium przejścia:
 - download blob + local decrypt + preview przechodzą,
 - live OAuth i testy błędów są zapisane.
 
+Status implementacyjny:
+
+- istnieje `GoogleDriveEncryptedBlobStore : IEncryptedBlobStore`,
+- osobne OAuth `drive.file` jest dostępne przez `BeginEncryptedBlobAuthorization`,
+- upload używa appDataFolder i opaque names; payload nie zawiera plaintext,
+- package ma ID/generation/SHA-256/encryption epoch,
+- local manifest przechowuje pending/committed state,
+- live resumable upload/download/revoke: NOT RUN do czasu dostarczenia testowego
+  Google account i OAuth credentials.
+
 ## Faza M5 - OneDrive
 
 Cel: udostępnić ten sam kontrakt z Microsoft Graph/OneDrive.
@@ -221,6 +321,14 @@ Kryterium przejścia:
 - testy adaptera wykorzystują ten sam zestaw niezależny od providera,
 - realny OneDrive smoke jest `PASS`.
 
+Status implementacyjny:
+
+- istnieje `OneDriveEncryptedBlobStore : IEncryptedBlobStore`,
+- Graph upload session uses app-folder scope and 1 MiB chunks,
+- remote metadata is ETag/CTag/ID/size, with a local pending/committed manifest,
+- ciphertext-only range, verify, delete pending and commit are implemented,
+- real Microsoft OAuth/token and tenant smoke: NOT RUN.
+
 ## Faza M6 - Azure Blob Storage
 
 Cel: zapewnić provider do własnego zaszyfrowanego magazynu użytkownika.
@@ -243,6 +351,13 @@ Kryterium przejścia:
 - koszt/retention/deletion policy zaakceptowane,
 - sekrety nie trafiają do klienta ani repozytorium.
 
+Status implementacyjny:
+
+- istnieje `AzureBlobEncryptedBlobStore : IEncryptedBlobStore`,
+- adapter używa SAS/delegated HTTP, block upload/blocklist i copy commit,
+- ETag/content SHA-256/size są egzekwowane przez metadata i HEAD,
+- live storage account, container i koszt: NOT RUN.
+
 ## Faza M7 - AWS S3
 
 Cel: dodać S3 jako równoległy provider-neutral adapter.
@@ -264,6 +379,13 @@ Kryterium przejścia:
 
 - S3 multipart/resume/restore przechodzi ten sam suite co Azure i Drive,
 - IAM policy jest udokumentowana i zweryfikowana.
+
+Status implementacyjny:
+
+- istnieje `S3EncryptedBlobStore : IEncryptedBlobStore`,
+- multipart initiate/upload/complete i copy commit są zaimplementowane,
+- ETag, SHA-256 metadata, range i pending/committed manifest są obecne,
+- live bucket, versioning, IAM/billing i KMS: NOT RUN.
 
 ## Faza M8 - synchronizacja media między urządzeniami
 
@@ -292,6 +414,17 @@ Kryterium przejścia:
 - provider nie potrafi odszyfrować,
 - cofnięte urządzenie nie otrzymuje nowego envelope,
 - konflikt nigdy nie kończy się cichym last-write-wins.
+
+Status implementacyjny:
+
+- `MediaSyncCoordinator` synchronizuje opaque media payload przez
+  `SecureSyncEnvelope`,
+- `MediaSyncOfflineQueue` persists commit metadata i encrypted upload wire
+  bytes bez plaintext,
+- queued upload can be restored for retry, conflict is explicit, revoke uses
+  existing trust registry,
+- live QR/OOB pairing, OS key store, server authorization, persisted monotonic
+  head and real mobile/desktop transport: NOT RUN.
 
 ## Release gates
 

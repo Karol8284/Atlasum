@@ -1,0 +1,368 @@
+@page "/vaults"
+@using System.Security.Cryptography
+@using Microsoft.Maui.Devices
+@using Microsoft.Maui.Storage
+@inject LocalVaultCatalogService VaultCatalog
+@implements IDisposable
+
+<PageTitle>Atlasum | Lokalne sejfy</PageTitle>
+
+<div class="vaults-page">
+    <section class="page-heading">
+        <div>
+            <p class="eyebrow">LOKALNE BEZPIECZEŃSTWO</p>
+            <h1>Sejfy</h1>
+            <p class="page-subtitle">Wybieraj lokalne media jawnie i zapisz je do odblokowanego sejfu na tym urządzeniu.</p>
+        </div>
+        @if (_openSession is not null)
+        {
+            <button class="report-button" type="button" @onclick="LockVault" disabled="@_isImporting">Zablokuj @_openSession.Name</button>
+        }
+    </section>
+
+    <p class="drive-safety-note">
+        Hasło, recovery token i plik Vault są obsługiwane wyłącznie w natywnym hoście MAUI.
+        Intake nie usuwa ani nie zmienia oryginalnego pliku. M1 nie udostępnia jeszcze preview ani uploadu cloud.
+    </p>
+
+    @if (_message is not null)
+    {
+        <p class="scan-message @(_isError ? "status--warning" : "status--ready")" aria-live="polite">@_message</p>
+    }
+
+    @if (_oneTimeRecoveryToken is not null)
+    {
+        <section class="vault-secret-panel">
+            <h2>Recovery token — zachowaj teraz</h2>
+            <code>@_oneTimeRecoveryToken</code>
+            <p>Token pojawia się jednorazowo w tej sesji.</p>
+        </section>
+    }
+
+    <section class="data-section vault-create">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">NOWY LOKALNY SEJF</p>
+                <h2>Utwórz sejf</h2>
+            </div>
+        </div>
+        <div class="vault-form">
+            <label>
+                Nazwa sejfu
+                <input @bind="_vaultName" maxlength="80" autocomplete="off" />
+            </label>
+            <label>
+                Hasło
+                <input @bind="_password" type="password" autocomplete="new-password" />
+            </label>
+            <label>
+                Powtórz hasło
+                <input @bind="_confirmPassword" type="password" autocomplete="new-password" />
+            </label>
+            <button class="refresh-button" type="button" @onclick="CreateVault">Utwórz lokalny sejf</button>
+        </div>
+    </section>
+
+    <section class="data-section vault-list">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">LOKALNY KATALOG</p>
+                <h2>Dostępne sejfy</h2>
+            </div>
+            <span class="item-count">@_vaults.Count</span>
+        </div>
+
+        @if (_vaults.Count == 0)
+        {
+            <p class="empty-copy">Brak lokalnych sejfów.</p>
+        }
+        else
+        {
+            <div class="vault-grid">
+                @foreach (var vault in _vaults)
+                {
+                    <article class="vault-card">
+                        <div class="vault-card__heading">
+                            <div>
+                                <p class="eyebrow">LOKALNY VAULT</p>
+                                <h3>@vault.Name</h3>
+                            </div>
+                            <span class="status @(vault.Verification.IsValid ? "status--ready" : "status--warning")">
+                                @(vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
+                            </span>
+                        </div>
+                        <label>
+                            Hasło
+                            <input @bind="_openPassword" type="password" autocomplete="current-password" />
+                        </label>
+                        <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)">Otwórz</button>
+                    </article>
+                }
+            </div>
+        }
+    </section>
+
+    @if (_openSession is not null)
+    {
+        <section class="data-section vault-session">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">ODBLOCKOWANY</p>
+                    <h2>@_openSession.Name</h2>
+                </div>
+                <span class="status status--ready">OPEN</span>
+            </div>
+            <div class="action-row">
+                <button class="refresh-button" type="button" @onclick="PickAndImportAsync" disabled="@_isImporting">
+                    Wybierz i dodaj media
+                </button>
+                @if (_isImporting)
+                {
+                    <button class="report-button" type="button" @onclick="CancelImport">Anuluj import</button>
+                }
+            </div>
+            <p class="drive-safety-note">
+                Dozwolone: JPG, PNG, WebP, PDF, MP4, WebM. Maksymalny rozmiar M1: 16 MiB.
+                Sygnatura jest sprawdzana niezależnie od rozszerzenia.
+            </p>
+
+            @if (_openSession.Media.Count == 0)
+            {
+                <p class="empty-copy">Sejf nie zawiera jeszcze obiektów media.</p>
+            }
+            else
+            {
+                <table>
+                    <thead><tr><th>Media</th><th>MIME</th><th>Rozmiar</th><th>SHA-256</th></tr></thead>
+                    <tbody>
+                        @foreach (var media in _openSession.Media)
+                        {
+                            <tr>
+                                <td><code>@media.Id</code></td>
+                                <td>@media.MimeType</td>
+                                <td>@FormatBytes(media.Length)</td>
+                                <td><code>@media.ContentHash[..12]…</code></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private static readonly string BrowserSessionId =
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private static readonly FilePickerFileType MediaFileTypes = new(
+        new Dictionary<DevicePlatform, IEnumerable<string>>
+        {
+            [DevicePlatform.WinUI] =
+                [".jpg", ".jpeg", ".png", ".webp", ".pdf", ".mp4", ".webm"],
+            [DevicePlatform.Android] =
+                ["image/jpeg", "image/png", "image/webp", "application/pdf", "video/mp4", "video/webm"]
+        });
+
+    private IReadOnlyList<LocalVaultSummary> _vaults = [];
+    private LocalVaultOpenResult? _openSession;
+    private CancellationTokenSource? _importCancellation;
+    private string? _vaultName;
+    private string? _password;
+    private string? _confirmPassword;
+    private string? _openPassword;
+    private string? _message;
+    private string? _oneTimeRecoveryToken;
+    private bool _isError;
+    private bool _isImporting;
+
+    protected override void OnInitialized()
+    {
+        Reload();
+    }
+
+    private void CreateVault()
+    {
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(_vaultName);
+            ArgumentException.ThrowIfNullOrEmpty(_password);
+            if (!string.Equals(_password, _confirmPassword, StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Hasła nie są identyczne.");
+            }
+
+            var password = _password.ToCharArray();
+            try
+            {
+                using var creation = VaultCatalog.Create(_vaultName, password);
+                _oneTimeRecoveryToken = creation.GetRecoveryToken();
+                SetSuccess($"Utworzono lokalny sejf '{_vaultName}'.");
+            }
+            finally
+            {
+                Array.Clear(password);
+            }
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            ClearCreateSecrets();
+            Reload();
+        }
+    }
+
+    private void OpenVault(string name)
+    {
+        try
+        {
+            ArgumentException.ThrowIfNullOrEmpty(_openPassword);
+            var password = _openPassword.ToCharArray();
+            try
+            {
+                _openSession = VaultCatalog.Open(
+                    BrowserSessionId,
+                    name,
+                    password);
+                SetSuccess($"Odblokowano sejf '{name}'.");
+            }
+            finally
+            {
+                Array.Clear(password);
+            }
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or VaultException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            _openPassword = null;
+            Reload();
+        }
+    }
+
+    private void LockVault()
+    {
+        VaultCatalog.Lock(BrowserSessionId);
+        _openSession = null;
+        SetSuccess("Sesja sejfu została zablokowana.");
+        Reload();
+    }
+
+    private async Task PickAndImportAsync()
+    {
+        _isImporting = true;
+        _message = null;
+        _importCancellation = new CancellationTokenSource();
+        try
+        {
+            var selected = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = "Wybierz media do lokalnego Vault",
+                FileTypes = MediaFileTypes
+            });
+            if (selected is null)
+            {
+                SetSuccess("Wybór pliku został anulowany. Vault nie zmienił się.");
+                return;
+            }
+
+            await using var source = await selected.OpenReadAsync();
+            if (!source.CanSeek)
+            {
+                throw new VaultMediaException(
+                    MediaFailureState.Unavailable,
+                    "Wybrany host plików nie udostępnił bezpiecznego rozmiaru źródła.");
+            }
+
+            var imported = await VaultCatalog.ImportMediaAsync(
+                BrowserSessionId,
+                source,
+                source.Length,
+                _importCancellation.Token);
+            SetSuccess(
+                $"Dodano {imported.MimeType} ({FormatBytes(imported.Length)}) do sejfu. Oryginał pozostał bez zmian.");
+        }
+        catch (OperationCanceledException)
+        {
+            SetSuccess("Import został anulowany. Poprzednia generacja Vault pozostała aktywna.");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or VaultException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            _importCancellation.Dispose();
+            _importCancellation = null;
+            _isImporting = false;
+            Reload();
+        }
+    }
+
+    private void CancelImport() => _importCancellation?.Cancel();
+
+    private void Reload()
+    {
+        _vaults = VaultCatalog.List();
+        _openSession = VaultCatalog.GetOpenSession(BrowserSessionId);
+    }
+
+    private void SetSuccess(string message)
+    {
+        _message = message;
+        _isError = false;
+    }
+
+    private void SetError(string message)
+    {
+        _message = message;
+        _isError = true;
+    }
+
+    private void ClearCreateSecrets()
+    {
+        _vaultName = null;
+        _password = null;
+        _confirmPassword = null;
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var index = 0;
+        while (value >= 1024 && index < units.Length - 1)
+        {
+            value /= 1024;
+            index++;
+        }
+
+        return $"{value:0.##} {units[index]}";
+    }
+
+    public void Dispose()
+    {
+        _importCancellation?.Cancel();
+        _importCancellation?.Dispose();
+        ClearCreateSecrets();
+        _openPassword = null;
+    }
+}

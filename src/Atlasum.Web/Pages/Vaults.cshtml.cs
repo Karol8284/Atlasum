@@ -10,9 +10,11 @@ namespace Atlasum.Web.Pages;
 /// Handles local Vault lifecycle inside the Web host without exposing secrets to shared Presentation.
 /// </summary>
 [ValidateAntiForgeryToken]
+[RequestSizeLimit(MaximumMediaRequestBytes)]
 public sealed class VaultsPageModel : PageModel
 {
     private const string BrowserSessionCookie = "AtlasumVaultBrowserSession";
+    private const long MaximumMediaRequestBytes = 20L * 1024 * 1024;
     private readonly LocalVaultCatalogService _catalog;
 
     /// <summary>
@@ -46,6 +48,12 @@ public sealed class VaultsPageModel : PageModel
     /// </summary>
     [BindProperty]
     public string? RecoveryToken { get; set; }
+
+    /// <summary>
+    /// Binds one explicitly selected local browser file for the duration of one request.
+    /// </summary>
+    [BindProperty]
+    public IFormFile? MediaFile { get; set; }
 
     public IReadOnlyList<LocalVaultSummary> Vaults { get; private set; } = [];
     public LocalVaultOpenResult? OpenSession { get; private set; }
@@ -184,6 +192,56 @@ public sealed class VaultsPageModel : PageModel
             or UnauthorizedAccessException)
         {
             SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
+    /// Imports one browser-selected file into the active Vault without modifying the original.
+    /// </summary>
+    public async Task<IActionResult> OnPostImportMedia(CancellationToken cancellationToken)
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            if (MediaFile is null || MediaFile.Length <= 0)
+            {
+                throw new ArgumentException("Wybierz niepusty plik media.");
+            }
+
+            if (MediaFile.Length > MediaLimits.Intake.MaximumObjectBytes)
+            {
+                throw new VaultMediaException(
+                    MediaFailureState.ObjectSizeLimitExceeded,
+                    $"Plik przekracza limit {FormatBytes(MediaLimits.Intake.MaximumObjectBytes)}.");
+            }
+
+            await using var source = MediaFile.OpenReadStream();
+            var imported = await _catalog.ImportMediaAsync(
+                sessionId,
+                source,
+                MediaFile.Length,
+                cancellationToken);
+            Message =
+                $"Dodano {imported.MimeType} ({FormatBytes(imported.Length)}) do odblokowanego sejfu. " +
+                "Oryginalny plik nie został zmieniony.";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or VaultException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception);
+        }
+        finally
+        {
+            MediaFile = null;
+            ClearSecrets();
         }
 
         Load(sessionId, preserveOpenSession: true);

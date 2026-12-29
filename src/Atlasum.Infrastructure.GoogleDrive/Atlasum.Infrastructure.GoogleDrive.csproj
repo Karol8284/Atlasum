@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Atlasum.Core\Atlasum.Core.csproj" />
+    <ProjectReference Include="..\Atlasum.Vault\Atlasum.Vault.csproj" />
   </ItemGroup>
 
   <ItemGroup>
