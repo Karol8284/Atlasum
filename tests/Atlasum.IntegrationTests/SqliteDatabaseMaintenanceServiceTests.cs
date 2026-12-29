@@ -123,7 +123,7 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
         try
         {
             var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
-            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
@@ -158,7 +158,7 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
 
         try
         {
-            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
             {
                 connection.Open();
                 using var command = connection.CreateCommand();
@@ -170,7 +170,7 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 () => new SqliteScanSessionRepository(databasePath));
 
             Assert.Contains("not an Atlasum database", exception.Message);
-            using var verificationConnection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly");
+            using var verificationConnection = new SqliteConnection($"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
             verificationConnection.Open();
             using var tableCommand = verificationConnection.CreateCommand();
             tableCommand.CommandText =
@@ -192,7 +192,7 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
         try
         {
             InitializeCompleteSchema(databasePath);
-            using (var connection = new SqliteConnection($"Data Source={databasePath}"))
+            using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
             {
                 connection.Open();
                 using var command = connection.CreateCommand();

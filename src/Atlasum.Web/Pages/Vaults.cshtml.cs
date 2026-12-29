@@ -235,6 +235,15 @@ public sealed class VaultsPageModel : PageModel
     }
 
     /// <summary>
+    /// Returns true when the given Vault is currently unlocked in this browser session.
+    /// </summary>
+    public bool IsOpenInSession(string vaultName)
+    {
+        return OpenSession is not null &&
+               string.Equals(OpenSession.Name, vaultName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Formats bytes for the local Vault list.
     /// </summary>
     public string FormatBytes(long bytes)

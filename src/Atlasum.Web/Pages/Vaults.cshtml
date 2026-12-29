@@ -110,6 +110,7 @@
                     <div class="vault-grid">
                         @foreach (var vault in Model.Vaults)
                         {
+                            var isOpenInSession = Model.IsOpenInSession(vault.Name);
                             <article class="vault-card">
                                 <div class="vault-card__heading">
                                     <div>
@@ -117,12 +118,12 @@
                                         <h3>@vault.Name</h3>
                                     </div>
                                     <span class="status @(vault.Verification.IsValid ? "status--ready" : "status--warning")">
-                                        @(vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
+                                        @(isOpenInSession ? "OTWARTY" : vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
                                     </span>
                                 </div>
                                 <dl class="profile-details">
                                     <div><dt>Rozmiar</dt><dd>@Model.FormatBytes(vault.SizeBytes)</dd></div>
-                                    <div><dt>Status</dt><dd>@vault.Status</dd></div>
+                                    <div><dt>Status</dt><dd>@(isOpenInSession ? "Open" : vault.Status.ToString())</dd></div>
                                 </dl>
                                 @if (!vault.Verification.IsValid)
                                 {
@@ -133,14 +134,26 @@
                                         }
                                     </ul>
                                 }
-                                <form method="post" asp-page-handler="Open" class="vault-inline-form">
-                                    <input type="hidden" name="VaultName" value="@vault.Name" />
-                                    <label>
-                                        Hasło
-                                        <input name="Password" type="password" autocomplete="current-password" required />
-                                    </label>
-                                    <button class="report-button" type="submit">Otwórz</button>
-                                </form>
+                                @if (isOpenInSession)
+                                {
+                                    <div class="action-row">
+                                        <a class="report-button" href="#open-vault-session">Przejdź do sesji</a>
+                                        <form method="post" asp-page-handler="Lock">
+                                            <button class="report-button" type="submit">Zablokuj</button>
+                                        </form>
+                                    </div>
+                                }
+                                else
+                                {
+                                    <form method="post" asp-page-handler="Open" class="vault-inline-form">
+                                        <input type="hidden" name="VaultName" value="@vault.Name" />
+                                        <label>
+                                            Hasło
+                                            <input name="Password" type="password" autocomplete="current-password" required />
+                                        </label>
+                                        <button class="report-button" type="submit">Otwórz</button>
+                                    </form>
+                                }
                                 <details class="vault-recovery">
                                     <summary>Odzyskaj hasło przez recovery token</summary>
                                     <form method="post" asp-page-handler="Recover" class="vault-form">
@@ -164,10 +177,10 @@
 
             @if (Model.OpenSession is not null)
             {
-                <section class="data-section vault-session">
+                <section id="open-vault-session" class="data-section vault-session">
                     <div class="section-heading">
                         <div>
-                            <p class="eyebrow">ODBLOCKOWANY</p>
+                            <p class="eyebrow">ODBLOKOWANY</p>
                             <h2>@Model.OpenSession.Name</h2>
                         </div>
                         <span class="status status--ready">OPEN</span>

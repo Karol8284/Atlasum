@@ -26,7 +26,20 @@ if (webPort is < 1024 or > 65535)
     throw new InvalidOperationException("Atlasum:Web:Port must be between 1024 and 65535.");
 }
 
-builder.WebHost.ConfigureKestrel(options => options.ListenLocalhost(webPort));
+// Keep loopback binding by default outside containers.
+// Docker sets Atlasum:Web:BindAnyInterface=true and should publish the port to 127.0.0.1 on the host.
+var bindAnyInterface = builder.Configuration.GetValue<bool>("Atlasum:Web:BindAnyInterface");
+builder.WebHost.ConfigureKestrel(options =>
+{
+    if (bindAnyInterface)
+    {
+        options.ListenAnyIP(webPort);
+    }
+    else
+    {
+        options.ListenLocalhost(webPort);
+    }
+});
 
 var configuredDatabasePath = builder.Configuration["Atlasum:DatabasePath"];
 var databasePath = string.IsNullOrWhiteSpace(configuredDatabasePath)

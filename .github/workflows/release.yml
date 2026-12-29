@@ -26,12 +26,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Verify major version
+      - name: Verify release tag format
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^v4\.[0-9]+\.[0-9]+-technical-preview\.[0-9]+$ ]] && \
+             [[ ! "$RELEASE_TAG" =~ ^v5\.[0-9]+\.[0-9]+-technical-preview\.[0-9]+$ ]] && \
              [[ ! "$RELEASE_TAG" =~ ^v6\.[0-9]+\.[0-9]+-design-preview\.[0-9]+$ ]] && \
-             [[ ! "$RELEASE_TAG" =~ ^v([5-9]|[1-9][0-9]+)(\.|$) ]]; then
-            echo "V4 and V6 require preview tags until their production platform gates are complete."
+             [[ ! "$RELEASE_TAG" =~ ^v([5-9]|[1-9][0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag: $RELEASE_TAG"
+            echo "Expected v4/v5 technical preview, v6 design preview, or full semver v5.x.y+."
             exit 1
           fi
 
@@ -54,20 +56,27 @@ jobs:
             dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release
           fi
 
-      - name: Audit Vault dependency
+      - name: Audit published project dependencies
         shell: bash
         run: |
           set -euo pipefail
-          output="$(dotnet list src/Atlasum.Vault/Atlasum.Vault.csproj package --vulnerable --include-transitive)"
-          printf '%s\n' "$output"
-          if grep -qF 'has the following vulnerable packages' <<<"$output"; then
-            echo "Vulnerable Vault dependencies were reported."
-            exit 1
-          fi
+          for project in \
+            src/Atlasum.Web/Atlasum.Web.csproj \
+            src/Atlasum.Console/Atlasum.Console.csproj \
+            src/Atlasum.Vault/Atlasum.Vault.csproj \
+            src/Atlasum.SecureSync/Atlasum.SecureSync.csproj; do
+            echo "=== Auditing $project ==="
+            output="$(dotnet list "$project" package --vulnerable --include-transitive)"
+            printf '%s\n' "$output"
+            if grep -qF 'has the following vulnerable packages' <<<"$output"; then
+              echo "Vulnerable dependencies were reported for $project."
+              exit 1
+            fi
+          done
 
   web-console:
     name: Publish Web and Console
-    if: ${{ !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
+    if: ${{ !(startsWith((github.event.inputs.tag || github.ref_name), 'v6.') && contains((github.event.inputs.tag || github.ref_name), '-design-preview.')) }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -179,7 +188,7 @@ jobs:
 
   secure-sync-package:
     name: Pack Atlasum.SecureSync
-    if: ${{ startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
+    if: ${{ startsWith((github.event.inputs.tag || github.ref_name), 'v6.') && contains((github.event.inputs.tag || github.ref_name), '-design-preview.') }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -212,7 +221,7 @@ jobs:
 
   maui-android:
     name: Publish Android
-    if: ${{ !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
+    if: ${{ !(startsWith((github.event.inputs.tag || github.ref_name), 'v6.') && contains((github.event.inputs.tag || github.ref_name), '-design-preview.')) }}
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -272,7 +281,7 @@ jobs:
 
   maui-windows:
     name: Publish Windows
-    if: ${{ !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') }}
+    if: ${{ !(startsWith((github.event.inputs.tag || github.ref_name), 'v6.') && contains((github.event.inputs.tag || github.ref_name), '-design-preview.')) }}
     needs: preflight
     runs-on: windows-latest
     timeout-minutes: 45
@@ -320,10 +329,11 @@ jobs:
       (
         (
           startsWith((github.event.inputs.tag || github.ref_name), 'v6.') &&
+          contains((github.event.inputs.tag || github.ref_name), '-design-preview.') &&
           needs.secure-sync-package.result == 'success'
         ) ||
         (
-          !startsWith((github.event.inputs.tag || github.ref_name), 'v6.') &&
+          !(startsWith((github.event.inputs.tag || github.ref_name), 'v6.') && contains((github.event.inputs.tag || github.ref_name), '-design-preview.')) &&
           needs.web-console.result == 'success' &&
           (needs.vault-package.result == 'success' || needs.vault-package.result == 'skipped') &&
           needs.maui-android.result == 'success' &&

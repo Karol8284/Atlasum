@@ -4,7 +4,9 @@ Atlasum is a local-first application for inventorying, analyzing, and safely org
 
 ## Current status
 
-Vault V3 completed the security-design gate, V4 provides a local encrypted library, and V5 adds controlled read-only Console integration. Both V4 and V5 remain **technical previews**. Web/MAUI UI and catalog integration are not implemented; the full product release gate remains open because Windows and Android MAUI runtime smoke tests have not been completed in their native environments.
+Atlasum provides local-first scanning, catalog management, operation plans with undo, a local Web host (`Atlasum.Web`) with `/drive` (read-only Google Drive metadata) and `/vaults` (local encrypted Vault management), a diagnostic Console host (`Atlasum.Console`), and a shared Razor UI (`Atlasum.Presentation`) consumed by both `Atlasum.Web` and `Atlasum.Maui`.
+
+Vault V3 completed the security-design gate, V4 provides a local encrypted library (`Atlasum.Vault`), and V5 adds controlled read-only Console and local Web Vault integration. `Atlasum.Vault` and `Atlasum.SecureSync` (V6 transport-neutral E2EE protocol spike) remain **technical / design previews** — do not use them with real sensitive data until native platform runtime gates and independent protocol reviews are complete.
 
 This status is evidence-based and distinguishes successful builds from platform runtime tests:
 
@@ -34,8 +36,9 @@ Do not treat the Linux build results as proof that Windows or Android runs corre
 | `Atlasum.Core` | Core models, rules, and persistence contracts |
 | `Atlasum.Application` | Use cases and application workflows |
 | `Atlasum.Infrastructure` | SQLite and file-system adapters |
-| `Atlasum.Vault` | Optional local encrypted Vault V4 library; no host integration yet |
-| `Atlasum.Infrastructure.Vault` | Isolated V5 Console adapter; not loaded by Web or base Infrastructure |
+| `Atlasum.Infrastructure.GoogleDrive` | Isolated read-only Google Drive metadata OAuth/API adapter |
+| `Atlasum.Vault` | Optional local encrypted Vault V4 library (technical preview) |
+| `Atlasum.Infrastructure.Vault` | Isolated V5 Vault adapter for Console and local Web hosts |
 | `Atlasum.SecureSync` | V6 transport-neutral E2EE protocol design preview for synthetic testing |
 
 The application is local-first. The Web host listens on localhost; Linux is supported through Web and Console, not a native MAUI target. Windows and Android have platform-specific folder access and require native validation.
@@ -74,6 +77,19 @@ Run the local Web host:
 ```bash
 dotnet run --project src/Atlasum.Web/Atlasum.Web.csproj
 ```
+
+Run tests or the Web host in Docker (Linux container; does not replace native Windows/Android MAUI runtime smoke tests):
+
+```bash
+# Run all non-MAUI automated test suites inside the SDK container
+docker build --target test -t atlasum-test .
+
+# Build and run Atlasum.Web bound strictly to host loopback
+docker build --target web -t atlasum-web .
+docker run --rm -p 127.0.0.1:5278:5278 -v atlasum-data:/data atlasum-web
+```
+
+Inside the container, `Atlasum__Web__BindAnyInterface=true` enables Kestrel to accept forwarded connections from the container bridge; outside Docker, `Atlasum.Web` binds to `localhost` by default. Always publish the port with `127.0.0.1:5278:5278`.
 
 ## Google Drive read-only UI
 
