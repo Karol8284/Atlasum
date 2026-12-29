@@ -55,8 +55,23 @@ public sealed class VaultsPageModel : PageModel
     [BindProperty]
     public IFormFile? MediaFile { get; set; }
 
+    /// <summary>
+    /// Optional media object identifier selected for inline preview in the active session.
+    /// </summary>
+    [BindProperty(SupportsGet = true)]
+    public Guid? PreviewMediaId { get; set; }
+
+    /// <summary>
+    /// Optional media category filter: all, image, pdf, video.
+    /// </summary>
+    [BindProperty(SupportsGet = true)]
+    public string? MediaFilter { get; set; }
+
     public IReadOnlyList<LocalVaultSummary> Vaults { get; private set; } = [];
     public LocalVaultOpenResult? OpenSession { get; private set; }
+    public IReadOnlyList<MediaObject> FilteredMedia { get; private set; } = [];
+    public MediaObject? SelectedMedia { get; private set; }
+    public string ActiveMediaFilter { get; private set; } = "all";
     public string? Message { get; private set; }
     public bool IsError { get; private set; }
     public string? OneTimeRecoveryToken { get; private set; }
@@ -167,6 +182,7 @@ public sealed class VaultsPageModel : PageModel
     {
         var sessionId = GetOrCreateSessionId();
         _catalog.Lock(sessionId);
+        PreviewMediaId = null;
         Message = "Sesja sejfu została zablokowana.";
         IsError = false;
         Load(sessionId);
@@ -224,6 +240,7 @@ public sealed class VaultsPageModel : PageModel
                 source,
                 MediaFile.Length,
                 cancellationToken);
+            PreviewMediaId = imported.Id;
             Message =
                 $"Dodano {imported.MimeType} ({FormatBytes(imported.Length)}) do odblokowanego sejfu. " +
                 "Oryginalny plik nie został zmieniony.";
@@ -302,6 +319,69 @@ public sealed class VaultsPageModel : PageModel
     }
 
     /// <summary>
+    /// Classifies a verified media MIME type into a UI preview category.
+    /// </summary>
+    public string GetMediaCategory(string mimeType)
+    {
+        if (mimeType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "image";
+        }
+
+        if (string.Equals(mimeType, "application/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            return "pdf";
+        }
+
+        if (mimeType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        {
+            return "video";
+        }
+
+        return "other";
+    }
+
+    /// <summary>
+    /// Returns a Polish display label for a verified media MIME type.
+    /// </summary>
+    public string GetMediaCategoryLabel(string mimeType)
+    {
+        return GetMediaCategory(mimeType) switch
+        {
+            "image" => "Obraz",
+            "pdf" => "PDF",
+            "video" => "Wideo",
+            _ => "Plik"
+        };
+    }
+
+    /// <summary>
+    /// Counts media objects in the active session matching a category (or all).
+    /// </summary>
+    public int CountMediaByCategory(string category)
+    {
+        if (OpenSession is null)
+        {
+            return 0;
+        }
+
+        return string.Equals(category, "all", StringComparison.OrdinalIgnoreCase)
+            ? OpenSession.Media.Count
+            : OpenSession.Media.Count(item =>
+                string.Equals(GetMediaCategory(item.MimeType), category, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Returns the host-controlled inline preview stream URL for a media object.
+    /// </summary>
+    public string GetMediaPreviewUrl(Guid mediaId) => $"/vault/media/{mediaId:D}";
+
+    /// <summary>
+    /// Returns the host-controlled attachment download URL for a media object.
+    /// </summary>
+    public string GetMediaDownloadUrl(Guid mediaId) => $"/vault/media/{mediaId:D}?download=true";
+
+    /// <summary>
     /// Formats bytes for the local Vault list.
     /// </summary>
     public string FormatBytes(long bytes)
@@ -321,12 +401,39 @@ public sealed class VaultsPageModel : PageModel
     private void Load(string sessionId, bool preserveOpenSession = false)
     {
         Vaults = _catalog.List();
-        if (preserveOpenSession && OpenSession is not null)
+        if (!preserveOpenSession || OpenSession is null)
         {
+            OpenSession = _catalog.GetOpenSession(sessionId);
+        }
+
+        ActiveMediaFilter = NormalizeFilter(MediaFilter);
+        if (OpenSession is null)
+        {
+            FilteredMedia = [];
+            SelectedMedia = null;
             return;
         }
 
-        OpenSession = _catalog.GetOpenSession(sessionId);
+        FilteredMedia = ActiveMediaFilter == "all"
+            ? OpenSession.Media
+            : OpenSession.Media
+                .Where(item => string.Equals(GetMediaCategory(item.MimeType), ActiveMediaFilter, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+        SelectedMedia = PreviewMediaId is Guid requestedId
+            ? OpenSession.Media.FirstOrDefault(item => item.Id == requestedId)
+            : null;
+    }
+
+    private static string NormalizeFilter(string? filter)
+    {
+        return filter?.Trim().ToLowerInvariant() switch
+        {
+            "image" => "image",
+            "pdf" => "pdf",
+            "video" => "video",
+            _ => "all"
+        };
     }
 
     private string GetOrCreateSessionId()

@@ -212,20 +212,126 @@
                     }
                     else
                     {
-                        <table>
-                            <thead><tr><th>Media</th><th>MIME</th><th>Rozmiar</th><th>SHA-256</th></tr></thead>
-                            <tbody>
-                                @foreach (var media in Model.OpenSession.Media)
+                        <div class="vault-media-filters" role="navigation" aria-label="Filtruj typy mediów">
+                            @foreach (var filter in new (string Key, string Label)[]
+                            {
+                                ("all", "Wszystkie"),
+                                ("image", "Obrazy"),
+                                ("pdf", "PDF"),
+                                ("video", "Wideo")
+                            })
+                            {
+                                var isActive = string.Equals(Model.ActiveMediaFilter, filter.Key, StringComparison.Ordinal);
+                                <a class="vault-filter-pill @(isActive ? "vault-filter-pill--active" : string.Empty)"
+                                   href="/vaults?MediaFilter=@filter.Key@(Model.SelectedMedia is not null ? $"&PreviewMediaId={Model.SelectedMedia.Id:D}" : string.Empty)#open-vault-session"
+                                   aria-current="@(isActive ? "true" : null)">
+                                    @filter.Label (@Model.CountMediaByCategory(filter.Key))
+                                </a>
+                            }
+                        </div>
+
+                        <div class="vault-media-workspace">
+                            <div class="vault-media-list" aria-label="Lista plików w sejfie">
+                                @if (Model.FilteredMedia.Count == 0)
                                 {
-                                    <tr>
-                                        <td><code>@media.Id</code></td>
-                                        <td>@media.MimeType</td>
-                                        <td>@Model.FormatBytes(media.Length)</td>
-                                        <td><code>@media.ContentHash[..12]…</code></td>
-                                    </tr>
+                                    <p class="empty-copy">Brak obiektów w wybranej kategorii.</p>
                                 }
-                            </tbody>
-                        </table>
+                                else
+                                {
+                                    @foreach (var media in Model.FilteredMedia)
+                                    {
+                                        var isSelected = Model.SelectedMedia?.Id == media.Id;
+                                        var categoryLabel = Model.GetMediaCategoryLabel(media.MimeType);
+                                        <article class="vault-media-item @(isSelected ? "vault-media-item--selected" : string.Empty)">
+                                            <div class="vault-media-item__head">
+                                                <span class="vault-media-badge">@categoryLabel</span>
+                                                <span class="vault-media-size">@Model.FormatBytes(media.Length)</span>
+                                            </div>
+                                            <div class="vault-media-item__meta">
+                                                <code>@media.Id</code>
+                                                <small>@media.MimeType · SHA-256: <code>@media.ContentHash[..12]…</code></small>
+                                            </div>
+                                            <div class="vault-media-item__actions">
+                                                <a class="@(isSelected ? "refresh-button" : "report-button")"
+                                                   href="/vaults?PreviewMediaId=@media.Id.ToString("D")&MediaFilter=@Model.ActiveMediaFilter#vault-preview-panel">
+                                                    @(isSelected ? "Aktywny podgląd" : "Podgląd")
+                                                </a>
+                                                <a class="report-button" href="@Model.GetMediaDownloadUrl(media.Id)">Pobierz</a>
+                                            </div>
+                                        </article>
+                                    }
+                                }
+                            </div>
+
+                            <section id="vault-preview-panel" class="vault-preview-panel" aria-label="Podgląd pliku z sejfu">
+                                @if (Model.SelectedMedia is null)
+                                {
+                                    <div class="vault-preview-empty">
+                                        <h3>Podgląd lokalny (M2)</h3>
+                                        <p class="empty-copy">
+                                            Wybierz plik z listy po lewej, aby wyświetlić bezpieczny podgląd ze strumienia sejfu
+                                            (<code>Cache-Control: no-store</code>, bez zapisu odszyfrowanych plików tymczasowych).
+                                        </p>
+                                    </div>
+                                }
+                                else
+                                {
+                                    var selected = Model.SelectedMedia;
+                                    var category = Model.GetMediaCategory(selected.MimeType);
+                                    var previewUrl = Model.GetMediaPreviewUrl(selected.Id);
+                                    var downloadUrl = Model.GetMediaDownloadUrl(selected.Id);
+
+                                    <div class="vault-preview-header">
+                                        <div>
+                                            <p class="eyebrow">BEZPIECZNY PODGLĄD · @Model.GetMediaCategoryLabel(selected.MimeType).ToUpperInvariant()</p>
+                                            <h3><code>@selected.Id</code></h3>
+                                        </div>
+                                        <div class="vault-preview-actions">
+                                            <a class="report-button" href="@previewUrl" target="_blank" rel="noopener noreferrer">Nowa karta</a>
+                                            <a class="report-button" href="@downloadUrl">Pobierz</a>
+                                            <a class="report-button" href="/vaults?MediaFilter=@Model.ActiveMediaFilter#open-vault-session">Zamknij</a>
+                                        </div>
+                                    </div>
+
+                                    <div class="vault-preview-stage">
+                                        @if (category == "image")
+                                        {
+                                            <img class="vault-preview-image"
+                                                 src="@previewUrl"
+                                                 alt="Podgląd zaszyfrowanego obrazu @selected.Id"
+                                                 loading="eager" />
+                                        }
+                                        else if (category == "pdf")
+                                        {
+                                            <iframe class="vault-preview-pdf"
+                                                    src="@previewUrl"
+                                                    title="Podgląd zaszyfrowanego dokumentu PDF @selected.Id">
+                                            </iframe>
+                                        }
+                                        else if (category == "video")
+                                        {
+                                            <video class="vault-preview-video" controls preload="metadata">
+                                                <source src="@previewUrl" type="@selected.MimeType" />
+                                                Twoja przeglądarka nie obsługuje odtwarzania @selected.MimeType.
+                                            </video>
+                                        }
+                                        else
+                                        {
+                                            <p class="empty-copy">
+                                                Brak wbudowanego podglądu dla typu <code>@selected.MimeType</code>. Użyj przycisku „Pobierz”.
+                                            </p>
+                                        }
+                                    </div>
+
+                                    <dl class="vault-preview-meta">
+                                        <div><dt>MIME</dt><dd><code>@selected.MimeType</code></dd></div>
+                                        <div><dt>Rozmiar</dt><dd>@Model.FormatBytes(selected.Length)</dd></div>
+                                        <div><dt>Status</dt><dd>@selected.Availability</dd></div>
+                                        <div><dt>SHA-256</dt><dd><code>@selected.ContentHash</code></dd></div>
+                                    </dl>
+                                }
+                            </section>
+                        </div>
                     }
                     @{
                         var mediaPaths = Model.OpenSession.Media

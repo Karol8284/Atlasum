@@ -71,6 +71,7 @@ app.UseAntiforgery();
 app.MapHealthChecks("/health");
 app.MapGet("/vault/media/{mediaObjectId:guid}", async (
     Guid mediaObjectId,
+    bool? download,
     HttpContext context,
     LocalVaultCatalogService catalog,
     CancellationToken cancellationToken) =>
@@ -79,6 +80,7 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
     context.Response.Headers.CacheControl = "no-store";
     context.Response.Headers.Pragma = "no-cache";
     context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
 
     var sessionId = context.Request.Cookies[browserSessionCookie];
     if (string.IsNullOrWhiteSpace(sessionId))
@@ -154,6 +156,20 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
         context.Response.Headers.AcceptRanges = "bytes";
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        var extension = media.MimeType switch
+        {
+            "image/jpeg" => ".jpg",
+            "image/png" => ".png",
+            "image/webp" => ".webp",
+            "application/pdf" => ".pdf",
+            "video/mp4" => ".mp4",
+            "video/webm" => ".webm",
+            _ => ".bin"
+        };
+        context.Response.Headers.ContentDisposition = download == true
+            ? $"attachment; filename=\"vault-media-{media.Id:N}{extension}\""
+            : "inline";
         context.Response.ContentType = media.MimeType;
         context.Response.ContentLength = length;
 

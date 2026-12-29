@@ -1,6 +1,11 @@
 using System.Net;
+using System.Net.Http.Headers;
+using Atlasum.Application.Vault;
+using Atlasum.Infrastructure.Vault;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Atlasum.Web.Tests;
 
@@ -91,6 +96,126 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         Assert.Equal(HttpStatusCode.Locked, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+    }
+
+    [Fact]
+    public async Task VaultsPage_ShouldNotRenderPreviewUrl_WhenSessionIsLocked()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync($"/vaults?PreviewMediaId={Guid.NewGuid():D}");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("/vault/media/", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task VaultMediaPreview_ShouldServeInlineRangeDownloadAndPagePreview_ThenLockImmediately()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+        var catalog = _factory.Services.GetRequiredService<LocalVaultCatalogService>();
+        var vaultName = $"PreviewTest-{Guid.NewGuid():N}"[..24];
+        var sessionId = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        const string password = "StrongPreviewPassword-2026!#987";
+
+        using (var created = catalog.Create(vaultName, password.AsMemory()))
+        {
+            Assert.NotEmpty(created.GetRecoveryToken());
+        }
+
+        catalog.Open(sessionId, vaultName, password.AsMemory());
+
+        // Valid minimal 1x1 PNG bytes (signature + IHDR + IDAT + IEND)
+        byte[] samplePng =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82
+        ];
+
+        var imported = await catalog.ImportMediaAsync(
+            sessionId,
+            new MemoryStream(samplePng),
+            samplePng.Length,
+            CancellationToken.None);
+
+        // 1. Inline preview stream
+        using (var previewRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/media/{imported.Id:D}"))
+        {
+            previewRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            var previewResponse = await client.SendAsync(previewRequest);
+            var payload = await previewResponse.Content.ReadAsByteArrayAsync();
+
+            Assert.Equal(HttpStatusCode.OK, previewResponse.StatusCode);
+            Assert.Equal("image/png", previewResponse.Content.Headers.ContentType?.MediaType);
+            Assert.True(previewResponse.Headers.CacheControl?.NoStore);
+            Assert.Equal("nosniff", Assert.Single(previewResponse.Headers.GetValues("X-Content-Type-Options")));
+            Assert.Equal("no-referrer", Assert.Single(previewResponse.Headers.GetValues("Referrer-Policy")));
+            Assert.Equal("inline", previewResponse.Content.Headers.ContentDisposition?.DispositionType);
+            Assert.Equal(samplePng, payload);
+        }
+
+        // 2. Range request (206 Partial Content)
+        using (var rangeRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/media/{imported.Id:D}"))
+        {
+            rangeRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            rangeRequest.Headers.Range = new RangeHeaderValue(0, 7);
+            var rangeResponse = await client.SendAsync(rangeRequest);
+            var slice = await rangeResponse.Content.ReadAsByteArrayAsync();
+
+            Assert.Equal(HttpStatusCode.PartialContent, rangeResponse.StatusCode);
+            Assert.Equal(samplePng[..8], slice);
+        }
+
+        // 3. Download attachment mode
+        using (var downloadRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/media/{imported.Id:D}?download=true"))
+        {
+            downloadRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            var downloadResponse = await client.SendAsync(downloadRequest);
+
+            Assert.Equal(HttpStatusCode.OK, downloadResponse.StatusCode);
+            Assert.Equal("attachment", downloadResponse.Content.Headers.ContentDisposition?.DispositionType);
+            Assert.EndsWith(
+                ".png",
+                downloadResponse.Content.Headers.ContentDisposition?.FileName?.Trim('"'),
+                StringComparison.Ordinal);
+        }
+
+        // 4. Vaults page renders preview panel for selected media
+        using (var pageRequest = new HttpRequestMessage(HttpMethod.Get, $"/vaults?PreviewMediaId={imported.Id:D}"))
+        {
+            pageRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            var pageResponse = await client.SendAsync(pageRequest);
+            var html = await pageResponse.Content.ReadAsStringAsync();
+
+            Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
+            Assert.Contains($"/vault/media/{imported.Id:D}", html, StringComparison.Ordinal);
+            Assert.Contains("vault-preview-image", html, StringComparison.Ordinal);
+        }
+
+        // 5. Locking session immediately blocks media preview (423 Locked)
+        catalog.Lock(sessionId);
+        using (var lockedRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/media/{imported.Id:D}"))
+        {
+            lockedRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            var lockedResponse = await client.SendAsync(lockedRequest);
+
+            Assert.Equal(HttpStatusCode.Locked, lockedResponse.StatusCode);
+        }
     }
 
     public sealed class AtlasumWebFactory : WebApplicationFactory<Program>, IDisposable
@@ -104,6 +229,7 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         {
             Directory.CreateDirectory(_tempDirectory);
             var databasePath = Path.Combine(_tempDirectory, "atlasum-web-tests.db");
+            var vaultDirectory = Path.Combine(_tempDirectory, "vaults");
 
             builder.ConfigureAppConfiguration((_, config) =>
             {
@@ -113,6 +239,14 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
                     ["Atlasum:GoogleDrive:ClientId"] = string.Empty,
                     ["Atlasum:GoogleDrive:ClientSecret"] = string.Empty
                 });
+            });
+
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<LocalVaultCatalogService>();
+                services.RemoveAll<IVaultHostCapability>();
+                services.AddSingleton(_ => new LocalVaultCatalogService(vaultDirectory));
+                services.AddSingleton<IVaultHostCapability>(sp => sp.GetRequiredService<LocalVaultCatalogService>());
             });
         }
 
