@@ -181,9 +181,9 @@ dotnet build src/Atlasum.Web/Atlasum.Web.csproj -c Release
 
 | Etap | Nazwa | Priorytet | Status | Uwagi / dowód |
 | --- | --- | --- | --- | --- |
-| `E0` | Bramka Windows (`V2`) i baseline testowy | Wysoki | `PARTIAL / BLOCKED` | `Dockerfile` i `release.yml` gotowe; uruchomienie Dockera czeka na start Docker Desktop; natywny smoke MAUI Windows nadal `NOT RUN` |
-| `E1` | Workflow CI (`push` / `pull_request`) — **V7** | Wysoki | `NOT STARTED` | Dodać `.github/workflows/ci.yml` (`release.yml` poprawiony już pod `v6.0.0`) |
-| `E2` | Centralna konfiguracja .NET (`props`, CPM, `.editorconfig`) — **V7** | Wysoki | `NOT STARTED` | Sprawdzić kompatybilność CPM z `Atlasum.Maui` |
-| `E3` | Spójność `README.md`, `copilot-instructions.md`, `SECURITY.md`, `docs/adr/` — **V7** | Średni | `IN PROGRESS` | `README.md` zaktualizowany; do zrobienia `copilot-instructions.md`, `SECURITY.md`, `docs/adr/` i decyzja o `LICENSE` |
-| `E4` | Testy hosta Web (`Atlasum.Web.Tests`) i podział DI — **V7** | Średni | `NOT STARTED` | Pokryć `/health`, `/drive/connect`, `/drive/callback` |
-| `E5` | Start produktu: Media Vault `M0` → `M1` — **V7** | Produktowy | `BLOCKED` (czeka na `E0`–`E4`) | Zakres w `MEDIA_VAULT_CLOUD_ROADMAP.md` |
+| `E0` | Bramka Windows (`V2`) i baseline testowy | Wysoki | `PARTIAL / BLOCKED` | Release `v6.0.0` (`Web`+`Console`) opublikowany; natywny smoke MAUI Windows/Android nadal `NOT RUN` |
+| `E1` | Workflow CI (`push` / `pull_request`) — **V7** | Wysoki | `DONE` (lokalnie) | Dodano `.github/workflows/ci.yml` (wszystkie 5 projektów testowych, build `Web`/`Console`, audyt podatności) |
+| `E2` | Centralna konfiguracja .NET (`props`, CPM, `.editorconfig`) — **V7** | Wysoki | `DONE` (lokalnie) | Dodano `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `.editorconfig`; usunięto duplikaty `Version` z 10 `.csproj` |
+| `E3` | Spójność `README.md`, `copilot-instructions.md`, `SECURITY.md`, `docs/adr/` — **V7** | Średni | `DONE` (lokalnie) | Zaktualizowano `README.md` i `.github/copilot-instructions.md`, dodano `SECURITY.md` i `docs/adr/README.md` (opcjonalny `LICENSE` do decyzji) |
+| `E4` | Testy hosta Web (`Atlasum.Web.Tests`) i podział DI — **V7** | Średni | `DONE` (lokalnie) | Dodano `tests/Atlasum.Web.Tests` (5 testów HTTP) i `AtlasumWebServiceCollectionExtensions` |
+| `E5` | Start produktu: Media Vault `M0` → `M1` — **V7** | Produktowy | `DONE` na `origin/main` | Scalone M0–M8 w `v6.0.0`; kolejne kroki to natywne testy platformowe i niezależny security review |

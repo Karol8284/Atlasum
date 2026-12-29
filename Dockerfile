@@ -6,7 +6,7 @@ WORKDIR /src
 ENV DOTNET_NOLOGO=true \
     DOTNET_CLI_TELEMETRY_OPTOUT=true
 
-COPY Atlasum.slnx ./
+COPY Atlasum.slnx global.json Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/ ./src/
 COPY tests/ ./tests/
 
@@ -15,14 +15,16 @@ RUN dotnet restore src/Atlasum.Web/Atlasum.Web.csproj \
  && dotnet restore tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj \
  && dotnet restore tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj \
  && dotnet restore tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj \
- && dotnet restore tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj
+ && dotnet restore tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj \
+ && dotnet restore tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj
 
 # Run all non-MAUI automated tests and package vulnerability audit.
 FROM build AS test
 RUN dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj -c Release --no-restore \
  && dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj -c Release --no-restore \
  && dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj -c Release --no-restore \
- && dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release --no-restore
+ && dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release --no-restore \
+ && dotnet test tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj -c Release --no-restore
 
 # Publish Linux hosts.
 FROM build AS publish

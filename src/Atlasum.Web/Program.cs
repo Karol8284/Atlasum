@@ -1,21 +1,10 @@
-using Atlasum.Application.Dashboard;
 using Atlasum.Application.GoogleDrive;
-using Atlasum.Application.Scanning;
-using Atlasum.Application.Vault;
-using Atlasum.Core.Analysis;
-using Atlasum.Core.Catalog;
 using Atlasum.Core.GoogleDrive;
-using Atlasum.Core.Inventory;
-using Atlasum.Core.Operations;
-using Atlasum.Core.Persistence;
-using Atlasum.Core.ScanProfiles;
-using Atlasum.Infrastructure.FileSystem;
-using Atlasum.Infrastructure.GoogleDrive;
-using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Infrastructure.Vault;
 using Atlasum.Vault;
-using Atlasum.Web;
 using Atlasum.Web.Components;
+using Atlasum.Web.DependencyInjection;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -67,61 +56,11 @@ builder.Services
     .AddInteractiveServerComponents();
 builder.Services.AddHealthChecks();
 
-var googleDriveOptions = new GoogleDriveOptions
-{
-    ClientId = builder.Configuration["Atlasum:GoogleDrive:ClientId"],
-    ClientSecret = builder.Configuration["Atlasum:GoogleDrive:ClientSecret"],
-    RedirectUri = builder.Configuration["Atlasum:GoogleDrive:RedirectUri"]
-        ?? $"http://localhost:{webPort}/drive/callback"
-};
-builder.Services.AddSingleton(googleDriveOptions);
-builder.Services.AddSingleton<GoogleDriveProvider>();
-builder.Services.AddSingleton<IGoogleDriveProvider>(services =>
-    services.GetRequiredService<GoogleDriveProvider>());
-builder.Services.AddScoped<GoogleDriveWorkspaceService>();
-builder.Services.AddSingleton<LocalVaultCatalogService>();
-builder.Services.AddSingleton<IVaultHostCapability>(services =>
-    services.GetRequiredService<LocalVaultCatalogService>());
-
-builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
-builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>
-    serviceProvider.GetRequiredService<SqliteScanSessionRepository>());
-builder.Services.AddSingleton<SqliteScanProfileRepository>(_ => new SqliteScanProfileRepository(databasePath));
-builder.Services.AddSingleton<IScanProfileRepository>(serviceProvider =>
-    serviceProvider.GetRequiredService<SqliteScanProfileRepository>());
-builder.Services.AddSingleton<SqliteCatalogRepository>(_ => new SqliteCatalogRepository(databasePath));
-builder.Services.AddSingleton<ICatalogRepository>(serviceProvider =>
-    serviceProvider.GetRequiredService<SqliteCatalogRepository>());
-builder.Services.AddSingleton<ICatalogViewRepository>(serviceProvider =>
-    serviceProvider.GetRequiredService<SqliteCatalogRepository>());
-builder.Services.AddSingleton<PersonalCatalogService>();
-builder.Services.AddSingleton<CatalogViewService>();
-builder.Services.AddSingleton<SqliteOperationPlanRepository>(_ => new SqliteOperationPlanRepository(databasePath));
-builder.Services.AddSingleton<IOperationPlanRepository>(serviceProvider =>
-    serviceProvider.GetRequiredService<SqliteOperationPlanRepository>());
-builder.Services.AddSingleton<IWorkspaceFileSystem, LocalWorkspaceFileSystem>();
-builder.Services.AddSingleton<WorkspaceOperationService>();
-builder.Services.AddSingleton<SnapshotDifferenceAnalyzer>();
-builder.Services.AddScoped<CatalogSearchService>();
-builder.Services.AddSingleton<IScanFolderPicker, UnsupportedScanFolderPicker>();
-builder.Services.AddSingleton<IFileScanner, LocalFileSystemScanner>();
-builder.Services.AddSingleton<IScanFolderAccessValidator, LocalFileSystemFolderAccessValidator>();
-builder.Services.AddScoped<ScanWorkspaceService>();
-builder.Services.AddScoped<ScanFolderWorkspaceService>();
-builder.Services.AddScoped<ScanProfileWorkspaceService>();
-builder.Services.AddScoped<ScanSessionRecoveryService>();
-builder.Services.AddScoped<ScanDetailsService>();
-builder.Services.AddScoped<ScanComparisonService>();
-builder.Services.AddScoped<ScanDuplicateCandidatesService>();
-builder.Services.AddScoped<ScanDuplicateVerificationService>();
-builder.Services.AddScoped<ScanFileSignatureService>();
-builder.Services.AddScoped<ScanFolderHealthService>();
-builder.Services.AddScoped<ScanRecommendationService>();
-builder.Services.AddScoped<ScanOrganizationPreviewService>();
-builder.Services.AddScoped<ScanOrganizationOperationService>();
-builder.Services.AddScoped<ScanContentTimelineService>();
-builder.Services.AddScoped<ScanCatalogAnnotationService>();
-builder.Services.AddScoped<WorkspaceDashboardService>();
+var googleDriveOptions = builder.Services.AddAtlasumGoogleDrive(builder.Configuration, webPort);
+builder.Services
+    .AddAtlasumVaultHost()
+    .AddAtlasumPersistence(databasePath)
+    .AddAtlasumScanning();
 
 var app = builder.Build();
 

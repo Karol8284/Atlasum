@@ -20,5 +20,6 @@
     <Project Path="tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj" />
     <Project Path="tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj" />
     <Project Path="tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj" />
+    <Project Path="tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj" />
   </Folder>
 </Solution>
