@@ -6,7 +6,7 @@ namespace Atlasum.Maui;
 /// <summary>
 /// Provides the Android application entry point for the MAUI host.
 /// </summary>
-[Application]
+[Application(AllowBackup = false, DataExtractionRules = "@xml/data_extraction_rules")]
 public class MainApplication(IntPtr handle, JniHandleOwnership ownership)
     : MauiApplication(handle, ownership)
 {

@@ -2,9 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Org.BouncyCastle.Crypto;
 using Org.BouncyCastle.Crypto.Generators;
-using Org.BouncyCastle.Crypto.Modes;
 using Org.BouncyCastle.Crypto.Parameters;
-using Org.BouncyCastle.Crypto.Engines;
 
 namespace Atlasum.Vault.Internal;
 
@@ -59,22 +57,42 @@ internal static class VaultCrypto
 
     internal static byte[] Encrypt(byte[] key, byte[] nonce, byte[] plaintext, byte[] associatedData)
     {
-        var cipher = new GcmBlockCipher(new AesEngine());
-        cipher.Init(true, new AeadParameters(new KeyParameter(key), TagLength * 8, nonce, associatedData));
-        var output = new byte[cipher.GetOutputSize(plaintext.Length)];
-        var length = cipher.ProcessBytes(plaintext, 0, plaintext.Length, output, 0);
-        length += cipher.DoFinal(output, length);
-        return length == output.Length ? output : output[..length];
+        var output = new byte[plaintext.Length + TagLength];
+        using var cipher = new AesGcm(key, TagLength);
+        cipher.Encrypt(
+            nonce,
+            plaintext,
+            output.AsSpan(0, plaintext.Length),
+            output.AsSpan(plaintext.Length, TagLength),
+            associatedData);
+        return output;
     }
 
     internal static byte[] Decrypt(byte[] key, byte[] nonce, byte[] ciphertext, byte[] associatedData)
     {
-        var cipher = new GcmBlockCipher(new AesEngine());
-        cipher.Init(false, new AeadParameters(new KeyParameter(key), TagLength * 8, nonce, associatedData));
-        var output = new byte[cipher.GetOutputSize(ciphertext.Length)];
-        var length = cipher.ProcessBytes(ciphertext, 0, ciphertext.Length, output, 0);
-        length += cipher.DoFinal(output, length);
-        return length == output.Length ? output : output[..length];
+        if (ciphertext.Length < TagLength)
+        {
+            throw new InvalidCipherTextException("The ciphertext is shorter than its authentication tag.");
+        }
+
+        var plaintextLength = ciphertext.Length - TagLength;
+        var plaintext = new byte[plaintextLength];
+        try
+        {
+            using var cipher = new AesGcm(key, TagLength);
+            cipher.Decrypt(
+                nonce,
+                ciphertext.AsSpan(0, plaintextLength),
+                ciphertext.AsSpan(plaintextLength, TagLength),
+                plaintext,
+                associatedData);
+            return plaintext;
+        }
+        catch (AuthenticationTagMismatchException)
+        {
+            CryptographicOperations.ZeroMemory(plaintext);
+            throw new InvalidCipherTextException("The ciphertext authentication tag is invalid.");
+        }
     }
 
     internal static byte[] Sha256(byte[] data) => SHA256.HashData(data);

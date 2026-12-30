@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Atlasum.Vault;
 
 namespace Atlasum.Infrastructure.Vault;
@@ -11,11 +10,6 @@ namespace Atlasum.Infrastructure.Vault;
 /// </summary>
 public static class ProjectBackupService
 {
-    private static readonly JsonSerializerOptions s_jsonOptions = new(JsonSerializerDefaults.Web)
-    {
-        WriteIndented = false
-    };
-
     /// <summary>
     /// Reads the encrypted project backup manifest from an open Vault session.
     /// </summary>
@@ -30,8 +24,7 @@ public static class ProjectBackupService
         var bytes = session.Read(ProjectBackupManifest.EntryName);
         try
         {
-            var manifest = JsonSerializer.Deserialize<ProjectBackupManifest>(bytes, s_jsonOptions);
-            return manifest ?? new ProjectBackupManifest();
+            return ProjectBackupManifestCodec.Deserialize(bytes);
         }
         finally
         {
@@ -110,22 +103,35 @@ public static class ProjectBackupService
         var existingForPrefix = manifest.Files
             .Where(file => IsUnderPrefix(file.LogicalPath, prefix))
             .ToDictionary(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase);
+        var existingDirectoriesForPrefix = manifest.Directories
+            .Where(directory => IsUnderPrefix(directory, prefix))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var upserts = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var nextFilesForPrefix = new List<ProjectFileRecord>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var recordedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var errors = new List<string>();
         var added = 0;
         var updated = 0;
         var unchanged = 0;
         var excluded = 0;
+        var retained = 0;
         var nextGeneration = checked(session.CurrentGeneration + 1);
 
         var rootWithSep = sourceRoot.EndsWith(Path.DirectorySeparatorChar)
             ? sourceRoot
             : sourceRoot + Path.DirectorySeparatorChar;
 
-        foreach (var filePath in EnumerateFilesSafely(sourceRoot, mapping.ExclusionPatterns, ref excluded, errors))
+        var filePaths = EnumerateFilesSafely(
+            sourceRoot,
+            mapping.ExclusionPatterns,
+            ref excluded,
+            errors,
+            out var readableDirectories,
+            out var unreadableDirectories,
+            out var skippedLinks);
+        foreach (var filePath in filePaths)
         {
             if (!filePath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
             {
@@ -144,25 +150,31 @@ public static class ProjectBackupService
                 continue;
             }
 
-            seenPaths.Add(logicalPath);
             FileInfo info;
             try
             {
                 info = new FileInfo(filePath);
-                if (!info.Exists)
+                var isGitFile = IsInsideGitDirectory(relativePath);
+                var maximumFileSizeBytes = isGitFile
+                    ? 64L * 1024 * 1024
+                    : mapping.MaxFileSizeBytes;
+                if (info.Length > maximumFileSizeBytes)
                 {
+                    errors.Add(isGitFile
+                        ? $"{relativePath}: repozytorium git nie będzie kompletne w tej kopii."
+                        : $"{relativePath}: exceeds {mapping.MaxFileSizeBytes} bytes limit.");
+                    RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                     continue;
                 }
-
-                if (info.Length > mapping.MaxFileSizeBytes)
-                {
-                    errors.Add($"{relativePath}: exceeds {mapping.MaxFileSizeBytes} bytes limit.");
-                    continue;
-                }
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 errors.Add($"{relativePath}: {exception.Message}");
+                RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                 continue;
             }
 
@@ -173,12 +185,18 @@ public static class ProjectBackupService
                 content = File.ReadAllBytes(filePath);
                 hash = Convert.ToHexStringLower(SHA256.HashData(content));
             }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 errors.Add($"{relativePath}: {exception.Message}");
+                RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                 continue;
             }
 
+            seenPaths.Add(logicalPath);
             if (existingForPrefix.TryGetValue(logicalPath, out var previous) &&
                 string.Equals(previous.ContentHash, hash, StringComparison.OrdinalIgnoreCase) &&
                 previous.Length == content.LongLength &&
@@ -186,6 +204,7 @@ public static class ProjectBackupService
             {
                 CryptographicOperations.ZeroMemory(content);
                 nextFilesForPrefix.Add(previous);
+                recordedPaths.Add(logicalPath);
                 unchanged++;
                 continue;
             }
@@ -202,6 +221,7 @@ public static class ProjectBackupService
                 nextGeneration);
             upserts[opaquePath] = content;
             nextFilesForPrefix.Add(record);
+            recordedPaths.Add(logicalPath);
             if (previous is null)
             {
                 added++;
@@ -212,11 +232,65 @@ public static class ProjectBackupService
             }
         }
 
+        foreach (var unreadableDirectory in unreadableDirectories)
+        {
+            var unreadablePrefix = unreadableDirectory + "/";
+            foreach (var previous in existingForPrefix.Values)
+            {
+                var relativePath = StripPrefix(previous.LogicalPath, prefix);
+                if (relativePath.StartsWith(unreadablePrefix, StringComparison.OrdinalIgnoreCase) &&
+                    recordedPaths.Add(previous.LogicalPath))
+                {
+                    nextFilesForPrefix.Add(previous);
+                    seenPaths.Add(previous.LogicalPath);
+                    retained++;
+                }
+            }
+        }
+
+        var directoriesWithFiles = nextFilesForPrefix
+            .Select(file => GetParentLogicalPath(file.LogicalPath))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var nextDirectoriesForPrefix = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var relativeDirectory in readableDirectories)
+        {
+            try
+            {
+                var logicalDirectory = LogicalPathValidator.Combine(prefix, relativeDirectory);
+                if (!directoriesWithFiles.Contains(logicalDirectory))
+                {
+                    nextDirectoriesForPrefix.Add(logicalDirectory);
+                }
+            }
+            catch (ArgumentException exception)
+            {
+                errors.Add($"{relativeDirectory}: {exception.Message}");
+            }
+        }
+
+        foreach (var unreadableDirectory in unreadableDirectories)
+        {
+            var unreadableLogicalPath = LogicalPathValidator.Combine(prefix, unreadableDirectory);
+            var unreadablePrefix = unreadableLogicalPath + "/";
+            foreach (var previousDirectory in existingDirectoriesForPrefix)
+            {
+                if ((string.Equals(previousDirectory, unreadableLogicalPath, StringComparison.OrdinalIgnoreCase) ||
+                     previousDirectory.StartsWith(unreadablePrefix, StringComparison.OrdinalIgnoreCase)) &&
+                    !directoriesWithFiles.Contains(previousDirectory))
+                {
+                    nextDirectoriesForPrefix.Add(previousDirectory);
+                }
+            }
+        }
+
+        var directoriesChanged = !existingDirectoriesForPrefix.SetEquals(nextDirectoriesForPrefix);
         var removed = existingForPrefix.Keys.Count(path => !seenPaths.Contains(path));
 
         // Update current manifest file index (keep all files outside this prefix untouched).
         manifest.Files.RemoveAll(file => IsUnderPrefix(file.LogicalPath, prefix));
         manifest.Files.AddRange(nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase));
+        manifest.Directories.RemoveAll(directory => IsUnderPrefix(directory, prefix));
+        manifest.Directories.AddRange(nextDirectoriesForPrefix.OrderBy(directory => directory, StringComparer.OrdinalIgnoreCase));
 
         // Append retained snapshot generation (keeps older opaque entries for rollback/ransomware protection).
         manifest.History.Add(new ProjectSnapshotGeneration(
@@ -224,7 +298,12 @@ public static class ProjectBackupService
             mapping.MappingId,
             prefix,
             DateTimeOffset.UtcNow,
-            nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase).ToArray()));
+            nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase).ToArray())
+        {
+            Directories = nextDirectoriesForPrefix
+                .OrderBy(directory => directory, StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+        });
 
         // Apply retention policy per mapping and delete only entries no longer referenced by any retained generation or current index.
         var mappingHistory = manifest.History
@@ -247,7 +326,13 @@ public static class ProjectBackupService
             .Where(name => name.StartsWith("proj-", StringComparison.Ordinal) && !referencedOpaquePaths.Contains(name))
             .ToArray();
 
-        if (added == 0 && updated == 0 && removed == 0 && removals.Length == 0 && manifest.History.Count > 1)
+        if (added == 0 &&
+            updated == 0 &&
+            removed == 0 &&
+            !directoriesChanged &&
+            removals.Length == 0 &&
+            manifest.Version >= 2 &&
+            manifest.History.Count > 1)
         {
             // No data changed; skip rewriting the Vault file.
             return new ProjectSnapshotReport(
@@ -259,7 +344,11 @@ public static class ProjectBackupService
                 unchanged,
                 0,
                 excluded,
-                errors);
+                errors,
+                retained)
+            {
+                SkippedLinks = skippedLinks
+            };
         }
 
         upserts[ProjectBackupManifest.EntryName] = SerializeManifest(manifest);
@@ -274,7 +363,27 @@ public static class ProjectBackupService
             unchanged,
             removed,
             excluded,
-            errors);
+            errors,
+            retained)
+        {
+            SkippedLinks = skippedLinks
+        };
+    }
+
+    private static void RetainPrevious(
+        string logicalPath,
+        IReadOnlyDictionary<string, ProjectFileRecord> existingForPrefix,
+        List<ProjectFileRecord> nextFilesForPrefix,
+        HashSet<string> seenPaths,
+        HashSet<string> recordedPaths,
+        ref int retained)
+    {
+        if (existingForPrefix.TryGetValue(logicalPath, out var previous) && recordedPaths.Add(logicalPath))
+        {
+            nextFilesForPrefix.Add(previous);
+            seenPaths.Add(logicalPath);
+            retained++;
+        }
     }
 
     /// <summary>
@@ -295,6 +404,7 @@ public static class ProjectBackupService
         var manifest = ReadManifest(session);
 
         IReadOnlyList<ProjectFileRecord> filesToRestore;
+        IReadOnlyList<string> directoriesToRestore;
         if (snapshotGeneration is ulong requestedGeneration)
         {
             var generation = manifest.History.FirstOrDefault(
@@ -307,11 +417,15 @@ public static class ProjectBackupService
             }
 
             filesToRestore = generation.Files;
+            directoriesToRestore = generation.Directories;
         }
         else
         {
             filesToRestore = manifest.Files
                 .Where(file => IsUnderPrefix(file.LogicalPath, prefix))
+                .ToArray();
+            directoriesToRestore = manifest.Directories
+                .Where(directory => IsUnderPrefix(directory, prefix))
                 .ToArray();
         }
 
@@ -321,6 +435,23 @@ public static class ProjectBackupService
         var restored = 0;
         var skipped = 0;
         var errors = new List<string>();
+
+        foreach (var logicalDirectory in directoriesToRestore)
+        {
+            try
+            {
+                var relativePath = StripPrefix(logicalDirectory, prefix);
+                var destinationPath = LogicalPathValidator.ResolveSafeDestination(rootFull, relativePath);
+                Directory.CreateDirectory(destinationPath);
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException
+                or IOException
+                or UnauthorizedAccessException)
+            {
+                errors.Add($"{logicalDirectory}: {exception.Message}");
+            }
+        }
 
         foreach (var file in filesToRestore)
         {
@@ -603,6 +734,19 @@ public static class ProjectBackupService
         var normalized = relativePath.Replace('\\', '/');
         var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var fileName = segments.Length > 0 ? segments[^1] : normalized;
+        var gitDirectoryIndex = Array.FindIndex(
+            segments,
+            segment => string.Equals(segment, ".git", StringComparison.OrdinalIgnoreCase));
+        if (gitDirectoryIndex >= 0)
+        {
+            var pathBeforeGit = string.Join('/', segments.Take(gitDirectoryIndex));
+            if (pathBeforeGit.Length > 0 && IsExcluded(pathBeforeGit, patterns))
+            {
+                return true;
+            }
+
+            return fileName.EndsWith(".lock", StringComparison.OrdinalIgnoreCase);
+        }
 
         foreach (var rawPattern in patterns)
         {
@@ -646,33 +790,65 @@ public static class ProjectBackupService
         return false;
     }
 
+    private static bool IsInsideGitDirectory(string relativePath) =>
+        relativePath.Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Any(segment => string.Equals(segment, ".git", StringComparison.OrdinalIgnoreCase));
+
     private static IEnumerable<string> EnumerateFilesSafely(
         string root,
         IReadOnlyList<string> exclusions,
         ref int excludedCount,
-        List<string> errors)
+        List<string> errors,
+        out IReadOnlyList<string> readableDirectories,
+        out IReadOnlyList<string> unreadableDirectories,
+        out IReadOnlyList<string> skippedLinks)
     {
         var results = new List<string>();
+        var readable = new List<string>();
+        var unreadable = new List<string>();
+        var skipped = new List<string>();
         var stack = new Stack<string>();
         stack.Push(root);
 
         while (stack.Count > 0)
         {
             var current = stack.Pop();
-            IEnumerable<string> directories;
+            string[] directories;
             try
             {
-                directories = Directory.EnumerateDirectories(current);
+                directories = Directory.GetDirectories(current);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                if (string.Equals(current, root, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException($"Unable to list source folder: {root}", exception);
+                }
+
                 errors.Add($"{current}: {exception.Message}");
+                unreadable.Add(Path.GetRelativePath(root, current).Replace('\\', '/'));
                 continue;
             }
 
             foreach (var directory in directories)
             {
                 var relativeDir = Path.GetRelativePath(root, directory);
+                try
+                {
+                    if (new DirectoryInfo(directory).LinkTarget is not null)
+                    {
+                        skipped.Add(relativeDir.Replace('\\', '/'));
+                        continue;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    errors.Add($"{relativeDir}: {exception.Message}");
+                    unreadable.Add(relativeDir.Replace('\\', '/'));
+                    continue;
+                }
+
                 if (IsExcluded(relativeDir, exclusions))
                 {
                     excludedCount++;
@@ -680,16 +856,23 @@ public static class ProjectBackupService
                 }
 
                 stack.Push(directory);
+                readable.Add(relativeDir.Replace('\\', '/'));
             }
 
-            IEnumerable<string> files;
+            string[] files;
             try
             {
-                files = Directory.EnumerateFiles(current);
+                files = Directory.GetFiles(current);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                if (string.Equals(current, root, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException($"Unable to list source folder: {root}", exception);
+                }
+
                 errors.Add($"{current}: {exception.Message}");
+                unreadable.Add(Path.GetRelativePath(root, current).Replace('\\', '/'));
                 continue;
             }
 
@@ -706,11 +889,20 @@ public static class ProjectBackupService
             }
         }
 
+        readableDirectories = readable;
+        unreadableDirectories = unreadable;
+        skippedLinks = skipped;
         return results;
     }
 
     private static bool IsUnderPrefix(string logicalPath, string prefix) =>
         logicalPath.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
+
+    private static string GetParentLogicalPath(string logicalPath)
+    {
+        var separatorIndex = logicalPath.LastIndexOf('/');
+        return logicalPath[..separatorIndex];
+    }
 
     private static string StripPrefix(string logicalPath, string prefix)
     {
@@ -724,7 +916,7 @@ public static class ProjectBackupService
     }
 
     private static byte[] SerializeManifest(ProjectBackupManifest manifest) =>
-        JsonSerializer.SerializeToUtf8Bytes(manifest, s_jsonOptions);
+        ProjectBackupManifestCodec.Serialize(manifest);
 }
 
 /// <summary>

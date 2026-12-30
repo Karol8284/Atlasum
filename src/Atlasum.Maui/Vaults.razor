@@ -185,6 +185,14 @@
                     </div>
                     <span class="item-count">@_projectManifest.Mappings.Count</span>
                 </div>
+                @if (OperatingSystem.IsAndroid())
+                {
+                    <p class="drive-safety-note">
+                        Kopia folderów na telefonie jest wyłączona. Aplikacja widzi tylko jednorazową kopię folderu, więc nie zauważyłaby nowych zmian.
+                    </p>
+                }
+                else
+                {
                 <p class="drive-safety-note">
                     Folder źródłowy jest odczytywany wyłącznie read-only. Auto-backup działa tylko jako opt-in,
                     gdy Sejf jest odblokowany i zatrzymuje się natychmiast po zablokowaniu.
@@ -250,6 +258,25 @@
                                         <div><dt>Ostatni auto-backup</dt><dd>@status.LastSuccessUtc.Value.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</dd></div>
                                     }
                                 </dl>
+                                @if (status is { State: Atlasum.Infrastructure.Vault.AutoBackupState.Incomplete } incompleteStatus)
+                                {
+                                    <div class="scan-message status--warning">
+                                        <strong>Kopia niekompletna: pominięto @incompleteStatus.Problems.Count plików</strong>
+                                        @if (incompleteStatus.Problems.Count > 0)
+                                        {
+                                            <ul>
+                                                @foreach (var problem in incompleteStatus.Problems.Take(20))
+                                                {
+                                                    <li>@problem</li>
+                                                }
+                                            </ul>
+                                        }
+                                        @if (incompleteStatus.Problems.Count > 20)
+                                        {
+                                            <p>Pozostało @(incompleteStatus.Problems.Count - 20) kolejnych plików.</p>
+                                        }
+                                    </div>
+                                }
                                 <div class="action-row">
                                     <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)">Wykonaj backup teraz</button>
                                     <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)">Usuń mapowanie</button>
@@ -257,6 +284,7 @@
                             </article>
                         }
                     </div>
+                }
                 }
 
                 @if (_projectManifest.History.Count > 0 || _projectManifest.Files.Count > 0)
@@ -958,11 +986,18 @@
         try
         {
             var report = VaultCatalog.RunProjectSnapshot(BrowserSessionId, mappingId);
-            SetSuccess(
-                $"Snapshot #{report.Generation} ({report.TargetVaultPrefix}): " +
-                $"dodano {report.AddedCount}, zaktualizowano {report.UpdatedCount}, " +
-                $"bez zmian {report.UnchangedCount}, usunięto {report.RemovedCount}, " +
-                $"wykluczono {report.ExcludedCount}, błędy {report.Errors.Count}.");
+            if (report.Errors.Count > 0)
+            {
+                SetError($"Kopia niekompletna: pominięto {report.Errors.Count} plików.");
+            }
+            else
+            {
+                SetSuccess(
+                    $"Snapshot #{report.Generation} ({report.TargetVaultPrefix}): " +
+                    $"dodano {report.AddedCount}, zaktualizowano {report.UpdatedCount}, " +
+                    $"bez zmian {report.UnchangedCount}, usunięto {report.RemovedCount}, " +
+                    $"wykluczono {report.ExcludedCount}, błędy 0.");
+            }
         }
         catch (Exception exception) when (
             exception is ArgumentException

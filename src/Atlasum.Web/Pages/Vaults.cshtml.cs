@@ -475,11 +475,12 @@ public sealed class VaultsPageModel : PageModel
         try
         {
             var report = _catalog.RunProjectSnapshot(sessionId, MappingId);
-            Message =
-                $"Snapshot #{report.Generation} ({report.TargetVaultPrefix}): " +
-                $"dodano {report.AddedCount}, zaktualizowano {report.UpdatedCount}, " +
-                $"bez zmian {report.UnchangedCount}, usunięto {report.RemovedCount}, " +
-                $"wykluczono {report.ExcludedCount}, błędy {report.Errors.Count}.";
+            Message = report.Errors.Count > 0
+                ? $"Kopia niekompletna: pominięto {report.Errors.Count} plików."
+                : $"Snapshot #{report.Generation} ({report.TargetVaultPrefix}): " +
+                  $"dodano {report.AddedCount}, zaktualizowano {report.UpdatedCount}, " +
+                  $"bez zmian {report.UnchangedCount}, usunięto {report.RemovedCount}, " +
+                  $"wykluczono {report.ExcludedCount}, błędy 0.";
             IsError = report.Errors.Count > 0;
         }
         catch (Exception exception) when (

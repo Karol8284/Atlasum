@@ -28,6 +28,10 @@ Sejfy są przechowywane w:
 <LocalApplicationData>/Atlasum/Vaults
 ```
 
+Web host może użyć innego katalogu przez konfigurację `Atlasum:Vault:Directory`
+(zmienna środowiskowa: `Atlasum__Vault__Directory`). Obraz Docker wskazuje
+`/data/vaults` wewnątrz trwałego wolumenu `/data`.
+
 Backupy:
 
 ```text

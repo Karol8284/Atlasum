@@ -11,6 +11,7 @@ using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
 using Microsoft.Extensions.Logging;
+using Microsoft.Maui.Storage;
 
 namespace Atlasum.Maui;
 
@@ -24,6 +25,9 @@ public static class MauiProgram
     /// </summary>
     public static MauiApp CreateMauiApp()
     {
+#if ANDROID
+        MaterializedFolderCleaner.Clean(Path.Combine(FileSystem.AppDataDirectory, "scan-sources"));
+#endif
         var databasePath = AtlasumStoragePaths.GetDefaultDatabasePath();
         var builder = MauiApp.CreateBuilder();
 

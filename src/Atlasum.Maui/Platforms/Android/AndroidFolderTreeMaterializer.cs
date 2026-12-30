@@ -2,6 +2,7 @@ using Android.Content;
 using Android.Database;
 using Android.Net;
 using Android.Provider;
+using Atlasum.Infrastructure.FileSystem;
 using Microsoft.Maui.Storage;
 using AndroidUri = Android.Net.Uri;
 
@@ -36,10 +37,8 @@ internal static class AndroidFolderTreeMaterializer
         AndroidUri treeUri,
         CancellationToken cancellationToken)
     {
-        var stagingRoot = Path.Combine(
-            FileSystem.AppDataDirectory,
-            "scan-sources",
-            Guid.NewGuid().ToString("N"));
+        var materializedSourcesDirectory = Path.Combine(FileSystem.AppDataDirectory, "scan-sources");
+        var stagingRoot = Path.Combine(materializedSourcesDirectory, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stagingRoot);
 
         try
@@ -48,13 +47,15 @@ internal static class AndroidFolderTreeMaterializer
                 ?? throw new InvalidOperationException("Android nie zwrócił identyfikatora wybranego folderu.");
             var visitedDocumentIds = new HashSet<string>(StringComparer.Ordinal);
             CopyDirectory(resolver, treeUri, rootDocumentId, stagingRoot, visitedDocumentIds, cancellationToken);
-            return stagingRoot;
         }
         catch
         {
             Directory.Delete(stagingRoot, recursive: true);
             throw;
         }
+
+        MaterializedFolderCleaner.Clean(materializedSourcesDirectory, Path.GetFileName(stagingRoot));
+        return stagingRoot;
     }
 
     private static void CopyDirectory(

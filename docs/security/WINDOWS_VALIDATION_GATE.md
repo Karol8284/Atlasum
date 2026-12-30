@@ -1,6 +1,6 @@
 # Atlasum Windows validation gate
 
-> **Status z 2026-12-30: opis stanu docelowego.** Skrypt dziś się nie uruchamia ([F-25](../architecture/AUDIT_2026-12-30.md)). Naprawia go zadanie 8 z [EXECUTOR_SESSION_30H.md](../prompts/EXECUTOR_SESSION_30H.md).
+> **Status z 2026-12-30:** poprawki skryptu są w gałęzi zadania 8, ale natywna bramka Windows pozostaje `NOT RUN`. Bieżące środowisko jest Linux bez `powershell` i `pwsh`; wynik Windows/CI trzeba potwierdzić po uruchomieniu na Windows.
 
 ## Cel
 
@@ -12,11 +12,17 @@ Ten gate dostarcza jeden powtarzalny test natywnego środowiska Windows. Build n
 - .NET SDK 10,
 - workload `maui-windows`,
 - dostęp do NuGet.org do restore BouncyCastle,
-- PowerShell 7.
+- Windows PowerShell 5.1 lub PowerShell 7 (`pwsh`).
 
 ## Uruchomienie
 
 Z głównego katalogu repozytorium:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\validate-windows-gate.ps1
+```
+
+Alternatywnie w PowerShell 7:
 
 ```powershell
 pwsh -NoProfile -File .\scripts\validate-windows-gate.ps1
@@ -26,8 +32,10 @@ Skrypt zapisuje pod `.validation/windows-<timestamp>/`:
 
 - log każdego kroku,
 - strukturalne TRX z licznikami testów,
+- liczbę testów total/executed/passed/failed,
+- liczbę ostrzeżeń z każdego builda,
 - `.nupkg` i `.snupkg`,
-- świeży projekt konsumenta package API,
+- świeży projekt konsumenta package API i osobny pusty cache NuGet w katalogu tymczasowym; katalog konsumenta jest usuwany po smoke,
 - `windows-validation-report.json`.
 
 Normalne `bin/obj` projektów pozostają w standardowych, ignorowanych katalogach repozytorium. Dane syntetyczne konsumenta są w tymczasowym katalogu użytkownika i są usuwane po smoke.
@@ -36,11 +44,8 @@ Normalne `bin/obj` projektów pozostają w standardowych, ignorowanych katalogac
 
 | Obszar | Dowód |
 | --- | --- |
-| Core | 22/22 testów |
-| Integration | 64/64 testów |
-| Vault | 14/14 testów |
-| SecureSync | 15/15 testów |
-| Web/Console | Release build bez błędów i ostrzeżeń |
+| Core, Integration, Vault, SecureSync, Web | Pięć pełnych zestawów; liczniki z TRX, gate wymaga `total > 0`, `executed == total`, `failed == 0` |
+| Web/Console | Release build; liczba ostrzeżeń raportowana, ostrzeżenia nie są traktowane jako błędy |
 | MAUI Windows | natywny XAML/WinUI build |
 | Vault package | pack i świeży package consumer |
 | SecureSync package | pack i świeży public wire pairing consumer |

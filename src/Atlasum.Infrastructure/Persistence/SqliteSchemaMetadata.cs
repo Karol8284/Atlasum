@@ -72,7 +72,8 @@ internal static class SqliteSchemaMetadata
             var errors = SqliteDatabaseMaintenanceService.VerifySchema(
                 connection,
                 requireIdentity: true,
-                requireComplete: true);
+                requireComplete: true,
+                checkContent: false);
             if (errors.Count > 0)
             {
                 throw new InvalidDataException(
@@ -104,7 +105,8 @@ internal static class SqliteSchemaMetadata
         var errors = SqliteDatabaseMaintenanceService.VerifySchema(
             connection,
             requireIdentity: false,
-            requireComplete: true);
+            requireComplete: true,
+            checkContent: false);
         if (errors.Count > 0)
         {
             throw new InvalidDataException(

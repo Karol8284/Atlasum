@@ -217,6 +217,67 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
     }
 
     [Fact]
+    public void Open_ShouldSkipContentCheck_WhileVerifyStillReportsOrphanedRows()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                connection.Open();
+                using (var disableForeignKeys = connection.CreateCommand())
+                {
+                    disableForeignKeys.CommandText = "PRAGMA foreign_keys = OFF;";
+                    disableForeignKeys.ExecuteNonQuery();
+                }
+
+                using var insertOrphan = connection.CreateCommand();
+                insertOrphan.CommandText = """
+                    INSERT INTO scan_files (
+                        scan_id,
+                        relative_path,
+                        name,
+                        extension,
+                        size_bytes,
+                        created_time_utc,
+                        last_write_time_utc,
+                        last_access_time_utc,
+                        attributes)
+                    VALUES (
+                        'missing-session',
+                        'orphan.txt',
+                        'orphan.txt',
+                        '.txt',
+                        1,
+                        '2026-01-01T00:00:00Z',
+                        '2026-01-01T00:00:00Z',
+                        '2026-01-01T00:00:00Z',
+                        0);
+                    """;
+                insertOrphan.ExecuteNonQuery();
+            }
+
+            _ = new SqliteScanSessionRepository(databasePath);
+
+            var verification = new SqliteDatabaseMaintenanceService(databasePath).Verify(databasePath);
+
+            Assert.False(verification.IsValid);
+            Assert.Contains(
+                verification.Errors,
+                error => error.Contains(
+                    "Foreign-key violation in table scan_files",
+                    StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Restore_OverwritesCorruptedActiveDatabaseFromVerifiedBackup()
     {
         var databaseDirectory = CreateTemporaryDirectory();

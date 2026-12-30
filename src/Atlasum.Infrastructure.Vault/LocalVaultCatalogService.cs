@@ -678,6 +678,18 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
 
     private void RefreshAutoBackupEnginesUnsafe(string sessionId, OpenSession session)
     {
+        if (OperatingSystem.IsAndroid())
+        {
+            foreach (var engine in session.AutoBackupEngines.Values)
+            {
+                engine.PauseForLock();
+                engine.Dispose();
+            }
+
+            session.AutoBackupEngines.Clear();
+            return;
+        }
+
         var manifest = session.Provider.ReadProjectManifest();
         var activeMappingIds = manifest.Mappings
             .Select(item => item.MappingId)
@@ -712,16 +724,18 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                         if (!_sessions.TryGetValue(sessionId, out var group) ||
                             !group.Vaults.TryGetValue(vaultName, out var activeSession))
                         {
-                            return Task.FromResult(false);
+                            return Task.FromResult(new AutoBackupResult(false, []));
                         }
 
                         if (!Directory.Exists(currentMapping.SourceFolderPath))
                         {
-                            return Task.FromResult(false);
+                            return Task.FromResult(new AutoBackupResult(false, []));
                         }
 
-                        activeSession.Provider.SnapshotProjectFolder(currentMapping);
-                        return Task.FromResult(true);
+                        var report = activeSession.Provider.SnapshotProjectFolder(currentMapping);
+                        return Task.FromResult(new AutoBackupResult(
+                            report.Errors.Count == 0,
+                            report.Errors));
                     }
                 },
                 _timeProvider);
