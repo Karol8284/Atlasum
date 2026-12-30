@@ -500,6 +500,70 @@ public sealed class ProjectBackupAndAutoSyncTests
     }
 
     [Fact]
+    public void SnapshotFolder_ShouldNotFollowDirectoryLinks()
+    {
+        var tempRoot = CreateTempDirectory();
+        var sourceDir = Path.Combine(tempRoot, "Source");
+        var linkPath = Path.Combine(sourceDir, "self-loop");
+        var sourceAliasPath = Path.Combine(tempRoot, "SourceAlias");
+        try
+        {
+            Directory.CreateDirectory(sourceDir);
+            File.WriteAllText(Path.Combine(sourceDir, "important.txt"), "keep");
+            CreateDirectoryLink(linkPath, sourceDir, tempRoot);
+
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "LinkedSource",
+                sourceDir,
+                "projects/linked-source",
+                ProjectBackupMapping.DefaultExclusions);
+            ProjectBackupService.SaveMapping(session, mapping);
+
+            var snapshot = ProjectBackupService.SnapshotFolder(session, mapping);
+
+            Assert.Equal(1, snapshot.AddedCount);
+            Assert.Empty(snapshot.Errors);
+            Assert.Equal("self-loop", Assert.Single(snapshot.SkippedLinks));
+
+            CreateDirectoryLink(sourceAliasPath, sourceDir, tempRoot);
+            var aliasMapping = mapping with
+            {
+                MappingId = Guid.NewGuid(),
+                Name = "LinkedSourceAlias",
+                SourceFolderPath = sourceAliasPath,
+                TargetVaultPrefix = "projects/linked-source-alias"
+            };
+            ProjectBackupService.SaveMapping(session, aliasMapping);
+            var aliasSnapshot = ProjectBackupService.SnapshotFolder(session, aliasMapping);
+            Assert.Equal(1, aliasSnapshot.AddedCount);
+            Assert.Empty(aliasSnapshot.Errors);
+            Assert.Equal("self-loop", Assert.Single(aliasSnapshot.SkippedLinks));
+        }
+        finally
+        {
+            if (Directory.Exists(sourceAliasPath) || File.Exists(sourceAliasPath))
+            {
+                Directory.Delete(sourceAliasPath);
+            }
+
+            if (Directory.Exists(linkPath) || File.Exists(linkPath))
+            {
+                Directory.Delete(linkPath);
+            }
+
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SnapshotFolder_ShouldRetainLastReadableVersion_WhenFileStaysLocked()
     {
         var tempRoot = CreateTempDirectory();
@@ -781,6 +845,34 @@ public sealed class ProjectBackupAndAutoSyncTests
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"git {string.Join(' ', arguments)} failed: {error}");
         return output.Trim();
+    }
+
+    private static void CreateDirectoryLink(string linkPath, string targetPath, string workingDirectory)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Directory.CreateSymbolicLink(linkPath, targetPath);
+            return;
+        }
+
+        var startInfo = new ProcessStartInfo("cmd.exe")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        startInfo.ArgumentList.Add("/c");
+        startInfo.ArgumentList.Add("mklink");
+        startInfo.ArgumentList.Add("/J");
+        startInfo.ArgumentList.Add(linkPath);
+        startInfo.ArgumentList.Add(targetPath);
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Could not start cmd.exe.");
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"mklink failed: {output}{error}");
     }
 
     private sealed class WindowsFactAttribute : FactAttribute

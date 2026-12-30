@@ -129,7 +129,8 @@ public static class ProjectBackupService
             ref excluded,
             errors,
             out var readableDirectories,
-            out var unreadableDirectories);
+            out var unreadableDirectories,
+            out var skippedLinks);
         foreach (var filePath in filePaths)
         {
             if (!filePath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
@@ -344,7 +345,10 @@ public static class ProjectBackupService
                 0,
                 excluded,
                 errors,
-                retained);
+                retained)
+            {
+                SkippedLinks = skippedLinks
+            };
         }
 
         upserts[ProjectBackupManifest.EntryName] = SerializeManifest(manifest);
@@ -360,7 +364,10 @@ public static class ProjectBackupService
             removed,
             excluded,
             errors,
-            retained);
+            retained)
+        {
+            SkippedLinks = skippedLinks
+        };
     }
 
     private static void RetainPrevious(
@@ -794,11 +801,13 @@ public static class ProjectBackupService
         ref int excludedCount,
         List<string> errors,
         out IReadOnlyList<string> readableDirectories,
-        out IReadOnlyList<string> unreadableDirectories)
+        out IReadOnlyList<string> unreadableDirectories,
+        out IReadOnlyList<string> skippedLinks)
     {
         var results = new List<string>();
         var readable = new List<string>();
         var unreadable = new List<string>();
+        var skipped = new List<string>();
         var stack = new Stack<string>();
         stack.Push(root);
 
@@ -825,6 +834,21 @@ public static class ProjectBackupService
             foreach (var directory in directories)
             {
                 var relativeDir = Path.GetRelativePath(root, directory);
+                try
+                {
+                    if (new DirectoryInfo(directory).LinkTarget is not null)
+                    {
+                        skipped.Add(relativeDir.Replace('\\', '/'));
+                        continue;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    errors.Add($"{relativeDir}: {exception.Message}");
+                    unreadable.Add(relativeDir.Replace('\\', '/'));
+                    continue;
+                }
+
                 if (IsExcluded(relativeDir, exclusions))
                 {
                     excludedCount++;
@@ -867,6 +891,7 @@ public static class ProjectBackupService
 
         readableDirectories = readable;
         unreadableDirectories = unreadable;
+        skippedLinks = skipped;
         return results;
     }
 

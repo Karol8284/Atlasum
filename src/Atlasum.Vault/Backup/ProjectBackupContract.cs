@@ -204,7 +204,10 @@ public sealed record ProjectSnapshotReport(
     int RemovedCount,
     int ExcludedCount,
     IReadOnlyList<string> Errors,
-    int RetainedCount = 0);
+    int RetainedCount = 0)
+{
+    public IReadOnlyList<string> SkippedLinks { get; init; } = [];
+}
 
 /// <summary>
 /// Summarizes a verified restore operation.
