@@ -22,13 +22,13 @@ Bramka jest otwarta tylko z dowodem: datą, komendą lub scenariuszem i wynikiem
 
 | Bramka | Warunek Go | Test rozstrzygający | Stan |
 | --- | --- | --- | --- |
-| **G0. Brak znanej utraty danych** | F-01, F-02, F-03, F-05, F-06 i F-08 naprawione | testy z zadań 1–7 w [EXECUTOR_SESSION_30H.md](../prompts/EXECUTOR_SESSION_30H.md) | **No-Go** |
+| **G0. Brak znanej utraty danych** | F-01, F-02, F-03, F-05, F-06 i F-08 naprawione | testy z zadań 1–7 w [EXECUTOR_SESSION_30H.md](../prompts/EXECUTOR_SESSION_30H.md) | **Go — 2026-12-30**; `d751473`; pięć projektów testowych Release: 238 PASS, 1 Windows-only SKIP |
 | **G1. Odtworzenie od zera** | dane wracają na czysty komputer tylko z kopii i klucza | usunięcie katalogu aplikacji i manifestów, restore, porównanie SHA-256 całego drzewa oraz `git fsck` | **No-Go** |
 | **G2. Kopia odporna na tę samą maszynę** | przejęcie komputera nie pozwala usunąć wszystkich kopii | próba skasowania kopii danymi logowania z laptopa kończy się odmową albo istnieje kopia offline | **No-Go** |
 | **G3. Uruchomienie na docelowych platformach** | scenariusz create, open, import, lock, reopen, restore na Windows i Androidzie | zapisany przebieg ręczny z wersją systemu | **NOT RUN** |
 | **G4. Wymiana klucza** | wyciek hasła lub DEK da się zamknąć nowym kluczem | stara kopia i stare hasło nie odszyfrowują treści zapisanej po rotacji | **No-Go** (F-09) |
 | **G5. Niezależny przegląd** | przegląd wykonany przez osobę spoza projektu, z raportem w repozytorium | raport z zakresem, wersją i listą ustaleń | **No-Go** |
-| **G6. Powierzchnia lokalna** | host odrzuca obcy nagłówek `Host`, brak jawnych kopii i systemowego backupu na Androidzie | test HTTP i kontrola scalonego manifestu | **No-Go** (F-10, F-11, F-23) |
+| **G6. Powierzchnia lokalna** | host odrzuca obcy nagłówek `Host`, brak jawnych kopii i systemowego backupu na Androidzie | test HTTP i kontrola scalonego manifestu | **No-Go** — host i testy HTTP PASS; Android Debug/merged manifest `NOT RUN` (brak połączenia do feedu Android SDK) |
 | **G7. Odzyskanie bez Atlasum** | istnieje niezależne narzędzie i instrukcja | druga osoba odtwarza dane według wydruku | **No-Go** dla `.vault`; **Go** dla Cryptomatora i restic |
 
 ### Które bramki dotyczą czego
