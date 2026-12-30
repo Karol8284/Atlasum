@@ -50,6 +50,7 @@ ENV ASPNETCORE_HTTP_PORTS="" \
     Atlasum__Web__Port=5278 \
     Atlasum__Web__BindAnyInterface=true \
     Atlasum__DatabasePath=/data/atlasum.db \
+    Atlasum__Vault__Directory=/data/vaults \
     DOTNET_NOLOGO=true \
     DOTNET_CLI_TELEMETRY_OPTOUT=true
 

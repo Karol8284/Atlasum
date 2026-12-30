@@ -9,6 +9,9 @@ using System.Security.Cryptography;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.Insert(
+    0,
+    ServiceDescriptor.Singleton<IStartupFilter, SecurityHeadersStartupFilter>());
 
 var webPort = builder.Configuration.GetValue<int?>("Atlasum:Web:Port") ?? 5278;
 if (webPort is < 1024 or > 65535)
@@ -58,7 +61,7 @@ builder.Services.AddHealthChecks();
 
 var googleDriveOptions = builder.Services.AddAtlasumGoogleDrive(builder.Configuration, webPort);
 builder.Services
-    .AddAtlasumVaultHost()
+    .AddAtlasumVaultHost(builder.Configuration)
     .AddAtlasumPersistence(databasePath)
     .AddAtlasumScanning();
 
@@ -326,4 +329,24 @@ app.Run();
 
 public partial class Program
 {
+}
+
+internal sealed class SecurityHeadersStartupFilter : IStartupFilter
+{
+    public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+        app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+                    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+                    context.Response.Headers["X-Frame-Options"] = "SAMEORIGIN";
+                    return Task.CompletedTask;
+                });
+                await nextMiddleware();
+            });
+            next(app);
+        };
 }

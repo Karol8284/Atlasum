@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
+using Atlasum.Web.DependencyInjection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,6 +32,70 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("Healthy", body);
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
+        Assert.Equal("SAMEORIGIN", Assert.Single(response.Headers.GetValues("X-Frame-Options")));
+    }
+
+    [Fact]
+    public async Task Request_ShouldBeRejected_WhenHostHeaderIsForeign()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        using var foreignRequest = new HttpRequestMessage(HttpMethod.Get, "/health");
+        foreignRequest.Headers.Host = "evil.example";
+        var foreignResponse = await client.SendAsync(foreignRequest);
+
+        Assert.Equal(HttpStatusCode.BadRequest, foreignResponse.StatusCode);
+        Assert.Equal("nosniff", Assert.Single(foreignResponse.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal("no-referrer", Assert.Single(foreignResponse.Headers.GetValues("Referrer-Policy")));
+        Assert.Equal("SAMEORIGIN", Assert.Single(foreignResponse.Headers.GetValues("X-Frame-Options")));
+
+        using var localRequest = new HttpRequestMessage(HttpMethod.Get, "/health");
+        localRequest.Headers.Host = "localhost";
+        var localResponse = await client.SendAsync(localRequest);
+        Assert.Equal(HttpStatusCode.OK, localResponse.StatusCode);
+    }
+
+    [Fact]
+    public void AddAtlasumVaultHost_ShouldUseConfiguredDirectory()
+    {
+        var tempDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Web.ConfiguredVault",
+            Guid.NewGuid().ToString("N"));
+        var vaultDirectory = Path.Combine(tempDirectory, "vaults");
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Atlasum:Vault:Directory"] = vaultDirectory
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddAtlasumVaultHost(configuration);
+
+        try
+        {
+            using var provider = services.BuildServiceProvider();
+            var catalog = provider.GetRequiredService<LocalVaultCatalogService>();
+            using var created = catalog.Create(
+                "ConfiguredVault",
+                "StrongConfiguredVaultPassword-2026!#".AsMemory());
+            Assert.NotEmpty(created.GetRecoveryToken());
+
+            Assert.Single(Directory.EnumerateFiles(vaultDirectory, "*.vault"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDirectory))
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
     }
 
     [Fact]

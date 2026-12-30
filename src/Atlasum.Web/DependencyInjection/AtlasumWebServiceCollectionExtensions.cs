@@ -98,9 +98,20 @@ public static class AtlasumWebServiceCollectionExtensions
     /// <summary>
     /// Registers the host-owned local Vault catalog service.
     /// </summary>
-    public static IServiceCollection AddAtlasumVaultHost(this IServiceCollection services)
+    public static IServiceCollection AddAtlasumVaultHost(
+        this IServiceCollection services,
+        IConfiguration configuration)
     {
-        services.AddSingleton<LocalVaultCatalogService>();
+        var vaultDirectory = configuration["Atlasum:Vault:Directory"];
+        if (string.IsNullOrWhiteSpace(vaultDirectory))
+        {
+            services.AddSingleton<LocalVaultCatalogService>();
+        }
+        else
+        {
+            services.AddSingleton(_ => new LocalVaultCatalogService(vaultDirectory));
+        }
+
         services.AddSingleton<IVaultHostCapability>(sp => sp.GetRequiredService<LocalVaultCatalogService>());
         return services;
     }

@@ -106,6 +106,8 @@ Google OAuth credentials are local secrets. See [docs/reference/GOOGLE_DRIVE_REA
 
 The local Web host also provides `/vaults` for creating, opening, backing up, recovering, and locking local `.vault` files. Vault lifecycle is independent from Google Drive. Passwords and recovery tokens are handled only by the Web host and `Atlasum.Infrastructure.Vault`, not by shared `Application` or `Presentation`.
 
+The Web host stores Vaults under `<LocalApplicationData>/Atlasum/Vaults` by default. Set `Atlasum:Vault:Directory` to choose another directory; Docker configures `/data/vaults` inside the persistent `/data` volume.
+
 M1 adds explicit local intake for JPEG, PNG, WebP, PDF, MP4 and WebM. The
 binary signature, declared size, hash and atomic generation are validated before
 media becomes visible. Web and MAUI use host-owned pickers and never delete or
