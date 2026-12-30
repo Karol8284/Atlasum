@@ -357,7 +357,22 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
             var manifest = session.Provider.ReadProjectManifest();
             var mapping = manifest.Mappings.FirstOrDefault(item => item.MappingId == mappingId)
                 ?? throw new KeyNotFoundException("The selected folder mapping does not exist.");
-            return session.Provider.SnapshotProjectFolder(mapping);
+            return session.Provider.SnapshotProjectFolder(mapping, _timeProvider);
+        }
+    }
+
+    /// <summary>
+    /// Resumes project history cleanup after the user confirms that a mass change is intentional.
+    /// </summary>
+    public ulong ResumeProjectRetention(string sessionId, Guid mappingId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before resuming retention.");
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.ResumeProjectRetention(mappingId, _timeProvider);
         }
     }
 
@@ -732,7 +747,9 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                             return Task.FromResult(new AutoBackupResult(false, []));
                         }
 
-                        var report = activeSession.Provider.SnapshotProjectFolder(currentMapping);
+                        var report = activeSession.Provider.SnapshotProjectFolder(
+                            currentMapping,
+                            _timeProvider);
                         return Task.FromResult(new AutoBackupResult(
                             report.Errors.Count == 0,
                             report.Errors));

@@ -224,13 +224,32 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
     /// <summary>
     /// Executes an incremental read-only snapshot for a mapped folder.
     /// </summary>
-    internal ProjectSnapshotReport SnapshotProjectFolder(ProjectBackupMapping mapping)
+    internal ProjectSnapshotReport SnapshotProjectFolder(
+        ProjectBackupMapping mapping,
+        TimeProvider? timeProvider = null)
     {
         _operation.Wait();
         try
         {
             EnsureOpenUnsafe();
-            return ProjectBackupService.SnapshotFolder(_session, mapping);
+            return ProjectBackupService.SnapshotFolder(_session, mapping, timeProvider);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Explicitly resumes project history cleanup after a retention safety hold.
+    /// </summary>
+    internal ulong ResumeProjectRetention(Guid mappingId, TimeProvider? timeProvider = null)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.ResumeRetention(_session, mappingId, timeProvider);
         }
         finally
         {

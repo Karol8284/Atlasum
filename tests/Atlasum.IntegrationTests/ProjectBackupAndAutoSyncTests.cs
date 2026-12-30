@@ -14,6 +14,143 @@ public sealed class ProjectBackupAndAutoSyncTests
     private const string StrongPassword = "ProjectBackup-StrongPassword-2026!#";
     private const string Version1ManifestJson = """{"version":1,"mappings":[{"mappingId":"11111111-2222-3333-4444-555555555555","name":"Fixture","sourceFolderPath":"/fixture/source","targetVaultPrefix":"projects/fixture","exclusionPatterns":["bin"],"maxFileSizeBytes":16777216,"autoBackupEnabled":false,"debounceSeconds":20,"retentionCount":10}],"files":[{"id":"febb90c9-ab47-4683-ac94-22dcfa7c038a","opaquePath":"proj-febb90c9ab474683ac9422dcfa7c038a","logicalPath":"projects/fixture/important.txt","length":2,"contentHash":"3bfc269594ef649228e9a74bab00f042efc91d5acc6fbee31a382e80d42388fe","lastWriteTimeUtc":"2026-12-30T20:05:24.6999313+00:00","generation":3}],"history":[{"generation":3,"mappingId":"11111111-2222-3333-4444-555555555555","targetVaultPrefix":"projects/fixture","createdAtUtc":"2026-12-30T20:05:26.9635146+00:00","files":[{"id":"febb90c9-ab47-4683-ac94-22dcfa7c038a","opaquePath":"proj-febb90c9ab474683ac9422dcfa7c038a","logicalPath":"projects/fixture/important.txt","length":2,"contentHash":"3bfc269594ef649228e9a74bab00f042efc91d5acc6fbee31a382e80d42388fe","lastWriteTimeUtc":"2026-12-30T20:05:24.6999313+00:00","generation":3}]}]}""";
 
+    [Fact]
+    public void Retention_ShouldKeepPreviousDayVersion_WhenFilesChangeRepeatedly()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "retention.vault");
+            var sourceDir = Path.Combine(tempRoot, "Source");
+            var restoreDir = Path.Combine(tempRoot, "Restore");
+            Directory.CreateDirectory(sourceDir);
+            for (var index = 0; index < 100; index++)
+            {
+                File.WriteAllText(
+                    Path.Combine(sourceDir, $"file-{index:D3}.txt"),
+                    $"original-{index}");
+            }
+
+            using (VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "TimeRetention",
+                sourceDir,
+                "projects/time-retention",
+                ProjectBackupMapping.DefaultExclusions,
+                RetentionCount: 3);
+            var timeProvider = new MutableTimeProvider(
+                new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            ProjectBackupService.SaveMapping(session, mapping);
+            var first = ProjectBackupService.SnapshotFolder(session, mapping, timeProvider);
+
+            timeProvider.Advance(TimeSpan.FromDays(2));
+            for (var snapshot = 0; snapshot < 30; snapshot++)
+            {
+                for (var file = 0; file < 20; file++)
+                {
+                    File.WriteAllText(
+                        Path.Combine(sourceDir, $"file-{file:D3}.txt"),
+                        $"changed-{snapshot}-{file}");
+                }
+
+                ProjectBackupService.SnapshotFolder(session, mapping, timeProvider);
+                timeProvider.Advance(TimeSpan.FromSeconds(20));
+            }
+
+            var manifest = ProjectBackupService.ReadManifest(session);
+            Assert.Contains(manifest.History, generation => generation.Generation == first.Generation);
+
+            ProjectBackupService.RestoreFolder(
+                session,
+                mapping.TargetVaultPrefix,
+                restoreDir,
+                snapshotGeneration: first.Generation);
+            for (var index = 0; index < 20; index++)
+            {
+                Assert.Equal(
+                    $"original-{index}",
+                    File.ReadAllText(Path.Combine(restoreDir, $"file-{index:D3}.txt")));
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Retention_ShouldHoldCleanup_WhenMostFilesChangeAtOnce()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "retention-hold.vault");
+            var sourceDir = Path.Combine(tempRoot, "Source");
+            var restoreDir = Path.Combine(tempRoot, "Restore");
+            Directory.CreateDirectory(sourceDir);
+            for (var index = 0; index < 50; index++)
+            {
+                File.WriteAllText(
+                    Path.Combine(sourceDir, $"file-{index:D3}.txt"),
+                    $"original-{index}");
+            }
+
+            using (VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "RetentionHold",
+                sourceDir,
+                "projects/retention-hold",
+                ProjectBackupMapping.DefaultExclusions,
+                RetentionCount: 3);
+            var timeProvider = new MutableTimeProvider(
+                new DateTimeOffset(2026, 2, 10, 10, 0, 0, TimeSpan.Zero));
+            ProjectBackupService.SaveMapping(session, mapping);
+            var first = ProjectBackupService.SnapshotFolder(session, mapping, timeProvider);
+
+            for (var snapshot = 0; snapshot < 15; snapshot++)
+            {
+                for (var file = 0; file < 50; file++)
+                {
+                    File.WriteAllText(
+                        Path.Combine(sourceDir, $"file-{file:D3}.txt"),
+                        $"changed-{snapshot}-{file}");
+                }
+
+                timeProvider.Advance(TimeSpan.FromMinutes(1));
+                ProjectBackupService.SnapshotFolder(session, mapping, timeProvider);
+            }
+
+            var heldManifest = ProjectBackupService.ReadManifest(session);
+            Assert.Contains(mapping.MappingId, heldManifest.RetentionCleanupHeldMappingIds);
+            Assert.Contains(heldManifest.History, generation => generation.Generation == first.Generation);
+            ProjectBackupService.RestoreFolder(
+                session,
+                mapping.TargetVaultPrefix,
+                restoreDir,
+                snapshotGeneration: first.Generation);
+            Assert.Equal("original-0", File.ReadAllText(Path.Combine(restoreDir, "file-000.txt")));
+
+            ProjectBackupService.ResumeRetention(session, mapping.MappingId, timeProvider);
+            var resumedManifest = ProjectBackupService.ReadManifest(session);
+            Assert.DoesNotContain(mapping.MappingId, resumedManifest.RetentionCleanupHeldMappingIds);
+            Assert.DoesNotContain(resumedManifest.History, generation => generation.Generation == first.Generation);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("../../etc/passwd")]
     [InlineData("projects/../secret.txt")]
@@ -822,6 +959,18 @@ public sealed class ProjectBackupAndAutoSyncTests
         var path = Path.Combine(Path.GetTempPath(), "Atlasum.ProjectBackupTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan duration)
+        {
+            _utcNow = _utcNow.Add(duration);
+        }
     }
 
     private static string RunGit(string workingDirectory, params string[] arguments)

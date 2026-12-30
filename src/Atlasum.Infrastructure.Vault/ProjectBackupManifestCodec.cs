@@ -68,7 +68,8 @@ internal static class ProjectBackupManifestCodec
             {
                 Directories = item.Directories
                     ?? throw new VaultCorruptedException("A project backup generation has no directory index.")
-            }).ToList()
+            }).ToList(),
+            RetentionCleanupHeldMappingIds = document.RetentionCleanupHeldMappingIds?.Distinct().ToList() ?? []
         };
     }
 
@@ -110,7 +111,10 @@ internal static class ProjectBackupManifestCodec
                 CreatedAtUtc = item.CreatedAtUtc,
                 Files = GetIndexes(item.Files),
                 Directories = item.Directories.ToList()
-            }).ToList()
+            }).ToList(),
+            RetentionCleanupHeldMappingIds = manifest.RetentionCleanupHeldMappingIds
+                .Distinct()
+                .ToList()
         };
 
         return JsonSerializer.SerializeToUtf8Bytes(document, s_jsonOptions);
@@ -146,6 +150,7 @@ internal static class ProjectBackupManifestCodec
         public List<int>? Files { get; set; } = [];
         public List<string>? Directories { get; set; } = [];
         public List<SnapshotIndexDocument>? History { get; set; } = [];
+        public List<Guid>? RetentionCleanupHeldMappingIds { get; set; } = [];
     }
 
     private sealed class SnapshotIndexDocument

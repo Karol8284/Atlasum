@@ -500,6 +500,32 @@ public sealed class VaultsPageModel : PageModel
     }
 
     /// <summary>
+    /// Resumes snapshot history cleanup after an explicit user confirmation.
+    /// </summary>
+    public IActionResult OnPostResumeRetention()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            _catalog.ResumeProjectRetention(sessionId, MappingId);
+            Message = "Wznowiono porządkowanie historii.";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
     /// Restores files under a logical prefix or retained generation into a target folder.
     /// </summary>
     public IActionResult OnPostRestoreSnapshot()
