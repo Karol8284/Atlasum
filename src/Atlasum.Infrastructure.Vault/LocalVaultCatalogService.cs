@@ -678,6 +678,18 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
 
     private void RefreshAutoBackupEnginesUnsafe(string sessionId, OpenSession session)
     {
+        if (OperatingSystem.IsAndroid())
+        {
+            foreach (var engine in session.AutoBackupEngines.Values)
+            {
+                engine.PauseForLock();
+                engine.Dispose();
+            }
+
+            session.AutoBackupEngines.Clear();
+            return;
+        }
+
         var manifest = session.Provider.ReadProjectManifest();
         var activeMappingIds = manifest.Mappings
             .Select(item => item.MappingId)

@@ -185,6 +185,14 @@
                     </div>
                     <span class="item-count">@_projectManifest.Mappings.Count</span>
                 </div>
+                @if (OperatingSystem.IsAndroid())
+                {
+                    <p class="drive-safety-note">
+                        Kopia folderów na telefonie jest wyłączona. Aplikacja widzi tylko jednorazową kopię folderu, więc nie zauważyłaby nowych zmian.
+                    </p>
+                }
+                else
+                {
                 <p class="drive-safety-note">
                     Folder źródłowy jest odczytywany wyłącznie read-only. Auto-backup działa tylko jako opt-in,
                     gdy Sejf jest odblokowany i zatrzymuje się natychmiast po zablokowaniu.
@@ -276,6 +284,7 @@
                             </article>
                         }
                     </div>
+                }
                 }
 
                 @if (_projectManifest.History.Count > 0 || _projectManifest.Files.Count > 0)
