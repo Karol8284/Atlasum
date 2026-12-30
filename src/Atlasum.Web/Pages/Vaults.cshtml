@@ -439,6 +439,25 @@
                                                 <div><dt>Ostatni auto-backup</dt><dd>@status.LastSuccessUtc.Value.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</dd></div>
                                             }
                                         </dl>
+                                        @if (status is { State: Atlasum.Infrastructure.Vault.AutoBackupState.Incomplete } incompleteStatus)
+                                        {
+                                            <div class="scan-message status--warning">
+                                                <strong>Kopia niekompletna: pominięto @incompleteStatus.Problems.Count plików</strong>
+                                                @if (incompleteStatus.Problems.Count > 0)
+                                                {
+                                                    <ul>
+                                                        @foreach (var problem in incompleteStatus.Problems.Take(20))
+                                                        {
+                                                            <li>@problem</li>
+                                                        }
+                                                    </ul>
+                                                }
+                                                @if (incompleteStatus.Problems.Count > 20)
+                                                {
+                                                    <p>Pozostało @(incompleteStatus.Problems.Count - 20) kolejnych plików.</p>
+                                                }
+                                            </div>
+                                        }
                                         <div class="action-row">
                                             <form method="post" asp-page-handler="RunSnapshot">
                                                 <input type="hidden" name="MappingId" value="@mapping.MappingId" />

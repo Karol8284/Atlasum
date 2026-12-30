@@ -38,6 +38,57 @@ public sealed class LocalVaultCatalogServiceTests
     }
 
     [Fact]
+    public async Task AutoBackup_ShouldReportIncompleteAndNameFile_WhenFileIsLocked()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using var catalog = new LocalVaultCatalogService(workspace.Path);
+        using (catalog.Create("Documents", Password.AsMemory())) { }
+        catalog.Open(SessionId, "Documents", Password.AsMemory());
+
+        var sourceDir = Path.Combine(workspace.Path, "source");
+        Directory.CreateDirectory(sourceDir);
+        var lockedFilePath = Path.Combine(sourceDir, "important.txt");
+        var triggerFilePath = Path.Combine(sourceDir, "trigger.txt");
+        File.WriteAllText(lockedFilePath, "v1");
+        File.WriteAllText(triggerFilePath, "initial");
+
+        var mapping = new ProjectBackupMapping(
+            Guid.NewGuid(),
+            "Locked folder",
+            sourceDir,
+            "projects/locked-folder",
+            ProjectBackupMapping.DefaultExclusions,
+            AutoBackupEnabled: true,
+            DebounceSeconds: 1);
+        catalog.SaveProjectMapping(SessionId, mapping);
+
+        using var lockedFile = new FileStream(
+            lockedFilePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.None);
+        File.WriteAllText(triggerFilePath, "changed");
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(20);
+        AutoBackupStatus? status = null;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            status = catalog.GetAutoBackupStatuses(SessionId).GetValueOrDefault(mapping.MappingId);
+            if (status?.State.ToString() == "Incomplete" || status?.LastSuccessUtc is not null)
+            {
+                break;
+            }
+
+            await Task.Delay(100);
+        }
+
+        Assert.NotNull(status);
+        Assert.Equal(AutoBackupState.Incomplete, status.State);
+        Assert.Null(status.LastSuccessUtc);
+        Assert.Contains(status.Problems, problem => problem.Contains("important.txt", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Open_multiple_vaults_keeps_all_unlocked_until_individual_or_lock_all()
     {
         using var workspace = new VaultTestWorkspace();

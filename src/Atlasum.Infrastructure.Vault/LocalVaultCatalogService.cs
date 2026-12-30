@@ -712,16 +712,18 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                         if (!_sessions.TryGetValue(sessionId, out var group) ||
                             !group.Vaults.TryGetValue(vaultName, out var activeSession))
                         {
-                            return Task.FromResult(false);
+                            return Task.FromResult(new AutoBackupResult(false, []));
                         }
 
                         if (!Directory.Exists(currentMapping.SourceFolderPath))
                         {
-                            return Task.FromResult(false);
+                            return Task.FromResult(new AutoBackupResult(false, []));
                         }
 
-                        activeSession.Provider.SnapshotProjectFolder(currentMapping);
-                        return Task.FromResult(true);
+                        var report = activeSession.Provider.SnapshotProjectFolder(currentMapping);
+                        return Task.FromResult(new AutoBackupResult(
+                            report.Errors.Count == 0,
+                            report.Errors));
                     }
                 },
                 _timeProvider);

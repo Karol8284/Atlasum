@@ -12,8 +12,14 @@ public enum AutoBackupState
     Watching,
     Debouncing,
     BackingUp,
+    Incomplete,
     OfflineQueued
 }
+
+/// <summary>
+/// Result of one background snapshot attempt.
+/// </summary>
+public sealed record AutoBackupResult(bool Succeeded, IReadOnlyList<string> Problems);
 
 /// <summary>
 /// Immutable status snapshot of one auto-backup worker.
@@ -23,7 +29,8 @@ public sealed record AutoBackupStatus(
     AutoBackupState State,
     int PendingChanges,
     DateTimeOffset? LastSuccessUtc,
-    string? LastMessage);
+    string? LastMessage,
+    IReadOnlyList<string> Problems);
 
 /// <summary>
 /// Opt-in background backup engine combining FileSystemWatcher, polling fallback,
@@ -32,7 +39,7 @@ public sealed record AutoBackupStatus(
 public sealed class AutoBackupEngine : IDisposable
 {
     private readonly ProjectBackupMapping _mapping;
-    private readonly Func<ProjectBackupMapping, CancellationToken, Task<bool>> _executeBackupAsync;
+    private readonly Func<ProjectBackupMapping, CancellationToken, Task<AutoBackupResult>> _executeBackupAsync;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _debounce;
     private readonly TimeSpan _pollingInterval;
@@ -46,12 +53,13 @@ public sealed class AutoBackupEngine : IDisposable
     private int _pendingChanges;
     private DateTimeOffset? _lastSuccessUtc;
     private string? _lastMessage;
+    private IReadOnlyList<string> _problems = [];
     private bool _isRunningBackup;
     private bool _disposed;
 
     public AutoBackupEngine(
         ProjectBackupMapping mapping,
-        Func<ProjectBackupMapping, CancellationToken, Task<bool>> executeBackupAsync,
+        Func<ProjectBackupMapping, CancellationToken, Task<AutoBackupResult>> executeBackupAsync,
         TimeProvider? timeProvider = null,
         TimeSpan? pollingInterval = null)
     {
@@ -72,7 +80,13 @@ public sealed class AutoBackupEngine : IDisposable
         {
             lock (_sync)
             {
-                return new AutoBackupStatus(_mapping.MappingId, _state, _pendingChanges, _lastSuccessUtc, _lastMessage);
+                return new AutoBackupStatus(
+                    _mapping.MappingId,
+                    _state,
+                    _pendingChanges,
+                    _lastSuccessUtc,
+                    _lastMessage,
+                    _problems);
             }
         }
     }
@@ -218,7 +232,7 @@ public sealed class AutoBackupEngine : IDisposable
 
         try
         {
-            var succeeded = await _executeBackupAsync(_mapping, _cts.Token);
+            var result = await _executeBackupAsync(_mapping, _cts.Token);
             lock (_sync)
             {
                 if (_disposed || _state == AutoBackupState.PausedLocked)
@@ -226,17 +240,25 @@ public sealed class AutoBackupEngine : IDisposable
                     return;
                 }
 
-                if (succeeded)
+                _problems = result.Problems;
+                if (result.Problems.Count > 0)
+                {
+                    _state = AutoBackupState.Incomplete;
+                    _lastMessage = $"Kopia niekompletna: pominięto {result.Problems.Count} plików.";
+                }
+                else if (result.Succeeded)
                 {
                     _pendingChanges = 0;
                     _lastSuccessUtc = _timeProvider.GetUtcNow();
                     _state = AutoBackupState.Watching;
                     _lastMessage = "Backup completed.";
+                    _problems = [];
                 }
                 else
                 {
                     _state = AutoBackupState.OfflineQueued;
                     _lastMessage = "Backup queued for retry (offline or transient failure).";
+                    _problems = [];
                 }
             }
         }
@@ -252,6 +274,7 @@ public sealed class AutoBackupEngine : IDisposable
                 {
                     _state = AutoBackupState.OfflineQueued;
                     _lastMessage = exception.Message;
+                    _problems = [];
                 }
             }
         }

@@ -351,7 +351,7 @@ public sealed class ProjectBackupAndAutoSyncTests
                 {
                     Interlocked.Increment(ref backupCalls);
                     tcs.TrySetResult(true);
-                    return Task.FromResult(true);
+                    return Task.FromResult(new AutoBackupResult(true, []));
                 },
                 pollingInterval: TimeSpan.FromMinutes(10));
 
