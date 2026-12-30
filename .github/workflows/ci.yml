@@ -33,6 +33,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Install restic
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y restic
+
       - name: Build Web and Console (Release)
         run: |
           dotnet build src/Atlasum.Web/Atlasum.Web.csproj -c Release
@@ -45,6 +50,8 @@ jobs:
           dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj -c Release
           dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release
           dotnet test tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj -c Release
+          ATLASUM_RESTIC_PATH="$(command -v restic)" \
+            dotnet test tests/Atlasum.Restic.Tests/Atlasum.Restic.Tests.csproj -c Release
 
       - name: Audit project dependencies
         shell: bash
@@ -94,3 +101,35 @@ jobs:
           -f net10.0-windows10.0.19041.0
           -c Release
           -p:AtlasumMauiTargetFrameworks=net10.0-windows10.0.19041.0
+
+  android-maui:
+    name: Android MAUI build and manifest gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install MAUI Android workload
+        run: dotnet workload install maui-android
+
+      - name: Build MAUI Android (Debug)
+        run: >-
+          dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj
+          -f net10.0-android
+          -c Debug
+          -p:AtlasumMauiTargetFrameworks=net10.0-android
+
+      - name: Verify merged Android backup policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest="src/Atlasum.Maui/obj/Debug/net10.0-android/android/AndroidManifest.xml"
+          test -f "$manifest"
+          grep -F 'android:allowBackup="false"' "$manifest"
+          grep -F 'android:dataExtractionRules="@xml/data_extraction_rules"' "$manifest"
