@@ -27,7 +27,7 @@ public sealed class ProjectBackupAndAutoSyncTests
         try
         {
             var vaultPath = Path.Combine(tempRoot, "project.vault");
-            var sourceDir = Path.Combine(tempRoot, "PrivateSpace");
+            var sourceDir = Path.Combine(tempRoot, "SampleProject");
             var restoreLatestDir = Path.Combine(tempRoot, "RestoreLatest");
             var restoreHistoryDir = Path.Combine(tempRoot, "RestoreHistory");
 
@@ -58,9 +58,9 @@ public sealed class ProjectBackupAndAutoSyncTests
             using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
             var mapping = new ProjectBackupMapping(
                 Guid.NewGuid(),
-                "Private Space",
+                "SampleProject",
                 sourceDir,
-                "projekty/private-space",
+                "projekty/sample-project",
                 ProjectBackupMapping.DefaultExclusions,
                 RetentionCount: 5);
 
@@ -113,6 +113,18 @@ public sealed class ProjectBackupAndAutoSyncTests
             Assert.Equal(3, historyRestore.RestoredCount);
             Assert.Empty(historyRestore.Errors);
             Assert.Equal("critical note v1", File.ReadAllText(Path.Combine(restoreHistoryDir, "do-usuniecia.txt")));
+
+            // Single-file verified export + delete (history remains intact)
+            var currentFiles = ProjectBackupService.ReadManifest(session).Files;
+            var noteRecord = Assert.Single(currentFiles, f => f.LogicalPath.EndsWith("plan-nauki.md", StringComparison.Ordinal));
+            var singleExportDir = Path.Combine(tempRoot, "SingleExport");
+            var exportedPath = ProjectBackupService.ExportProjectFile(session, noteRecord.Id, singleExportDir);
+            Assert.Equal("# Plan v2\nZmieniona treść", File.ReadAllText(exportedPath));
+
+            ProjectBackupService.DeleteProjectFile(session, noteRecord.Id);
+            Assert.DoesNotContain(
+                ProjectBackupService.ReadManifest(session).Files,
+                f => f.Id == noteRecord.Id);
         }
         finally
         {

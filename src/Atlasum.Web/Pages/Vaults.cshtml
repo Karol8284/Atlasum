@@ -40,10 +40,10 @@
                     <h1>Sejfy</h1>
                     <p class="page-subtitle">Twórz niezależne, zaszyfrowane przestrzenie lokalne i zarządzaj ich cyklem życia.</p>
                 </div>
-                @if (Model.OpenSession is not null)
+                @if (Model.OpenSessions.Count > 0)
                 {
                     <form method="post" asp-page-handler="Lock">
-                        <button class="report-button" type="submit">Zablokuj @Model.OpenSession.Name</button>
+                        <button class="report-button" type="submit">Zablokuj wszystkie (@Model.OpenSessions.Count)</button>
                     </form>
                 }
             </section>
@@ -111,6 +111,7 @@
                         @foreach (var vault in Model.Vaults)
                         {
                             var isOpenInSession = Model.IsOpenInSession(vault.Name);
+                            var isActiveView = Model.IsActiveView(vault.Name);
                             <article class="vault-card">
                                 <div class="vault-card__heading">
                                     <div>
@@ -118,7 +119,7 @@
                                         <h3>@vault.Name</h3>
                                     </div>
                                     <span class="status @(vault.Verification.IsValid ? "status--ready" : "status--warning")">
-                                        @(isOpenInSession ? "OTWARTY" : vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
+                                        @(isActiveView ? "AKTYWNY" : isOpenInSession ? "OTWARTY" : vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
                                     </span>
                                 </div>
                                 <dl class="profile-details">
@@ -137,8 +138,19 @@
                                 @if (isOpenInSession)
                                 {
                                     <div class="action-row">
-                                        <a class="report-button" href="#open-vault-session">Przejdź do sesji</a>
-                                        <form method="post" asp-page-handler="Lock">
+                                        @if (isActiveView)
+                                        {
+                                            <a class="report-button" href="#open-vault-session">Przejdź do sesji</a>
+                                        }
+                                        else
+                                        {
+                                            <form method="post" asp-page-handler="Select">
+                                                <input type="hidden" name="VaultName" value="@vault.Name" />
+                                                <button class="refresh-button" type="submit">Pokaż widok</button>
+                                            </form>
+                                        }
+                                        <form method="post" asp-page-handler="LockSingle">
+                                            <input type="hidden" name="VaultName" value="@vault.Name" />
                                             <button class="report-button" type="submit">Zablokuj</button>
                                         </form>
                                     </div>
@@ -202,8 +214,9 @@
                         <form method="post" asp-page-handler="Backup">
                             <button class="report-button" type="submit">Utwórz lokalny backup</button>
                         </form>
-                        <form method="post" asp-page-handler="Lock">
-                            <button class="report-button" type="submit">Zablokuj teraz</button>
+                        <form method="post" asp-page-handler="LockSingle">
+                            <input type="hidden" name="VaultName" value="@Model.OpenSession.Name" />
+                            <button class="report-button" type="submit">Zablokuj ten sejf</button>
                         </form>
                     </div>
                     @if (Model.OpenSession.Media.Count == 0)
@@ -359,8 +372,8 @@
                     <section id="project-backup-section" class="vault-project-backup" aria-labelledby="project-backup-title">
                         <div class="section-heading">
                             <div>
-                                <p class="eyebrow">V7–V8 · BACKUP PROJEKTÓW I AUTO-SYNC</p>
-                                <h3 id="project-backup-title">Powiązane foldery (np. Private Space)</h3>
+                                <p class="eyebrow">BACKUP PROJEKTÓW I AUTO-SYNC</p>
+                                <h3 id="project-backup-title">Powiązane foldery</h3>
                             </div>
                             <span class="item-count">@Model.ProjectManifest.Mappings.Count</span>
                         </div>
@@ -372,15 +385,15 @@
                         <form method="post" asp-page-handler="SaveMapping" class="vault-form">
                             <div class="vault-form-field">
                                 <label for="mapping-name">Nazwa mapowania</label>
-                                <input id="mapping-name" name="MappingName" required maxlength="80" placeholder="np. Private Space" />
+                                <input id="mapping-name" name="MappingName" required maxlength="80" placeholder="np. Dokumenty" />
                             </div>
                             <div class="vault-form-field">
                                 <label for="mapping-source">Folder źródłowy (read-only)</label>
-                                <input id="mapping-source" name="SourceFolderPath" required placeholder="/host-archive/Private Space" />
+                                <input id="mapping-source" name="SourceFolderPath" required placeholder="/host-archive/Dokumenty" />
                             </div>
                             <div class="vault-form-field">
                                 <label for="mapping-prefix">Podfolder w Sejfie</label>
-                                <input id="mapping-prefix" name="TargetVaultPrefix" required placeholder="projekty/private-space" />
+                                <input id="mapping-prefix" name="TargetVaultPrefix" required placeholder="projekty/dokumenty" />
                             </div>
                             <div class="vault-form-field">
                                 <label for="mapping-exclusions">Wykluczenia (rozdzielone przecinkami)</label>
@@ -470,21 +483,87 @@
 
                         @if (Model.ProjectManifest.Files.Count > 0)
                         {
-                            <h4>Zindeksowane pliki projektów (@Model.ProjectManifest.Files.Count)</h4>
-                            <table>
-                                <thead><tr><th>Ścieżka logiczna</th><th>Rozmiar</th><th>SHA-256</th><th>Gen</th></tr></thead>
-                                <tbody>
-                                    @foreach (var file in Model.ProjectManifest.Files.OrderBy(item => item.LogicalPath, StringComparer.OrdinalIgnoreCase))
+                            var currentPrefix = Model.ProjectFolder?.Trim().Trim('/') ?? string.Empty;
+                            var visibleProjectFiles = Model.GetVisibleProjectFiles();
+                            var childFolders = Model.GetProjectChildFolders();
+
+                            <h4>Eksplorator plików w sejfie (@Model.ProjectManifest.Files.Count)</h4>
+                            <form method="get" class="vault-inline-form">
+                                <label>
+                                    Szukaj po nazwie lub ścieżce
+                                    <input name="ProjectSearch" value="@Model.ProjectSearch" placeholder="np. faktura, .pdf, .jpg" />
+                                </label>
+                                <button class="report-button" type="submit">Szukaj</button>
+                            </form>
+
+                            @if (string.IsNullOrWhiteSpace(Model.ProjectSearch))
+                            {
+                                <div class="vault-media-filters" role="navigation" aria-label="Foldery w sejfie">
+                                    <a class="vault-filter-pill @(string.IsNullOrEmpty(currentPrefix) ? "vault-filter-pill--active" : string.Empty)"
+                                       href="/vaults#project-backup-section">
+                                        Sejf (root)
+                                    </a>
+                                    @if (!string.IsNullOrEmpty(currentPrefix))
                                     {
-                                        <tr>
-                                            <td><code>@file.LogicalPath</code></td>
-                                            <td>@Model.FormatBytes(file.Length)</td>
-                                            <td><code>@file.ContentHash[..12]…</code></td>
-                                            <td><code>#@file.Generation</code></td>
-                                        </tr>
+                                        var segments = currentPrefix.Split('/');
+                                        var built = string.Empty;
+                                        foreach (var segment in segments)
+                                        {
+                                            built = string.IsNullOrEmpty(built) ? segment : $"{built}/{segment}";
+                                            <a class="vault-filter-pill @(string.Equals(built, currentPrefix, StringComparison.OrdinalIgnoreCase) ? "vault-filter-pill--active" : string.Empty)"
+                                               href="/vaults?ProjectFolder=@Uri.EscapeDataString(built)#project-backup-section">
+                                                / @segment
+                                            </a>
+                                        }
                                     }
-                                </tbody>
-                            </table>
+                                </div>
+
+                                @if (childFolders.Count > 0)
+                                {
+                                    <div class="vault-media-filters" aria-label="Podfoldery">
+                                        @foreach (var folder in childFolders)
+                                        {
+                                            <a class="report-button" href="/vaults?ProjectFolder=@Uri.EscapeDataString(folder.Prefix)#project-backup-section">
+                                                📁 @folder.Name (@folder.FileCount)
+                                            </a>
+                                        }
+                                    </div>
+                                }
+                            }
+
+                            @if (visibleProjectFiles.Count == 0)
+                            {
+                                <p class="empty-copy">Brak plików bezpośrednio w tym folderze. Wejdź do podfolderu powyżej lub użyj wyszukiwania.</p>
+                            }
+                            else
+                            {
+                                <table>
+                                    <thead><tr><th>Plik</th><th>Rozmiar</th><th>SHA-256</th><th>Akcje</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var file in visibleProjectFiles)
+                                        {
+                                            var displayName = string.IsNullOrWhiteSpace(Model.ProjectSearch)
+                                                ? file.LogicalPath.Split('/').Last()
+                                                : file.LogicalPath;
+                                            <tr>
+                                                <td><code>@displayName</code></td>
+                                                <td>@Model.FormatBytes(file.Length)</td>
+                                                <td><code>@file.ContentHash[..12]…</code></td>
+                                                <td>
+                                                    <div class="action-row">
+                                                        <a class="report-button" href="/vault/project-files/@file.Id.ToString("D")" target="_blank" rel="noopener noreferrer">Podgląd</a>
+                                                        <a class="report-button" href="/vault/project-files/@file.Id.ToString("D")?download=true">Pobierz</a>
+                                                        <form method="post" asp-page-handler="DeleteProjectFile">
+                                                            <input type="hidden" name="ProjectFileId" value="@file.Id" />
+                                                            <button class="report-button" type="submit">Usuń</button>
+                                                        </form>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            }
                         }
                     </section>
                 </section>

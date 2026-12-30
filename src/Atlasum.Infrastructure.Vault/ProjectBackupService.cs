@@ -370,6 +370,103 @@ public static class ProjectBackupService
     }
 
     /// <summary>
+    /// Reads and cryptographically verifies one project file from the active Vault index.
+    /// Caller owns the returned byte array and should zero it after use.
+    /// </summary>
+    public static (ProjectFileRecord Record, byte[] Content) ReadProjectFile(
+        VaultSession session,
+        Guid fileId)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var manifest = ReadManifest(session);
+        var record = manifest.Files.FirstOrDefault(item => item.Id == fileId)
+            ?? throw new KeyNotFoundException($"Project file '{fileId}' was not found in the active Vault.");
+
+        var content = session.Read(record.OpaquePath);
+        try
+        {
+            var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));
+            if (!string.Equals(actualHash, record.ContentHash, StringComparison.OrdinalIgnoreCase) ||
+                content.LongLength != record.Length)
+            {
+                throw new VaultCorruptedException(
+                    $"SHA-256 or length verification failed for '{record.LogicalPath}'.");
+            }
+
+            return (record, content);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(content);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Exports one verified project file outside the Vault into a destination directory.
+    /// </summary>
+    public static string ExportProjectFile(
+        VaultSession session,
+        Guid fileId,
+        string destinationDirectory,
+        bool overwrite = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(destinationDirectory);
+
+        var (record, content) = ReadProjectFile(session, fileId);
+        try
+        {
+            var fileName = record.LogicalPath.Split('/').Last();
+            var destinationPath = LogicalPathValidator.ResolveSafeDestination(destinationDirectory, fileName);
+            if (File.Exists(destinationPath) && !overwrite)
+            {
+                throw new IOException($"Destination file already exists: '{destinationPath}'.");
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            File.WriteAllBytes(destinationPath, content);
+            File.SetLastWriteTimeUtc(destinationPath, record.LastWriteTimeUtc.UtcDateTime);
+            return destinationPath;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(content);
+        }
+    }
+
+    /// <summary>
+    /// Removes one file from the current Vault index while preserving retained snapshot history.
+    /// </summary>
+    public static ulong DeleteProjectFile(VaultSession session, Guid fileId)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var manifest = ReadManifest(session);
+        var removedCount = manifest.Files.RemoveAll(item => item.Id == fileId);
+        if (removedCount == 0)
+        {
+            throw new KeyNotFoundException($"Project file '{fileId}' was not found in the active Vault.");
+        }
+
+        var referencedOpaquePaths = manifest.Files
+            .Select(file => file.OpaquePath)
+            .Concat(manifest.History.SelectMany(generation => generation.Files.Select(file => file.OpaquePath)))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var removals = session.ListEntries()
+            .Select(entry => entry.Name)
+            .Where(name => name.StartsWith("proj-", StringComparison.Ordinal) && !referencedOpaquePaths.Contains(name))
+            .ToArray();
+
+        return session.CommitBatch(
+            new Dictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                [ProjectBackupManifest.EntryName] = SerializeManifest(manifest)
+            },
+            removals);
+    }
+
+    /// <summary>
     /// Uploads an encrypted Vault file package to a cloud blob store with conflict detection.
     /// </summary>
     public static async Task<ProjectSyncResult> PushVaultToCloudAsync(

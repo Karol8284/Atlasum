@@ -264,6 +264,60 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
     }
 
+    /// <summary>
+    /// Opens a verified zeroing read-only stream for one project file in the active Vault.
+    /// </summary>
+    internal (ProjectFileRecord Record, Stream Stream) OpenProjectFileRead(Guid fileId)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            var (record, content) = ProjectBackupService.ReadProjectFile(_session, fileId);
+            var stream = new ZeroingReadOnlyStream(content);
+            _streams.Add(stream);
+            return (record, stream);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Exports one verified project file outside the Vault.
+    /// </summary>
+    internal string ExportProjectFile(Guid fileId, string destinationDirectory, bool overwrite)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.ExportProjectFile(_session, fileId, destinationDirectory, overwrite);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
+    /// <summary>
+    /// Deletes one file from the current Vault index while preserving retained snapshot history.
+    /// </summary>
+    internal ulong DeleteProjectFile(Guid fileId)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            return ProjectBackupService.DeleteProjectFile(_session, fileId);
+        }
+        finally
+        {
+            _operation.Release();
+        }
+    }
+
     /// <inheritdoc />
     public void Lock()
     {

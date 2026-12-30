@@ -188,6 +188,70 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
         return Results.Empty;
     }
 });
+app.MapGet("/vault/project-files/{fileId:guid}", async (
+    Guid fileId,
+    bool? download,
+    HttpContext context,
+    LocalVaultCatalogService catalog,
+    CancellationToken cancellationToken) =>
+{
+    const string browserSessionCookie = "AtlasumVaultBrowserSession";
+    context.Response.Headers.CacheControl = "no-store";
+    context.Response.Headers.Pragma = "no-cache";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+
+    var sessionId = context.Request.Cookies[browserSessionCookie];
+    if (string.IsNullOrWhiteSpace(sessionId))
+    {
+        return Results.StatusCode(StatusCodes.Status423Locked);
+    }
+
+    ProjectFileRecord record;
+    Stream stream;
+    try
+    {
+        (record, stream) = catalog.OpenProjectFileRead(sessionId, fileId);
+    }
+    catch (InvalidOperationException)
+    {
+        return Results.StatusCode(StatusCodes.Status423Locked);
+    }
+    catch (KeyNotFoundException)
+    {
+        return Results.NotFound();
+    }
+    catch (VaultException)
+    {
+        return Results.StatusCode(StatusCodes.Status409Conflict);
+    }
+
+    await using (stream)
+    {
+        var ext = Path.GetExtension(record.LogicalPath).ToLowerInvariant();
+        var (mimeType, allowInline) = ext switch
+        {
+            ".jpg" or ".jpeg" => ("image/jpeg", true),
+            ".png" => ("image/png", true),
+            ".webp" => ("image/webp", true),
+            ".pdf" => ("application/pdf", true),
+            ".txt" or ".md" or ".json" or ".csv" or ".log" or ".yml" or ".yaml" => ("text/plain; charset=utf-8", true),
+            _ => ("application/octet-stream", false)
+        };
+
+        var safeFileName = Path.GetFileName(record.LogicalPath).Replace("\"", string.Empty);
+        var forceDownload = download == true || !allowInline;
+        context.Response.Headers.ContentDisposition = forceDownload
+            ? $"attachment; filename=\"{safeFileName}\""
+            : "inline";
+        context.Response.ContentType = mimeType;
+        context.Response.ContentLength = record.Length;
+        context.Response.StatusCode = StatusCodes.Status200OK;
+
+        await stream.CopyToAsync(context.Response.Body, cancellationToken);
+        return Results.Empty;
+    }
+});
 app.MapGet("/drive/connect", (GoogleDriveWorkspaceService drive, HttpContext context) =>
 {
     context.Response.Headers.CacheControl = "no-store";

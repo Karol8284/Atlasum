@@ -7,7 +7,8 @@ using Atlasum.Vault;
 namespace Atlasum.Infrastructure.Vault;
 
 /// <summary>
-/// Manages local Vault files and browser-owned preview sessions for a Web host.
+/// Manages local Vault files and browser-owned preview sessions for a Web or MAUI host.
+/// Supports multiple simultaneously unlocked Vaults per browser session.
 /// </summary>
 public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
 {
@@ -17,12 +18,12 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     private readonly string _backupDirectory;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _sessionLifetime;
-    private readonly ConcurrentDictionary<string, OpenSession> _sessions = new();
+    private readonly ConcurrentDictionary<string, BrowserSessionGroup> _sessions = new();
     private readonly Timer _cleanupTimer;
     private readonly object _sync = new();
 
     /// <summary>
-    /// Creates the local Vault catalog owned by one Web host process.
+    /// Creates the local Vault catalog owned by one host process.
     /// </summary>
     public LocalVaultCatalogService(
         string? vaultDirectory = null,
@@ -71,7 +72,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Opens one Vault for a browser-owned session ID and invalidates any prior session.
+    /// Opens one Vault for a browser-owned session ID without locking other unlocked Vaults in the same session.
     /// </summary>
     public LocalVaultOpenResult Open(
         string sessionId,
@@ -81,57 +82,95 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         lock (_sync)
         {
             ValidateSessionId(sessionId);
+            CleanupExpiredSessionsUnsafe();
             var path = ResolveVaultPath(name);
-            LockUnsafe(sessionId);
+            var vaultKey = Path.GetFileNameWithoutExtension(path);
+
+            var group = _sessions.GetOrAdd(sessionId, _ => new BrowserSessionGroup());
+            LockSingleVaultUnsafe(group, vaultKey);
+
             var provider = LocalVaultPreviewProvider.Open(path, password);
             var now = _timeProvider.GetUtcNow();
             var session = new OpenSession(
                 path,
-                name,
+                vaultKey,
                 provider,
                 now,
                 now);
-            if (!_sessions.TryAdd(sessionId, session))
-            {
-                provider.Dispose();
-                throw new InvalidOperationException("A Vault session is already active for this browser.");
-            }
+            group.Vaults[vaultKey] = session;
+            group.ActiveVaultName = vaultKey;
 
             RefreshAutoBackupEnginesUnsafe(sessionId, session);
-            return new LocalVaultOpenResult(
-                name,
-                session.OpenedAtUtc,
-                session.LastUsedAtUtc,
-                provider.List(),
-                provider.ListMedia());
+            return ToOpenResult(session);
         }
     }
 
     /// <summary>
-    /// Gets one browser-owned open session or null after cleanup.
+    /// Selects an already unlocked Vault as the active view for this browser session.
+    /// </summary>
+    public LocalVaultOpenResult SelectActiveVault(string sessionId, string name)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var group) ||
+                !group.Vaults.TryGetValue(name, out var session))
+            {
+                throw new InvalidOperationException($"Vault '{name}' is not currently unlocked in this session.");
+            }
+
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            group.ActiveVaultName = session.Name;
+            return ToOpenResult(session);
+        }
+    }
+
+    /// <summary>
+    /// Gets the currently active unlocked Vault for this browser session, or null if none are open.
     /// </summary>
     public LocalVaultOpenResult? GetOpenSession(string sessionId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
+            var session = GetActiveSessionUnsafe(sessionId);
+            if (session is null)
             {
                 return null;
             }
 
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
-            return new LocalVaultOpenResult(
-                session.Name,
-                session.OpenedAtUtc,
-                session.LastUsedAtUtc,
-                session.Provider.List(),
-                session.Provider.ListMedia());
+            return ToOpenResult(session);
         }
     }
 
     /// <summary>
-    /// Imports one explicitly selected media stream into the active browser-owned Vault.
+    /// Lists all currently unlocked Vaults for this browser session.
+    /// </summary>
+    public IReadOnlyList<LocalVaultOpenResult> GetOpenSessions(string sessionId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
+            {
+                return [];
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            return group.Vaults.Values
+                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(item =>
+                {
+                    item.LastUsedAtUtc = now;
+                    return ToOpenResult(item);
+                })
+                .ToArray();
+        }
+    }
+
+    /// <summary>
+    /// Imports one explicitly selected media stream into the active unlocked Vault.
     /// </summary>
     public async Task<MediaObject> ImportMediaAsync(
         string sessionId,
@@ -141,16 +180,15 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         ArgumentNullException.ThrowIfNull(source);
         LocalVaultPreviewProvider provider;
+        string activeName;
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before importing media.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before importing media.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             provider = session.Provider;
+            activeName = session.Name;
         }
 
         var media = await provider.ImportMediaAsync(
@@ -159,7 +197,8 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
             cancellationToken);
         lock (_sync)
         {
-            if (_sessions.TryGetValue(sessionId, out var active))
+            if (_sessions.TryGetValue(sessionId, out var group) &&
+                group.Vaults.TryGetValue(activeName, out var active))
             {
                 active.LastUsedAtUtc = _timeProvider.GetUtcNow();
             }
@@ -169,7 +208,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Opens a verified, bounded media slice for the active browser-owned Vault.
+    /// Opens a verified, bounded media slice from the active or any unlocked Vault in this session.
     /// </summary>
     public Stream OpenMediaRead(
         string sessionId,
@@ -180,40 +219,74 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
+            if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
             {
                 throw new InvalidOperationException("Open a Vault before reading media.");
             }
 
-            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
-            return session.Provider.OpenMediaRead(mediaObjectId, offset, length);
+            var now = _timeProvider.GetUtcNow();
+            if (group.ActiveVaultName is not null &&
+                group.Vaults.TryGetValue(group.ActiveVaultName, out var active) &&
+                active.Provider.ListMedia().Any(item => item.Id == mediaObjectId))
+            {
+                active.LastUsedAtUtc = now;
+                return active.Provider.OpenMediaRead(mediaObjectId, offset, length);
+            }
+
+            foreach (var session in group.Vaults.Values)
+            {
+                if (session.Provider.ListMedia().Any(item => item.Id == mediaObjectId))
+                {
+                    session.LastUsedAtUtc = now;
+                    return session.Provider.OpenMediaRead(mediaObjectId, offset, length);
+                }
+            }
+
+            throw new KeyNotFoundException("The media object does not exist in any unlocked Vault.");
         }
     }
 
     /// <summary>
-    /// Locks and removes one browser-owned session.
+    /// Locks ALL unlocked Vaults for this browser session.
     /// </summary>
     public void Lock(string sessionId)
     {
         lock (_sync)
         {
-            LockUnsafe(sessionId);
+            LockAllForSessionUnsafe(sessionId);
         }
     }
 
     /// <summary>
-    /// Creates an encrypted backup in the process-owned backup directory.
+    /// Locks one specific unlocked Vault while keeping other unlocked Vaults in this session open.
+    /// </summary>
+    public void LockVault(string sessionId, string name)
+    {
+        lock (_sync)
+        {
+            if (!_sessions.TryGetValue(sessionId, out var group))
+            {
+                return;
+            }
+
+            LockSingleVaultUnsafe(group, name);
+            if (group.Vaults.Count == 0)
+            {
+                _sessions.TryRemove(sessionId, out _);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Creates an encrypted backup of the active Vault in the process-owned backup directory.
     /// </summary>
     public string Backup(string sessionId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before creating a backup.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before creating a backup.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             var fileName = $"{session.Name}-{_timeProvider.GetUtcNow():yyyyMMdd-HHmmss-fffffff}.vault.backup";
             var backupPath = Path.Combine(_backupDirectory, fileName);
@@ -222,36 +295,30 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Reads the encrypted project backup manifest for the active session.
+    /// Reads the encrypted project backup manifest for the active Vault.
     /// </summary>
     public ProjectBackupManifest GetProjectManifest(string sessionId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before reading project backups.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before reading project backups.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             return session.Provider.ReadProjectManifest();
         }
     }
 
     /// <summary>
-    /// Saves or updates a folder mapping and synchronizes its opt-in auto-backup worker.
+    /// Saves or updates a folder mapping in the active Vault and synchronizes its opt-in auto-backup worker.
     /// </summary>
     public ulong SaveProjectMapping(string sessionId, ProjectBackupMapping mapping)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before saving a folder mapping.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before saving a folder mapping.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             var generation = session.Provider.SaveProjectMapping(mapping);
             RefreshAutoBackupEnginesUnsafe(sessionId, session);
@@ -260,18 +327,15 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Removes a folder mapping and stops its auto-backup worker while preserving history.
+    /// Removes a folder mapping from the active Vault and stops its auto-backup worker while preserving history.
     /// </summary>
     public ulong RemoveProjectMapping(string sessionId, Guid mappingId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before removing a folder mapping.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before removing a folder mapping.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             var generation = session.Provider.RemoveProjectMapping(mappingId);
             RefreshAutoBackupEnginesUnsafe(sessionId, session);
@@ -280,18 +344,15 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Runs an immediate read-only incremental snapshot for the selected mapping.
+    /// Runs an immediate read-only incremental snapshot for the selected mapping in the active Vault.
     /// </summary>
     public ProjectSnapshotReport RunProjectSnapshot(string sessionId, Guid mappingId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before running a snapshot.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before running a snapshot.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             var manifest = session.Provider.ReadProjectManifest();
             var mapping = manifest.Mappings.FirstOrDefault(item => item.MappingId == mappingId)
@@ -313,11 +374,8 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
-            {
-                throw new InvalidOperationException("Open a Vault before restoring a snapshot.");
-            }
-
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before restoring a snapshot.");
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             return session.Provider.RestoreProjectFolder(
                 targetVaultPrefix,
@@ -328,14 +386,84 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     }
 
     /// <summary>
-    /// Gets live auto-backup engine statuses for all configured mappings in the active session.
+    /// Opens a verified zeroing stream for one project file from the active or any unlocked Vault in this session.
+    /// </summary>
+    public (ProjectFileRecord Record, Stream Stream) OpenProjectFileRead(string sessionId, Guid fileId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
+            {
+                throw new InvalidOperationException("Open a Vault before reading project files.");
+            }
+
+            var now = _timeProvider.GetUtcNow();
+            if (group.ActiveVaultName is not null &&
+                group.Vaults.TryGetValue(group.ActiveVaultName, out var active) &&
+                active.Provider.ReadProjectManifest().Files.Any(item => item.Id == fileId))
+            {
+                active.LastUsedAtUtc = now;
+                return active.Provider.OpenProjectFileRead(fileId);
+            }
+
+            foreach (var session in group.Vaults.Values)
+            {
+                if (session.Provider.ReadProjectManifest().Files.Any(item => item.Id == fileId))
+                {
+                    session.LastUsedAtUtc = now;
+                    return session.Provider.OpenProjectFileRead(fileId);
+                }
+            }
+
+            throw new KeyNotFoundException($"Project file '{fileId}' was not found in any unlocked Vault.");
+        }
+    }
+
+    /// <summary>
+    /// Exports one verified project file from the active Vault into a destination directory.
+    /// </summary>
+    public string ExportProjectFile(
+        string sessionId,
+        Guid fileId,
+        string destinationDirectory,
+        bool overwrite = false)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before exporting a file.");
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.ExportProjectFile(fileId, destinationDirectory, overwrite);
+        }
+    }
+
+    /// <summary>
+    /// Removes one file from the active Vault index while keeping retained snapshot history intact.
+    /// </summary>
+    public ulong DeleteProjectFile(string sessionId, Guid fileId)
+    {
+        lock (_sync)
+        {
+            CleanupExpiredSessionsUnsafe();
+            var session = GetActiveSessionUnsafe(sessionId)
+                ?? throw new InvalidOperationException("Open a Vault before deleting a file.");
+            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+            return session.Provider.DeleteProjectFile(fileId);
+        }
+    }
+
+    /// <summary>
+    /// Gets live auto-backup engine statuses for all configured mappings in the active Vault.
     /// </summary>
     public IReadOnlyDictionary<Guid, AutoBackupStatus> GetAutoBackupStatuses(string sessionId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            if (!_sessions.TryGetValue(sessionId, out var session))
+            var session = GetActiveSessionUnsafe(sessionId);
+            if (session is null)
             {
                 return new Dictionary<Guid, AutoBackupStatus>();
             }
@@ -403,6 +531,34 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         return Path.Combine(root, "Atlasum", "Vaults");
     }
 
+    private OpenSession? GetActiveSessionUnsafe(string sessionId)
+    {
+        if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
+        {
+            return null;
+        }
+
+        if (group.ActiveVaultName is not null &&
+            group.Vaults.TryGetValue(group.ActiveVaultName, out var active))
+        {
+            return active;
+        }
+
+        var fallback = group.Vaults.Values
+            .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .First();
+        group.ActiveVaultName = fallback.Name;
+        return fallback;
+    }
+
+    private static LocalVaultOpenResult ToOpenResult(OpenSession session) =>
+        new(
+            session.Name,
+            session.OpenedAtUtc,
+            session.LastUsedAtUtc,
+            session.Provider.List(),
+            session.Provider.ListMedia());
+
     private string ResolveVaultPath(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -438,24 +594,39 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     private void CleanupExpiredSessionsUnsafe()
     {
         var cutoff = _timeProvider.GetUtcNow() - _sessionLifetime;
-        foreach (var entry in _sessions)
+        foreach (var (sessionId, group) in _sessions.ToArray())
         {
-            if (entry.Value.LastUsedAtUtc <= cutoff)
+            foreach (var (vaultName, session) in group.Vaults.ToArray())
             {
-                LockUnsafe(entry.Key);
+                if (session.LastUsedAtUtc <= cutoff)
+                {
+                    LockSingleVaultUnsafe(group, vaultName);
+                }
+            }
+
+            if (group.Vaults.Count == 0)
+            {
+                _sessions.TryRemove(sessionId, out _);
             }
         }
     }
 
     private void LockSessionsForPathUnsafe(string path)
     {
-        foreach (var entry in _sessions.Where(
-                     entry => string.Equals(
-                         entry.Value.Path,
-                         path,
-                         StringComparison.OrdinalIgnoreCase)))
+        foreach (var (sessionId, group) in _sessions.ToArray())
         {
-            LockUnsafe(entry.Key);
+            foreach (var (vaultName, session) in group.Vaults.ToArray())
+            {
+                if (string.Equals(session.Path, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    LockSingleVaultUnsafe(group, vaultName);
+                }
+            }
+
+            if (group.Vaults.Count == 0)
+            {
+                _sessions.TryRemove(sessionId, out _);
+            }
         }
     }
 
@@ -463,23 +634,46 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         foreach (var sessionId in _sessions.Keys.ToArray())
         {
-            LockUnsafe(sessionId);
+            LockAllForSessionUnsafe(sessionId);
         }
     }
 
-    private void LockUnsafe(string sessionId)
+    private void LockAllForSessionUnsafe(string sessionId)
     {
-        if (_sessions.TryRemove(sessionId, out var session))
+        if (_sessions.TryRemove(sessionId, out var group))
         {
-            foreach (var engine in session.AutoBackupEngines.Values)
+            foreach (var vaultName in group.Vaults.Keys.ToArray())
             {
-                engine.PauseForLock();
-                engine.Dispose();
+                LockSingleVaultUnsafe(group, vaultName);
             }
-
-            session.AutoBackupEngines.Clear();
-            session.Provider.Dispose();
         }
+    }
+
+    private static void LockSingleVaultUnsafe(BrowserSessionGroup group, string vaultName)
+    {
+        if (group.Vaults.Remove(vaultName, out var session))
+        {
+            DisposeOpenSession(session);
+        }
+
+        if (string.Equals(group.ActiveVaultName, vaultName, StringComparison.OrdinalIgnoreCase))
+        {
+            group.ActiveVaultName = group.Vaults.Keys
+                .OrderBy(key => key, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+        }
+    }
+
+    private static void DisposeOpenSession(OpenSession session)
+    {
+        foreach (var engine in session.AutoBackupEngines.Values)
+        {
+            engine.PauseForLock();
+            engine.Dispose();
+        }
+
+        session.AutoBackupEngines.Clear();
+        session.Provider.Dispose();
     }
 
     private void RefreshAutoBackupEnginesUnsafe(string sessionId, OpenSession session)
@@ -508,13 +702,15 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 session.AutoBackupEngines.Remove(mapping.MappingId);
             }
 
+            var vaultName = session.Name;
             var engine = new AutoBackupEngine(
                 mapping,
                 (currentMapping, _) =>
                 {
                     lock (_sync)
                     {
-                        if (!_sessions.TryGetValue(sessionId, out var activeSession))
+                        if (!_sessions.TryGetValue(sessionId, out var group) ||
+                            !group.Vaults.TryGetValue(vaultName, out var activeSession))
                         {
                             return Task.FromResult(false);
                         }
@@ -570,6 +766,12 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                     AccessControlType.Allow));
             directoryInfo.SetAccessControl(security);
         }
+    }
+
+    private sealed class BrowserSessionGroup
+    {
+        public Dictionary<string, OpenSession> Vaults { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? ActiveVaultName { get; set; }
     }
 
     private sealed class OpenSession(
