@@ -114,18 +114,26 @@ public static class ProjectBackupService
         var upserts = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         var nextFilesForPrefix = new List<ProjectFileRecord>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var recordedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var errors = new List<string>();
         var added = 0;
         var updated = 0;
         var unchanged = 0;
         var excluded = 0;
+        var retained = 0;
         var nextGeneration = checked(session.CurrentGeneration + 1);
 
         var rootWithSep = sourceRoot.EndsWith(Path.DirectorySeparatorChar)
             ? sourceRoot
             : sourceRoot + Path.DirectorySeparatorChar;
 
-        foreach (var filePath in EnumerateFilesSafely(sourceRoot, mapping.ExclusionPatterns, ref excluded, errors))
+        var filePaths = EnumerateFilesSafely(
+            sourceRoot,
+            mapping.ExclusionPatterns,
+            ref excluded,
+            errors,
+            out var unreadableDirectories);
+        foreach (var filePath in filePaths)
         {
             if (!filePath.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase))
             {
@@ -144,25 +152,25 @@ public static class ProjectBackupService
                 continue;
             }
 
-            seenPaths.Add(logicalPath);
             FileInfo info;
             try
             {
                 info = new FileInfo(filePath);
-                if (!info.Exists)
-                {
-                    continue;
-                }
-
                 if (info.Length > mapping.MaxFileSizeBytes)
                 {
                     errors.Add($"{relativePath}: exceeds {mapping.MaxFileSizeBytes} bytes limit.");
+                    RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                     continue;
                 }
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 errors.Add($"{relativePath}: {exception.Message}");
+                RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                 continue;
             }
 
@@ -173,12 +181,18 @@ public static class ProjectBackupService
                 content = File.ReadAllBytes(filePath);
                 hash = Convert.ToHexStringLower(SHA256.HashData(content));
             }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                continue;
+            }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 errors.Add($"{relativePath}: {exception.Message}");
+                RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                 continue;
             }
 
+            seenPaths.Add(logicalPath);
             if (existingForPrefix.TryGetValue(logicalPath, out var previous) &&
                 string.Equals(previous.ContentHash, hash, StringComparison.OrdinalIgnoreCase) &&
                 previous.Length == content.LongLength &&
@@ -186,6 +200,7 @@ public static class ProjectBackupService
             {
                 CryptographicOperations.ZeroMemory(content);
                 nextFilesForPrefix.Add(previous);
+                recordedPaths.Add(logicalPath);
                 unchanged++;
                 continue;
             }
@@ -202,6 +217,7 @@ public static class ProjectBackupService
                 nextGeneration);
             upserts[opaquePath] = content;
             nextFilesForPrefix.Add(record);
+            recordedPaths.Add(logicalPath);
             if (previous is null)
             {
                 added++;
@@ -209,6 +225,22 @@ public static class ProjectBackupService
             else
             {
                 updated++;
+            }
+        }
+
+        foreach (var unreadableDirectory in unreadableDirectories)
+        {
+            var unreadablePrefix = unreadableDirectory + "/";
+            foreach (var previous in existingForPrefix.Values)
+            {
+                var relativePath = StripPrefix(previous.LogicalPath, prefix);
+                if (relativePath.StartsWith(unreadablePrefix, StringComparison.OrdinalIgnoreCase) &&
+                    recordedPaths.Add(previous.LogicalPath))
+                {
+                    nextFilesForPrefix.Add(previous);
+                    seenPaths.Add(previous.LogicalPath);
+                    retained++;
+                }
             }
         }
 
@@ -259,7 +291,8 @@ public static class ProjectBackupService
                 unchanged,
                 0,
                 excluded,
-                errors);
+                errors,
+                retained);
         }
 
         upserts[ProjectBackupManifest.EntryName] = SerializeManifest(manifest);
@@ -274,7 +307,24 @@ public static class ProjectBackupService
             unchanged,
             removed,
             excluded,
-            errors);
+            errors,
+            retained);
+    }
+
+    private static void RetainPrevious(
+        string logicalPath,
+        IReadOnlyDictionary<string, ProjectFileRecord> existingForPrefix,
+        List<ProjectFileRecord> nextFilesForPrefix,
+        HashSet<string> seenPaths,
+        HashSet<string> recordedPaths,
+        ref int retained)
+    {
+        if (existingForPrefix.TryGetValue(logicalPath, out var previous) && recordedPaths.Add(logicalPath))
+        {
+            nextFilesForPrefix.Add(previous);
+            seenPaths.Add(logicalPath);
+            retained++;
+        }
     }
 
     /// <summary>
@@ -650,23 +700,31 @@ public static class ProjectBackupService
         string root,
         IReadOnlyList<string> exclusions,
         ref int excludedCount,
-        List<string> errors)
+        List<string> errors,
+        out IReadOnlyList<string> unreadableDirectories)
     {
         var results = new List<string>();
+        var unreadable = new List<string>();
         var stack = new Stack<string>();
         stack.Push(root);
 
         while (stack.Count > 0)
         {
             var current = stack.Pop();
-            IEnumerable<string> directories;
+            string[] directories;
             try
             {
-                directories = Directory.EnumerateDirectories(current);
+                directories = Directory.GetDirectories(current);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                if (string.Equals(current, root, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException($"Unable to list source folder: {root}", exception);
+                }
+
                 errors.Add($"{current}: {exception.Message}");
+                unreadable.Add(Path.GetRelativePath(root, current).Replace('\\', '/'));
                 continue;
             }
 
@@ -682,14 +740,20 @@ public static class ProjectBackupService
                 stack.Push(directory);
             }
 
-            IEnumerable<string> files;
+            string[] files;
             try
             {
-                files = Directory.EnumerateFiles(current);
+                files = Directory.GetFiles(current);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                if (string.Equals(current, root, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new IOException($"Unable to list source folder: {root}", exception);
+                }
+
                 errors.Add($"{current}: {exception.Message}");
+                unreadable.Add(Path.GetRelativePath(root, current).Replace('\\', '/'));
                 continue;
             }
 
@@ -706,6 +770,7 @@ public static class ProjectBackupService
             }
         }
 
+        unreadableDirectories = unreadable;
         return results;
     }
 

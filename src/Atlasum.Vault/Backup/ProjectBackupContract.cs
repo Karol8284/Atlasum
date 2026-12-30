@@ -199,7 +199,8 @@ public sealed record ProjectSnapshotReport(
     int UnchangedCount,
     int RemovedCount,
     int ExcludedCount,
-    IReadOnlyList<string> Errors);
+    IReadOnlyList<string> Errors,
+    int RetainedCount = 0);
 
 /// <summary>
 /// Summarizes a verified restore operation.

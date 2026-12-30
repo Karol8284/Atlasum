@@ -1,4 +1,6 @@
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Vault;
 
@@ -125,6 +127,126 @@ public sealed class ProjectBackupAndAutoSyncTests
             Assert.DoesNotContain(
                 ProjectBackupService.ReadManifest(session).Files,
                 f => f.Id == noteRecord.Id);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SnapshotFolder_ShouldRetainLastReadableVersion_WhenFileStaysLocked()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            var sourceDir = Path.Combine(tempRoot, "SampleProject");
+            Directory.CreateDirectory(sourceDir);
+
+            var importantPath = Path.Combine(sourceDir, "important.txt");
+            var changingPath = Path.Combine(sourceDir, "changing.txt");
+            File.WriteAllText(importantPath, "v1");
+            File.WriteAllText(changingPath, "initial");
+
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "LockedFile",
+                sourceDir,
+                "projects/locked-file",
+                ProjectBackupMapping.DefaultExclusions,
+                RetentionCount: 3);
+
+            ProjectBackupService.SaveMapping(session, mapping);
+            ProjectBackupService.SnapshotFolder(session, mapping);
+
+            using (new FileStream(importantPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                for (var index = 0; index < 12; index++)
+                {
+                    File.WriteAllText(changingPath, $"change-{index}");
+
+                    var report = ProjectBackupService.SnapshotFolder(session, mapping);
+
+                    Assert.Equal(0, report.RemovedCount);
+                    Assert.Equal(1, report.RetainedCount);
+                    Assert.Contains(report.Errors, error => error.Contains("important.txt", StringComparison.Ordinal));
+                }
+            }
+
+            var restoreDir = Path.Combine(tempRoot, "Restore");
+            ProjectBackupService.RestoreFolder(session, mapping.TargetVaultPrefix, restoreDir);
+            Assert.Equal("v1", File.ReadAllText(Path.Combine(restoreDir, "important.txt")));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public void SnapshotFolder_ShouldRetainFiles_WhenSubdirectoryCannotBeListed()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            var sourceDir = Path.Combine(tempRoot, "SampleProject");
+            var protectedDir = Path.Combine(sourceDir, "protected");
+            Directory.CreateDirectory(protectedDir);
+            File.WriteAllText(Path.Combine(protectedDir, "important.txt"), "v1");
+            File.WriteAllText(Path.Combine(sourceDir, "readable.txt"), "v1");
+
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "UnreadableDirectory",
+                sourceDir,
+                "projects/unreadable-directory",
+                ProjectBackupMapping.DefaultExclusions,
+                RetentionCount: 3);
+
+            ProjectBackupService.SaveMapping(session, mapping);
+            ProjectBackupService.SnapshotFolder(session, mapping);
+
+            using var identity = WindowsIdentity.GetCurrent();
+            var userSid = identity.User ?? throw new InvalidOperationException("Current Windows user has no SID.");
+            var protectedDirectory = new DirectoryInfo(protectedDir);
+            var rule = new FileSystemAccessRule(
+                userSid,
+                FileSystemRights.ListDirectory,
+                AccessControlType.Deny);
+            var security = protectedDirectory.GetAccessControl();
+            security.AddAccessRule(rule);
+
+            try
+            {
+                protectedDirectory.SetAccessControl(security);
+                File.WriteAllText(Path.Combine(sourceDir, "readable.txt"), "v2");
+
+                var report = ProjectBackupService.SnapshotFolder(session, mapping);
+
+                Assert.Equal(1, report.RetainedCount);
+                Assert.Equal(2, ProjectBackupService.ReadManifest(session).Files.Count);
+                Assert.Contains(report.Errors, error => error.Contains("protected", StringComparison.Ordinal));
+            }
+            finally
+            {
+                var cleanupSecurity = protectedDirectory.GetAccessControl();
+                cleanupSecurity.RemoveAccessRuleSpecific(rule);
+                protectedDirectory.SetAccessControl(cleanupSecurity);
+            }
         }
         finally
         {
@@ -271,5 +393,16 @@ public sealed class ProjectBackupAndAutoSyncTests
         var path = Path.Combine(Path.GetTempPath(), "Atlasum.ProjectBackupTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Skip = "Requires Windows ACL behavior.";
+            }
+        }
     }
 }
