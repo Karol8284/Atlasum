@@ -1,6 +1,8 @@
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Vault;
 
@@ -9,6 +11,7 @@ namespace Atlasum.IntegrationTests;
 public sealed class ProjectBackupAndAutoSyncTests
 {
     private const string StrongPassword = "ProjectBackup-StrongPassword-2026!#";
+    private const string Version1ManifestJson = """{"version":1,"mappings":[{"mappingId":"11111111-2222-3333-4444-555555555555","name":"Fixture","sourceFolderPath":"/fixture/source","targetVaultPrefix":"projects/fixture","exclusionPatterns":["bin"],"maxFileSizeBytes":16777216,"autoBackupEnabled":false,"debounceSeconds":20,"retentionCount":10}],"files":[{"id":"febb90c9-ab47-4683-ac94-22dcfa7c038a","opaquePath":"proj-febb90c9ab474683ac9422dcfa7c038a","logicalPath":"projects/fixture/important.txt","length":2,"contentHash":"3bfc269594ef649228e9a74bab00f042efc91d5acc6fbee31a382e80d42388fe","lastWriteTimeUtc":"2026-12-30T20:05:24.6999313+00:00","generation":3}],"history":[{"generation":3,"mappingId":"11111111-2222-3333-4444-555555555555","targetVaultPrefix":"projects/fixture","createdAtUtc":"2026-12-30T20:05:26.9635146+00:00","files":[{"id":"febb90c9-ab47-4683-ac94-22dcfa7c038a","opaquePath":"proj-febb90c9ab474683ac9422dcfa7c038a","logicalPath":"projects/fixture/important.txt","length":2,"contentHash":"3bfc269594ef649228e9a74bab00f042efc91d5acc6fbee31a382e80d42388fe","lastWriteTimeUtc":"2026-12-30T20:05:24.6999313+00:00","generation":3}]}]}""";
 
     [Theory]
     [InlineData("../../etc/passwd")]
@@ -127,6 +130,233 @@ public sealed class ProjectBackupAndAutoSyncTests
             Assert.DoesNotContain(
                 ProjectBackupService.ReadManifest(session).Files,
                 f => f.Id == noteRecord.Id);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RestoreFolder_ShouldRecreateEmptyDirectories()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            var sourceDir = Path.Combine(tempRoot, "Source");
+            Directory.CreateDirectory(Path.Combine(sourceDir, "empty", "nested"));
+
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "EmptyDirectories",
+                sourceDir,
+                "projects/empty-directories",
+                ["bin"]);
+            ProjectBackupService.SaveMapping(session, mapping);
+            var snapshot = ProjectBackupService.SnapshotFolder(session, mapping);
+
+            var destination = Path.Combine(tempRoot, "Restore");
+            ProjectBackupService.RestoreFolder(session, mapping.TargetVaultPrefix, destination);
+
+            Assert.True(Directory.Exists(Path.Combine(destination, "empty")));
+            Assert.True(Directory.Exists(Path.Combine(destination, "empty", "nested")));
+
+            var historyDestination = Path.Combine(tempRoot, "RestoreHistory");
+            ProjectBackupService.RestoreFolder(
+                session,
+                mapping.TargetVaultPrefix,
+                historyDestination,
+                snapshotGeneration: snapshot.Generation);
+            Assert.True(Directory.Exists(Path.Combine(historyDestination, "empty", "nested")));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SnapshotFolder_ShouldCreateGeneration_WhenOnlyEmptyDirectoryWasAdded()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            var sourceDir = Path.Combine(tempRoot, "Source");
+            Directory.CreateDirectory(sourceDir);
+            File.WriteAllText(Path.Combine(sourceDir, "existing.txt"), "v1");
+
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "EmptyDirectoryChange",
+                sourceDir,
+                "projects/empty-directory-change",
+                ["bin"]);
+            ProjectBackupService.SaveMapping(session, mapping);
+            var first = ProjectBackupService.SnapshotFolder(session, mapping);
+
+            Directory.CreateDirectory(Path.Combine(sourceDir, "new-empty", "nested"));
+            var second = ProjectBackupService.SnapshotFolder(session, mapping);
+
+            Assert.NotEqual(first.Generation, second.Generation);
+            var destination = Path.Combine(tempRoot, "Restore");
+            ProjectBackupService.RestoreFolder(session, mapping.TargetVaultPrefix, destination);
+            Assert.True(Directory.Exists(Path.Combine(destination, "new-empty", "nested")));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadManifest_ShouldReadVersion1AndUpgradeOnNextSnapshot()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            var sourceDir = Path.Combine(tempRoot, "Source");
+            Directory.CreateDirectory(sourceDir);
+            File.WriteAllText(Path.Combine(sourceDir, "important.txt"), "v1");
+
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.Parse("11111111-2222-3333-4444-555555555555"),
+                "Fixture",
+                sourceDir,
+                "projects/fixture",
+                ["bin"]);
+            session.Write("proj-febb90c9ab474683ac9422dcfa7c038a", "v1"u8.ToArray());
+            session.Write(ProjectBackupManifest.EntryName, Encoding.UTF8.GetBytes(Version1ManifestJson));
+
+            var manifest = ProjectBackupService.ReadManifest(session);
+            Assert.Equal(1, manifest.Version);
+            Assert.Equal("projects/fixture/important.txt", Assert.Single(manifest.Files).LogicalPath);
+
+            ProjectBackupService.SnapshotFolder(session, mapping);
+
+            var bytes = session.Read(ProjectBackupManifest.EntryName);
+            try
+            {
+                using var document = JsonDocument.Parse(bytes);
+                Assert.Equal(2, document.RootElement.GetProperty("version").GetInt32());
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReadManifest_ShouldRejectNewerVersion()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            session.Write(
+                ProjectBackupManifest.EntryName,
+                """{"version":3,"mappings":[],"records":[],"files":[],"directories":[],"history":[]}"""u8.ToArray());
+
+            var exception = Assert.ThrowsAny<VaultException>(() => ProjectBackupService.ReadManifest(session));
+            Assert.Contains("newer version", exception.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Manifest_ShouldStoreEachFileRecordOnce()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            var sourceDir = Path.Combine(tempRoot, "Source");
+            Directory.CreateDirectory(sourceDir);
+            for (var index = 0; index < 200; index++)
+            {
+                File.WriteAllText(Path.Combine(sourceDir, $"file-{index:D3}.txt"), $"initial-{index}");
+            }
+
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "CompactHistory",
+                sourceDir,
+                "projects/compact-history",
+                ["bin"],
+                RetentionCount: 20);
+            ProjectBackupService.SaveMapping(session, mapping);
+            ProjectBackupService.SnapshotFolder(session, mapping);
+
+            var firstManifest = session.Read(ProjectBackupManifest.EntryName);
+            var singleGenerationSize = firstManifest.Length;
+            CryptographicOperations.ZeroMemory(firstManifest);
+
+            for (var generation = 0; generation < 10; generation++)
+            {
+                var filePath = Path.Combine(sourceDir, $"file-{generation:D3}.txt");
+                File.WriteAllText(filePath, $"updated-{generation}");
+                ProjectBackupService.SnapshotFolder(session, mapping);
+            }
+
+            var historyManifest = session.Read(ProjectBackupManifest.EntryName);
+            try
+            {
+                Assert.True(historyManifest.Length <= singleGenerationSize * 2);
+                using var document = JsonDocument.Parse(historyManifest);
+                var root = document.RootElement;
+                var records = root.GetProperty("records");
+                var currentFiles = root.GetProperty("files");
+                var history = root.GetProperty("history");
+                Assert.Equal(210, records.GetArrayLength());
+                Assert.Equal(200, currentFiles.GetArrayLength());
+                Assert.Equal(11, history.GetArrayLength());
+                Assert.All(history.EnumerateArray(), generation =>
+                    Assert.Equal(200, generation.GetProperty("files").GetArrayLength()));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(historyManifest);
+            }
         }
         finally
         {

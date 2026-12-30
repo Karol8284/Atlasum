@@ -172,7 +172,10 @@ public sealed record ProjectSnapshotGeneration(
     Guid MappingId,
     string TargetVaultPrefix,
     DateTimeOffset CreatedAtUtc,
-    IReadOnlyList<ProjectFileRecord> Files);
+    IReadOnlyList<ProjectFileRecord> Files)
+{
+    public IReadOnlyList<string> Directories { get; init; } = [];
+}
 
 /// <summary>
 /// Encrypted manifest stored inside a Vault payload preserving backwards compatibility.
@@ -181,9 +184,10 @@ public sealed class ProjectBackupManifest
 {
     public const string EntryName = "__atlasum_project_manifest_v1";
 
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
     public List<ProjectBackupMapping> Mappings { get; set; } = [];
     public List<ProjectFileRecord> Files { get; set; } = [];
+    public List<string> Directories { get; set; } = [];
     public List<ProjectSnapshotGeneration> History { get; set; } = [];
 }
 
