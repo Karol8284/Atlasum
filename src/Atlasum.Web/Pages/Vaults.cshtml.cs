@@ -68,6 +68,7 @@ public sealed class VaultsPageModel : PageModel
     public string? MediaFilter { get; set; }
 
     public IReadOnlyList<LocalVaultSummary> Vaults { get; private set; } = [];
+    public IReadOnlyList<LocalVaultOpenResult> OpenSessions { get; private set; } = [];
     public LocalVaultOpenResult? OpenSession { get; private set; }
     public ProjectBackupManifest ProjectManifest { get; private set; } = new();
     public IReadOnlyDictionary<Guid, AutoBackupStatus> AutoBackupStatuses { get; private set; } =
@@ -111,6 +112,15 @@ public sealed class VaultsPageModel : PageModel
 
     [BindProperty]
     public ulong? SnapshotGeneration { get; set; }
+
+    [BindProperty]
+    public Guid ProjectFileId { get; set; }
+
+    [BindProperty(SupportsGet = true)]
+    public string? ProjectFolder { get; set; }
+
+    [BindProperty(SupportsGet = true)]
+    public string? ProjectSearch { get; set; }
 
     /// <summary>
     /// Loads local Vault metadata and the browser-owned open session.
@@ -212,14 +222,55 @@ public sealed class VaultsPageModel : PageModel
     }
 
     /// <summary>
-    /// Locks the active browser-owned Vault session.
+    /// Switches the active view to another already unlocked Vault without locking any Vault.
+    /// </summary>
+    public IActionResult OnPostSelect()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(VaultName);
+            OpenSession = _catalog.SelectActiveVault(sessionId, VaultName);
+            PreviewMediaId = null;
+            Message = $"Przełączono widok na odblokowany sejf '{VaultName}'.";
+            IsError = false;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
+    /// Locks one specific unlocked Vault while keeping other unlocked Vaults open.
+    /// </summary>
+    public IActionResult OnPostLockSingle()
+    {
+        var sessionId = GetOrCreateSessionId();
+        if (!string.IsNullOrWhiteSpace(VaultName))
+        {
+            _catalog.LockVault(sessionId, VaultName);
+            PreviewMediaId = null;
+            Message = $"Sejf '{VaultName}' został zablokowany.";
+            IsError = false;
+        }
+
+        Load(sessionId);
+        return Page();
+    }
+
+    /// <summary>
+    /// Locks ALL active browser-owned Vault sessions.
     /// </summary>
     public IActionResult OnPostLock()
     {
         var sessionId = GetOrCreateSessionId();
         _catalog.Lock(sessionId);
         PreviewMediaId = null;
-        Message = "Sesja sejfu została zablokowana.";
+        Message = "Wszystkie otwarte sejfy zostały zablokowane.";
         IsError = false;
         Load(sessionId);
         return Page();
@@ -485,9 +536,106 @@ public sealed class VaultsPageModel : PageModel
     }
 
     /// <summary>
+    /// Removes one project file from the current Vault index while preserving retained snapshot history.
+    /// </summary>
+    public IActionResult OnPostDeleteProjectFile()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            _catalog.DeleteProjectFile(sessionId, ProjectFileId);
+            Message = "Usunięto plik z bieżącego indeksu sejfu (starsze generacje w historii snapshotów zostały zachowane).";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is KeyNotFoundException
+            or InvalidOperationException
+            or VaultException)
+        {
+            SetError(exception);
+        }
+
+        Load(sessionId, preserveOpenSession: true);
+        return Page();
+    }
+
+    /// <summary>
+    /// Returns visible project files for the current folder or search filter.
+    /// </summary>
+    public IReadOnlyList<ProjectFileRecord> GetVisibleProjectFiles()
+    {
+        if (!string.IsNullOrWhiteSpace(ProjectSearch))
+        {
+            var term = ProjectSearch.Trim();
+            return ProjectManifest.Files
+                .Where(file => file.LogicalPath.Contains(term, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        var prefix = ProjectFolder?.Trim().Trim('/') ?? string.Empty;
+        var prefixWithSlash = string.IsNullOrEmpty(prefix) ? string.Empty : prefix + "/";
+        return ProjectManifest.Files
+            .Where(file =>
+            {
+                if (!file.LogicalPath.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var remainder = file.LogicalPath[prefixWithSlash.Length..];
+                return !remainder.Contains('/');
+            })
+            .OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    /// <summary>
+    /// Returns immediate child folders for the current project folder prefix.
+    /// </summary>
+    public IReadOnlyList<(string Name, string Prefix, int FileCount)> GetProjectChildFolders()
+    {
+        var prefix = ProjectFolder?.Trim().Trim('/') ?? string.Empty;
+        var prefixWithSlash = string.IsNullOrEmpty(prefix) ? string.Empty : prefix + "/";
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var file in ProjectManifest.Files)
+        {
+            if (!file.LogicalPath.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var remainder = file.LogicalPath[prefixWithSlash.Length..];
+            var slashIndex = remainder.IndexOf('/');
+            if (slashIndex <= 0)
+            {
+                continue;
+            }
+
+            var childName = remainder[..slashIndex];
+            counts[childName] = counts.TryGetValue(childName, out var count) ? count + 1 : 1;
+        }
+
+        return counts
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => (pair.Key, string.IsNullOrEmpty(prefix) ? pair.Key : $"{prefix}/{pair.Key}", pair.Value))
+            .ToArray();
+    }
+
+    /// <summary>
     /// Returns true when the given Vault is currently unlocked in this browser session.
     /// </summary>
     public bool IsOpenInSession(string vaultName)
+    {
+        return OpenSessions.Any(item =>
+            string.Equals(item.Name, vaultName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Returns true when the given Vault is currently selected in the active detail panel.
+    /// </summary>
+    public bool IsActiveView(string vaultName)
     {
         return OpenSession is not null &&
                string.Equals(OpenSession.Name, vaultName, StringComparison.OrdinalIgnoreCase);
@@ -576,6 +724,7 @@ public sealed class VaultsPageModel : PageModel
     private void Load(string sessionId, bool preserveOpenSession = false)
     {
         Vaults = _catalog.List();
+        OpenSessions = _catalog.GetOpenSessions(sessionId);
         if (!preserveOpenSession || OpenSession is null)
         {
             OpenSession = _catalog.GetOpenSession(sessionId);

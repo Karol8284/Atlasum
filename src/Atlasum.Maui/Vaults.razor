@@ -1,8 +1,11 @@
 @page "/vaults"
 @using System.Security.Cryptography
+@using System.Text
+@using Atlasum.Application.Scanning
 @using Microsoft.Maui.Devices
 @using Microsoft.Maui.Storage
 @inject LocalVaultCatalogService VaultCatalog
+@inject IScanFolderPicker FolderPicker
 @implements IDisposable
 
 <PageTitle>Atlasum | Lokalne sejfy</PageTitle>
@@ -14,9 +17,9 @@
             <h1>Sejfy</h1>
             <p class="page-subtitle">Wybieraj lokalne media jawnie i zapisz je do odblokowanego sejfu na tym urządzeniu.</p>
         </div>
-        @if (_openSession is not null)
+        @if (_openSessions.Count > 0)
         {
-            <button class="report-button" type="button" @onclick="LockVault" disabled="@_isImporting">Zablokuj @_openSession.Name</button>
+            <button class="report-button" type="button" @onclick="LockAllVaults" disabled="@_isImporting">Zablokuj wszystkie (@_openSessions.Count)</button>
         }
     </section>
 
@@ -81,6 +84,8 @@
             <div class="vault-grid">
                 @foreach (var vault in _vaults)
                 {
+                    var isOpenInSession = IsOpenInSession(vault.Name);
+                    var isActiveView = IsActiveView(vault.Name);
                     <article class="vault-card">
                         <div class="vault-card__heading">
                             <div>
@@ -88,14 +93,34 @@
                                 <h3>@vault.Name</h3>
                             </div>
                             <span class="status @(vault.Verification.IsValid ? "status--ready" : "status--warning")">
-                                @(vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
+                                @(isActiveView ? "AKTYWNY" : isOpenInSession ? "OTWARTY" : vault.Verification.IsValid ? "ZWERYFIKOWANY" : vault.Status.ToString().ToUpperInvariant())
                             </span>
                         </div>
-                        <label>
-                            Hasło
-                            <input @bind="_openPassword" type="password" autocomplete="current-password" />
-                        </label>
-                        <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)">Otwórz</button>
+                        <dl class="profile-details">
+                            <div><dt>Rozmiar</dt><dd>@FormatBytes(vault.SizeBytes)</dd></div>
+                            <div><dt>Status</dt><dd>@(isOpenInSession ? "Open" : vault.Status.ToString())</dd></div>
+                        </dl>
+                        @if (isOpenInSession)
+                        {
+                            <div class="action-row">
+                                @if (!isActiveView)
+                                {
+                                    <button class="refresh-button" type="button" @onclick="() => SelectVault(vault.Name)" disabled="@_isImporting">Pokaż widok</button>
+                                }
+                                <button class="report-button" type="button" @onclick="() => LockSingleVault(vault.Name)" disabled="@_isImporting">Zablokuj</button>
+                            </div>
+                        }
+                        else
+                        {
+                            <label>
+                                Hasło
+                                <input value="@GetOpenPassword(vault.Name)"
+                                       @oninput="e => SetOpenPassword(vault.Name, e.Value?.ToString())"
+                                       type="password"
+                                       autocomplete="current-password" />
+                            </label>
+                            <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)">Otwórz</button>
+                        }
                     </article>
                 }
             </div>
@@ -107,7 +132,7 @@
         <section class="data-section vault-session">
             <div class="section-heading">
                 <div>
-                    <p class="eyebrow">ODBLOCKOWANY</p>
+                    <p class="eyebrow">ODBLOKOWANY</p>
                     <h2>@_openSession.Name</h2>
                 </div>
                 <span class="status status--ready">OPEN</span>
@@ -115,6 +140,9 @@
             <div class="action-row">
                 <button class="refresh-button" type="button" @onclick="PickAndImportAsync" disabled="@_isImporting">
                     Wybierz i dodaj media
+                </button>
+                <button class="report-button" type="button" @onclick="BackupActiveVault" disabled="@_isImporting">
+                    Utwórz lokalny backup
                 </button>
                 @if (_isImporting)
                 {
@@ -147,6 +175,242 @@
                     </tbody>
                 </table>
             }
+
+            <hr class="vault-section-divider" />
+            <section class="vault-project-backup" aria-labelledby="maui-project-backup-title">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">BACKUP PROJEKTÓW I AUTO-SYNC</p>
+                        <h3 id="maui-project-backup-title">Powiązane foldery</h3>
+                    </div>
+                    <span class="item-count">@_projectManifest.Mappings.Count</span>
+                </div>
+                <p class="drive-safety-note">
+                    Folder źródłowy jest odczytywany wyłącznie read-only. Auto-backup działa tylko jako opt-in,
+                    gdy Sejf jest odblokowany i zatrzymuje się natychmiast po zablokowaniu.
+                </p>
+
+                <div class="vault-form">
+                    <label>
+                        Nazwa mapowania
+                        <input @bind="_mappingName" maxlength="80" placeholder="np. Dokumenty" />
+                    </label>
+                    <label>
+                        Folder źródłowy (read-only)
+                        <div class="action-row">
+                            <input @bind="_sourceFolderPath" placeholder="np. C:\MojeProjekty\Dokumenty" />
+                            <button class="report-button" type="button" @onclick="PickSourceFolderAsync">Wybierz folder…</button>
+                        </div>
+                    </label>
+                    <label>
+                        Podfolder w Sejfie
+                        <input @bind="_targetVaultPrefix" placeholder="projekty/dokumenty" />
+                    </label>
+                    <label>
+                        Wykluczenia (przecinki)
+                        <input @bind="_exclusionPatterns" />
+                    </label>
+                    <label>
+                        Debounce (s)
+                        <input @bind="_debounceSeconds" type="number" min="1" max="3600" />
+                    </label>
+                    <label>
+                        Retencja generacji
+                        <input @bind="_retentionCount" type="number" min="1" max="100" />
+                    </label>
+                    <label class="vault-checkbox-field">
+                        <input @bind="_autoBackupEnabled" type="checkbox" />
+                        Automatyczny backup w tle (gdy Sejf jest odblokowany)
+                    </label>
+                    <button class="refresh-button" type="button" @onclick="SaveMapping">Zapisz mapowanie</button>
+                </div>
+
+                @if (_projectManifest.Mappings.Count > 0)
+                {
+                    <div class="vault-grid">
+                        @foreach (var mapping in _projectManifest.Mappings)
+                        {
+                            _autoBackupStatuses.TryGetValue(mapping.MappingId, out var status);
+                            <article class="vault-card">
+                                <div class="vault-card__heading">
+                                    <div>
+                                        <p class="eyebrow">MAPOWANIE · @mapping.TargetVaultPrefix</p>
+                                        <h4>@mapping.Name</h4>
+                                    </div>
+                                    <span class="status @(mapping.AutoBackupEnabled ? "status--ready" : string.Empty)">
+                                        @(status?.State.ToString().ToUpperInvariant() ?? (mapping.AutoBackupEnabled ? "WATCHING" : "DISABLED"))
+                                    </span>
+                                </div>
+                                <dl class="profile-details">
+                                    <div><dt>Źródło</dt><dd><code>@mapping.SourceFolderPath</code></dd></div>
+                                    <div><dt>Retencja</dt><dd>@mapping.RetentionCount generacji</dd></div>
+                                    <div><dt>Debounce</dt><dd>@mapping.DebounceSeconds s</dd></div>
+                                    @if (status?.LastSuccessUtc is not null)
+                                    {
+                                        <div><dt>Ostatni auto-backup</dt><dd>@status.LastSuccessUtc.Value.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</dd></div>
+                                    }
+                                </dl>
+                                <div class="action-row">
+                                    <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)">Wykonaj backup teraz</button>
+                                    <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)">Usuń mapowanie</button>
+                                </div>
+                            </article>
+                        }
+                    </div>
+                }
+
+                @if (_projectManifest.History.Count > 0 || _projectManifest.Files.Count > 0)
+                {
+                    <h4>Katalog docelowy do odtworzenia lub eksportu pojedynczego pliku</h4>
+                    <div class="vault-inline-form">
+                        <label>
+                            Katalog docelowy
+                            <div class="action-row">
+                                <input @bind="_restoreDestinationDirectory" placeholder="np. C:\Atlasum\Restore" />
+                                <button class="report-button" type="button" @onclick="PickRestoreFolderAsync">Wybierz folder…</button>
+                            </div>
+                        </label>
+                    </div>
+                }
+
+                @if (_projectManifest.History.Count > 0)
+                {
+                    <h4>Historia snapshotów (retencja i rollback)</h4>
+                    <table>
+                        <thead><tr><th>Generacja</th><th>Podfolder</th><th>Pliki</th><th>Data (UTC)</th><th>Akcja</th></tr></thead>
+                        <tbody>
+                            @foreach (var snapshot in _projectManifest.History.OrderByDescending(item => item.Generation))
+                            {
+                                <tr>
+                                    <td><code>#@snapshot.Generation</code></td>
+                                    <td><code>@snapshot.TargetVaultPrefix</code></td>
+                                    <td>@snapshot.Files.Count</td>
+                                    <td>@snapshot.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                                    <td>
+                                        <button class="report-button" type="button" @onclick="() => RestoreSnapshot(snapshot.TargetVaultPrefix, snapshot.Generation)">Przywróć</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+
+                @if (_projectManifest.Files.Count > 0)
+                {
+                    var visibleFiles = GetVisibleProjectFiles();
+                    var childFolders = GetChildFolders();
+                    var breadcrumbs = GetBreadcrumbs();
+
+                    <h4>Eksplorator plików w sejfie (@_projectManifest.Files.Count)</h4>
+                    <div class="vault-inline-form">
+                        <label>
+                            Szukaj po nazwie lub ścieżce
+                            <input @bind="_projectSearch" @bind:event="oninput" placeholder="np. faktura, .pdf, .jpg" />
+                        </label>
+                        @if (!string.IsNullOrWhiteSpace(_projectSearch) || !string.IsNullOrWhiteSpace(_currentFolderPrefix))
+                        {
+                            <button class="report-button" type="button" @onclick="ResetFileExplorer">Wyczyść filtr</button>
+                        }
+                    </div>
+
+                    @if (string.IsNullOrWhiteSpace(_projectSearch))
+                    {
+                        <div class="vault-media-filters" role="navigation" aria-label="Ścieżka folderów w sejfie">
+                            <button class="vault-filter-pill @(string.IsNullOrEmpty(_currentFolderPrefix) ? "vault-filter-pill--active" : string.Empty)"
+                                    type="button"
+                                    @onclick="() => NavigateFolder(string.Empty)">
+                                Sejf (root)
+                            </button>
+                            @foreach (var crumb in breadcrumbs)
+                            {
+                                <button class="vault-filter-pill @(string.Equals(_currentFolderPrefix, crumb.Prefix, StringComparison.OrdinalIgnoreCase) ? "vault-filter-pill--active" : string.Empty)"
+                                        type="button"
+                                        @onclick="() => NavigateFolder(crumb.Prefix)">
+                                    / @crumb.Name
+                                </button>
+                            }
+                        </div>
+
+                        @if (childFolders.Count > 0)
+                        {
+                            <div class="vault-media-filters" aria-label="Podfoldery">
+                                @foreach (var folder in childFolders)
+                                {
+                                    <button class="report-button" type="button" @onclick="() => NavigateFolder(folder.Prefix)">
+                                        📁 @folder.Name (@folder.FileCount)
+                                    </button>
+                                }
+                            </div>
+                        }
+                    }
+
+                    @if (visibleFiles.Count == 0)
+                    {
+                        <p class="empty-copy">Brak plików bezpośrednio w tym folderze. Wejdź do podfolderu powyżej lub użyj wyszukiwania.</p>
+                    }
+                    else
+                    {
+                        <table>
+                            <thead><tr><th>Plik</th><th>Rozmiar</th><th>SHA-256</th><th>Akcje</th></tr></thead>
+                            <tbody>
+                                @foreach (var file in visibleFiles)
+                                {
+                                    var displayName = string.IsNullOrWhiteSpace(_projectSearch)
+                                        ? file.LogicalPath.Split('/').Last()
+                                        : file.LogicalPath;
+                                    <tr>
+                                        <td><code>@displayName</code></td>
+                                        <td>@FormatBytes(file.Length)</td>
+                                        <td><code>@file.ContentHash[..12]…</code></td>
+                                        <td>
+                                            <div class="action-row">
+                                                <button class="report-button" type="button" @onclick="() => PreviewProjectFile(file.Id)">Podgląd</button>
+                                                <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(file.Id)">Eksportuj</button>
+                                                <button class="report-button" type="button" @onclick="() => DeleteSingleProjectFile(file.Id)">Usuń</button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+
+                    @if (_previewedProjectFile is not null)
+                    {
+                        <section class="vault-preview-panel" aria-label="Podgląd pliku z sejfu">
+                            <div class="vault-preview-header">
+                                <div>
+                                    <p class="eyebrow">PODGLĄD PLIKU</p>
+                                    <h3><code>@_previewedProjectFile.LogicalPath</code></h3>
+                                </div>
+                                <div class="vault-preview-actions">
+                                    <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(_previewedProjectFile.Id)">Eksportuj poza sejf</button>
+                                    <button class="report-button" type="button" @onclick="CloseProjectFilePreview">Zamknij</button>
+                                </div>
+                            </div>
+                            <div class="vault-preview-stage">
+                                @if (_previewImageDataUri is not null)
+                                {
+                                    <img class="vault-preview-image" src="@_previewImageDataUri" alt="@_previewedProjectFile.LogicalPath" />
+                                }
+                                else if (_previewTextContent is not null)
+                                {
+                                    <pre style="width:100%;max-height:520px;overflow:auto;margin:0;white-space:pre-wrap;text-align:left;">@_previewTextContent</pre>
+                                }
+                                else
+                                {
+                                    <p class="empty-copy">@(_previewUnavailableReason ?? "Brak wbudowanego podglądu dla tego typu pliku. Użyj przycisku „Eksportuj poza sejf”.")</p>
+                                }
+                            </div>
+                            <dl class="vault-preview-meta">
+                                <div><dt>Rozmiar</dt><dd>@FormatBytes(_previewedProjectFile.Length)</dd></div>
+                                <div><dt>Generacja</dt><dd><code>#@_previewedProjectFile.Generation</code></dd></div>
+                                <div><dt>SHA-256</dt><dd><code>@_previewedProjectFile.ContentHash</code></dd></div>
+                            </dl>
+                        </section>
+                    }
+                }
+            </section>
         </section>
     }
 </div>
@@ -164,14 +428,31 @@
         });
 
     private IReadOnlyList<LocalVaultSummary> _vaults = [];
+    private IReadOnlyList<LocalVaultOpenResult> _openSessions = [];
     private LocalVaultOpenResult? _openSession;
+    private readonly Dictionary<string, string> _openPasswords = new(StringComparer.OrdinalIgnoreCase);
+    private ProjectBackupManifest _projectManifest = new();
+    private IReadOnlyDictionary<Guid, AutoBackupStatus> _autoBackupStatuses = new Dictionary<Guid, AutoBackupStatus>();
     private CancellationTokenSource? _importCancellation;
     private string? _vaultName;
     private string? _password;
     private string? _confirmPassword;
-    private string? _openPassword;
     private string? _message;
     private string? _oneTimeRecoveryToken;
+    private string? _mappingName;
+    private string? _sourceFolderPath;
+    private string? _targetVaultPrefix;
+    private string _exclusionPatterns = string.Join(", ", ProjectBackupMapping.DefaultExclusions);
+    private string? _restoreDestinationDirectory;
+    private string _currentFolderPrefix = string.Empty;
+    private string? _projectSearch;
+    private ProjectFileRecord? _previewedProjectFile;
+    private string? _previewImageDataUri;
+    private string? _previewTextContent;
+    private string? _previewUnavailableReason;
+    private int _debounceSeconds = ProjectBackupMapping.DefaultDebounceSeconds;
+    private int _retentionCount = ProjectBackupMapping.DefaultRetentionCount;
+    private bool _autoBackupEnabled;
     private bool _isError;
     private bool _isImporting;
 
@@ -222,15 +503,16 @@
     {
         try
         {
-            ArgumentException.ThrowIfNullOrEmpty(_openPassword);
-            var password = _openPassword.ToCharArray();
+            var rawPassword = GetOpenPassword(name);
+            ArgumentException.ThrowIfNullOrEmpty(rawPassword);
+            var password = rawPassword.ToCharArray();
             try
             {
                 _openSession = VaultCatalog.Open(
                     BrowserSessionId,
                     name,
                     password);
-                SetSuccess($"Odblokowano sejf '{name}'.");
+                SetSuccess($"Odblokowano sejf '{name}'. Pozostałe otwarte sejfy pozostały odblokowane.");
             }
             finally
             {
@@ -248,17 +530,307 @@
         }
         finally
         {
-            _openPassword = null;
+            _openPasswords.Remove(name);
             Reload();
         }
     }
 
-    private void LockVault()
+    private void SelectVault(string name)
     {
+        try
+        {
+            _openSession = VaultCatalog.SelectActiveVault(BrowserSessionId, name);
+            SetSuccess($"Przełączono podgląd na odblokowany sejf '{name}'.");
+        }
+        catch (InvalidOperationException exception)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private void LockSingleVault(string name)
+    {
+        CloseProjectFilePreview();
+        VaultCatalog.LockVault(BrowserSessionId, name);
+        SetSuccess($"Sejf '{name}' został zablokowany.");
+        Reload();
+    }
+
+    private void LockAllVaults()
+    {
+        CloseProjectFilePreview();
         VaultCatalog.Lock(BrowserSessionId);
         _openSession = null;
-        SetSuccess("Sesja sejfu została zablokowana.");
+        SetSuccess("Wszystkie otwarte sejfy zostały zablokowane.");
         Reload();
+    }
+
+    private void BackupActiveVault()
+    {
+        try
+        {
+            var backupPath = VaultCatalog.Backup(BrowserSessionId);
+            SetSuccess($"Utworzono zaszyfrowany backup: {backupPath}");
+        }
+        catch (Exception exception) when (
+            exception is VaultException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private async Task PickSourceFolderAsync()
+    {
+        var result = await FolderPicker.PickAsync();
+        if (result.IsSelected && !string.IsNullOrWhiteSpace(result.FullPath))
+        {
+            _sourceFolderPath = result.FullPath;
+        }
+    }
+
+    private async Task PickRestoreFolderAsync()
+    {
+        var result = await FolderPicker.PickAsync();
+        if (result.IsSelected && !string.IsNullOrWhiteSpace(result.FullPath))
+        {
+            _restoreDestinationDirectory = result.FullPath;
+        }
+    }
+
+    private void NavigateFolder(string prefix)
+    {
+        _currentFolderPrefix = prefix;
+        CloseProjectFilePreview();
+    }
+
+    private void ResetFileExplorer()
+    {
+        _currentFolderPrefix = string.Empty;
+        _projectSearch = null;
+        CloseProjectFilePreview();
+    }
+
+    private void PreviewProjectFile(Guid fileId)
+    {
+        CloseProjectFilePreview();
+        try
+        {
+            var (record, stream) = VaultCatalog.OpenProjectFileRead(BrowserSessionId, fileId);
+            using (stream)
+            {
+                _previewedProjectFile = record;
+                var ext = Path.GetExtension(record.LogicalPath).ToLowerInvariant();
+                if (ext is ".jpg" or ".jpeg" or ".png" or ".webp")
+                {
+                    if (record.Length > 12L * 1024 * 1024)
+                    {
+                        _previewUnavailableReason = "Obraz przekracza 12 MiB limitu podglądu w pamięci. Użyj przycisku „Eksportuj poza sejf”.";
+                        return;
+                    }
+
+                    using var ms = new MemoryStream((int)record.Length);
+                    stream.CopyTo(ms);
+                    var mime = ext switch
+                    {
+                        ".png" => "image/png",
+                        ".webp" => "image/webp",
+                        _ => "image/jpeg"
+                    };
+                    _previewImageDataUri = $"data:{mime};base64,{Convert.ToBase64String(ms.ToArray())}";
+                }
+                else if (ext is ".txt" or ".md" or ".json" or ".csv" or ".xml" or ".cs" or ".log" or ".yml" or ".yaml")
+                {
+                    if (record.Length > 512L * 1024)
+                    {
+                        _previewUnavailableReason = "Plik tekstowy przekracza 512 KiB limitu podglądu. Użyj przycisku „Eksportuj poza sejf”.";
+                        return;
+                    }
+
+                    using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                    _previewTextContent = reader.ReadToEnd();
+                }
+                else
+                {
+                    _previewUnavailableReason =
+                        $"Plik ({ext}) nie ma wbudowanego podglądu w oknie MAUI (dla PDF/DOCX/plików binarnych użyj „Eksportuj poza sejf” lub podglądu PDF w Atlasum Web).";
+                }
+            }
+        }
+        catch (Exception exception) when (
+            exception is KeyNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException)
+        {
+            SetError(exception.Message);
+        }
+    }
+
+    private void CloseProjectFilePreview()
+    {
+        _previewedProjectFile = null;
+        _previewImageDataUri = null;
+        _previewTextContent = null;
+        _previewUnavailableReason = null;
+    }
+
+    private void ExportSingleProjectFile(Guid fileId)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(_restoreDestinationDirectory))
+            {
+                throw new ArgumentException("Najpierw wskaż katalog docelowy do odtworzenia / eksportu powyżej.");
+            }
+
+            var exportedPath = VaultCatalog.ExportProjectFile(
+                BrowserSessionId,
+                fileId,
+                _restoreDestinationDirectory.Trim(),
+                overwrite: false);
+            SetSuccess($"Wyeksportowano i zweryfikowano SHA-256: {exportedPath}");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+    }
+
+    private void DeleteSingleProjectFile(Guid fileId)
+    {
+        try
+        {
+            if (_previewedProjectFile?.Id == fileId)
+            {
+                CloseProjectFilePreview();
+            }
+
+            VaultCatalog.DeleteProjectFile(BrowserSessionId, fileId);
+            SetSuccess("Usunięto plik z bieżącego indeksu sejfu (starsze generacje w historii snapshotów zostały zachowane).");
+        }
+        catch (Exception exception) when (
+            exception is KeyNotFoundException
+            or InvalidOperationException
+            or VaultException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private IReadOnlyList<ProjectFileRecord> GetVisibleProjectFiles()
+    {
+        if (!string.IsNullOrWhiteSpace(_projectSearch))
+        {
+            var term = _projectSearch.Trim();
+            return _projectManifest.Files
+                .Where(file => file.LogicalPath.Contains(term, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+
+        var prefixWithSlash = string.IsNullOrEmpty(_currentFolderPrefix)
+            ? string.Empty
+            : _currentFolderPrefix + "/";
+
+        return _projectManifest.Files
+            .Where(file =>
+            {
+                if (!file.LogicalPath.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var remainder = file.LogicalPath[prefixWithSlash.Length..];
+                return !remainder.Contains('/');
+            })
+            .OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private IReadOnlyList<(string Name, string Prefix, int FileCount)> GetChildFolders()
+    {
+        var prefixWithSlash = string.IsNullOrEmpty(_currentFolderPrefix)
+            ? string.Empty
+            : _currentFolderPrefix + "/";
+
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in _projectManifest.Files)
+        {
+            if (!file.LogicalPath.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var remainder = file.LogicalPath[prefixWithSlash.Length..];
+            var slashIndex = remainder.IndexOf('/');
+            if (slashIndex <= 0)
+            {
+                continue;
+            }
+
+            var childName = remainder[..slashIndex];
+            counts[childName] = counts.TryGetValue(childName, out var count) ? count + 1 : 1;
+        }
+
+        return counts
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => (pair.Key, string.IsNullOrEmpty(_currentFolderPrefix) ? pair.Key : $"{_currentFolderPrefix}/{pair.Key}", pair.Value))
+            .ToArray();
+    }
+
+    private IReadOnlyList<(string Name, string Prefix)> GetBreadcrumbs()
+    {
+        if (string.IsNullOrEmpty(_currentFolderPrefix))
+        {
+            return [];
+        }
+
+        var segments = _currentFolderPrefix.Split('/');
+        var result = new List<(string Name, string Prefix)>(segments.Length);
+        var current = string.Empty;
+        foreach (var segment in segments)
+        {
+            current = string.IsNullOrEmpty(current) ? segment : $"{current}/{segment}";
+            result.Add((segment, current));
+        }
+
+        return result;
+    }
+
+    private string GetOpenPassword(string name) =>
+        _openPasswords.TryGetValue(name, out var value) ? value : string.Empty;
+
+    private void SetOpenPassword(string name, string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            _openPasswords.Remove(name);
+        }
+        else
+        {
+            _openPasswords[name] = value;
+        }
     }
 
     private async Task PickAndImportAsync()
@@ -319,10 +891,148 @@
 
     private void CancelImport() => _importCancellation?.Cancel();
 
+    private void SaveMapping()
+    {
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(_mappingName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(_sourceFolderPath);
+            ArgumentException.ThrowIfNullOrWhiteSpace(_targetVaultPrefix);
+
+            var exclusions = string.IsNullOrWhiteSpace(_exclusionPatterns)
+                ? ProjectBackupMapping.DefaultExclusions
+                : _exclusionPatterns
+                    .Split([',', ';', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .ToArray();
+
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                _mappingName.Trim(),
+                _sourceFolderPath.Trim(),
+                _targetVaultPrefix.Trim(),
+                exclusions,
+                AutoBackupEnabled: _autoBackupEnabled,
+                DebounceSeconds: Math.Clamp(_debounceSeconds, 1, 3600),
+                RetentionCount: Math.Clamp(_retentionCount, 1, 100));
+
+            VaultCatalog.SaveProjectMapping(BrowserSessionId, mapping);
+            SetSuccess($"Zapisano mapowanie '{mapping.Name}' ({mapping.TargetVaultPrefix}).");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private void RemoveMapping(Guid mappingId)
+    {
+        try
+        {
+            VaultCatalog.RemoveProjectMapping(BrowserSessionId, mappingId);
+            SetSuccess("Usunięto mapowanie folderu (historia snapshotów została zachowana).");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidOperationException
+            or VaultException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private void RunSnapshot(Guid mappingId)
+    {
+        try
+        {
+            var report = VaultCatalog.RunProjectSnapshot(BrowserSessionId, mappingId);
+            SetSuccess(
+                $"Snapshot #{report.Generation} ({report.TargetVaultPrefix}): " +
+                $"dodano {report.AddedCount}, zaktualizowano {report.UpdatedCount}, " +
+                $"bez zmian {report.UnchangedCount}, usunięto {report.RemovedCount}, " +
+                $"wykluczono {report.ExcludedCount}, błędy {report.Errors.Count}.");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or DirectoryNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private void RestoreSnapshot(string prefix, ulong generation)
+    {
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(_restoreDestinationDirectory);
+            var report = VaultCatalog.RestoreProjectSnapshot(
+                BrowserSessionId,
+                prefix,
+                _restoreDestinationDirectory.Trim(),
+                overwrite: false,
+                snapshotGeneration: generation);
+            SetSuccess(
+                $"Przywrócono {report.RestoredCount} plików do '{report.DestinationDirectory}' " +
+                $"(pominięto {report.SkippedCount}, błędy {report.Errors.Count}).");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private bool IsOpenInSession(string vaultName) =>
+        _openSessions.Any(item => string.Equals(item.Name, vaultName, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsActiveView(string vaultName) =>
+        _openSession is not null &&
+        string.Equals(_openSession.Name, vaultName, StringComparison.OrdinalIgnoreCase);
+
     private void Reload()
     {
         _vaults = VaultCatalog.List();
+        _openSessions = VaultCatalog.GetOpenSessions(BrowserSessionId);
         _openSession = VaultCatalog.GetOpenSession(BrowserSessionId);
+        if (_openSession is null)
+        {
+            _projectManifest = new ProjectBackupManifest();
+            _autoBackupStatuses = new Dictionary<Guid, AutoBackupStatus>();
+            return;
+        }
+
+        _projectManifest = VaultCatalog.GetProjectManifest(BrowserSessionId);
+        _autoBackupStatuses = VaultCatalog.GetAutoBackupStatuses(BrowserSessionId);
     }
 
     private void SetSuccess(string message)
@@ -363,6 +1073,6 @@
         _importCancellation?.Cancel();
         _importCancellation?.Dispose();
         ClearCreateSecrets();
-        _openPassword = null;
+        _openPasswords.Clear();
     }
 }

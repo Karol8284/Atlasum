@@ -38,6 +38,35 @@ public sealed class LocalVaultCatalogServiceTests
     }
 
     [Fact]
+    public void Open_multiple_vaults_keeps_all_unlocked_until_individual_or_lock_all()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using var catalog = new LocalVaultCatalogService(workspace.Path);
+        using (catalog.Create("VaultA", Password.AsMemory())) { }
+        using (catalog.Create("VaultB", Password.AsMemory())) { }
+
+        catalog.Open(SessionId, "VaultA", Password.AsMemory());
+        catalog.Open(SessionId, "VaultB", Password.AsMemory());
+
+        var openSessions = catalog.GetOpenSessions(SessionId);
+        Assert.Equal(2, openSessions.Count);
+        Assert.Equal("VaultB", catalog.GetOpenSession(SessionId)?.Name);
+
+        catalog.SelectActiveVault(SessionId, "VaultA");
+        Assert.Equal("VaultA", catalog.GetOpenSession(SessionId)?.Name);
+        Assert.Equal(2, catalog.GetOpenSessions(SessionId).Count);
+
+        catalog.LockVault(SessionId, "VaultA");
+        var remaining = Assert.Single(catalog.GetOpenSessions(SessionId));
+        Assert.Equal("VaultB", remaining.Name);
+        Assert.Equal("VaultB", catalog.GetOpenSession(SessionId)?.Name);
+
+        catalog.Lock(SessionId);
+        Assert.Empty(catalog.GetOpenSessions(SessionId));
+        Assert.Null(catalog.GetOpenSession(SessionId));
+    }
+
+    [Fact]
     public void Backup_is_created_under_local_backup_directory()
     {
         using var workspace = new VaultTestWorkspace();

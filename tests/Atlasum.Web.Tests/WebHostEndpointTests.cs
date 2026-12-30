@@ -243,7 +243,7 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
             catalog.Open(sessionId, vaultName, password.AsMemory());
             var mapping = new Atlasum.Vault.ProjectBackupMapping(
                 Guid.NewGuid(),
-                "PrivateSpaceSample",
+                "SampleProject",
                 sourceDir,
                 "projekty/sample",
                 Atlasum.Vault.ProjectBackupMapping.DefaultExclusions,
@@ -255,16 +255,39 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
             var report = catalog.RunProjectSnapshot(sessionId, mapping.MappingId);
             Assert.Equal(1, report.AddedCount);
 
-            using var pageRequest = new HttpRequestMessage(HttpMethod.Get, "/vaults");
+            using var pageRequest = new HttpRequestMessage(HttpMethod.Get, "/vaults?ProjectSearch=readme.md");
             pageRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
             var pageResponse = await client.SendAsync(pageRequest);
             var html = await pageResponse.Content.ReadAsStringAsync();
 
             Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
-            Assert.Contains("PrivateSpaceSample", html, StringComparison.Ordinal);
+            Assert.Contains("SampleProject", html, StringComparison.Ordinal);
             Assert.Contains("projekty/sample/notes/readme.md", html, StringComparison.Ordinal);
             Assert.Contains("Historia snapshot", html, StringComparison.Ordinal);
             Assert.Contains("Wykonaj backup teraz", html, StringComparison.Ordinal);
+
+            // Stream single project file inline and download
+            var fileRecord = Assert.Single(catalog.GetProjectManifest(sessionId).Files);
+            using (var fileRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/project-files/{fileRecord.Id:D}"))
+            {
+                fileRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+                var fileResponse = await client.SendAsync(fileRequest);
+                var text = await fileResponse.Content.ReadAsStringAsync();
+
+                Assert.Equal(HttpStatusCode.OK, fileResponse.StatusCode);
+                Assert.Equal("# Atlasum V8", text);
+                Assert.True(fileResponse.Headers.CacheControl?.NoStore);
+                Assert.Equal("nosniff", Assert.Single(fileResponse.Headers.GetValues("X-Content-Type-Options")));
+            }
+
+            // Locking immediately blocks project file stream (423 Locked)
+            catalog.Lock(sessionId);
+            using (var lockedFileRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/project-files/{fileRecord.Id:D}"))
+            {
+                lockedFileRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+                var lockedFileResponse = await client.SendAsync(lockedFileRequest);
+                Assert.Equal(HttpStatusCode.Locked, lockedFileResponse.StatusCode);
+            }
         }
         finally
         {
