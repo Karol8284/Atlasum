@@ -1,5 +1,7 @@
 # Google Drive read-only UI
 
+> **Status z 2026-12-30: aktualny.** Dotyczy tylko odczytu metadanych. Próba na prawdziwym koncie: `NOT RUN`.
+
 ## Cel
 
 Ten slice dodaje Google Drive jako zewnętrzne źródło metadanych, bez pobierania zawartości plików, uploadu i zmian w Drive. Użytkownik może:

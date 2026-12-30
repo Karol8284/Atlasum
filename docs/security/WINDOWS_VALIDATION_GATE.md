@@ -1,5 +1,7 @@
 # Atlasum Windows validation gate
 
+> **Status z 2026-12-30: opis stanu docelowego.** Skrypt dziś się nie uruchamia ([F-25](../architecture/AUDIT_2026-12-30.md)). Naprawia go zadanie 8 z [EXECUTOR_SESSION_30H.md](../prompts/EXECUTOR_SESSION_30H.md).
+
 ## Cel
 
 Ten gate dostarcza jeden powtarzalny test natywnego środowiska Windows. Build na Linux nie jest dowodem dla WinUI XAML, MAUI, ścieżek, blokad plików, NuGet package consumption ani runtime hosta Console.

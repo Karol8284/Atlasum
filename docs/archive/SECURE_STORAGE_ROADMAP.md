@@ -1,5 +1,7 @@
 # Atlasum SecureStorage - roadmapa rozszerzająca
 
+> **Dokument archiwalny od 2026-12-30.** Nie jest już planem prac. Rozdziały 5 i 10 pozostają najlepszym zapisem wymagań dla własnego silnika, czyli Toru B z [ADR 0003](../adr/0003-vault-storage-engine-two-track-and-crypto-agility.md).
+
 ## 1. Status dokumentu
 
 Status: proponowane rozszerzenie po obecnej roadmapzie.

@@ -1,5 +1,7 @@
 # Koncepcja przyszłych analiz AI w Atlasum
 
+> **Status z 2026-12-30: aktualna koncepcja, bez wdrożenia.** Zaplanowana na fazę F5 w [MASTER_ROADMAP.md](../roadmap/MASTER_ROADMAP.md).
+
 ## Status dokumentu
 
 Status: koncept do przyszłych analiz.

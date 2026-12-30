@@ -1,5 +1,7 @@
 # Atlasum - mapa architektury i roadmapa projektu
 
+> **Dokument archiwalny od 2026-12-30.** Zastąpił go [MASTER_ROADMAP.md](../roadmap/MASTER_ROADMAP.md). Zasady architektury i bezpieczeństwa są nadal aktualne, a kolejność i statusy etapów już nie.
+
 ## 1. Status dokumentu
 
 Status: plan roboczy z zaimplementowanym fundamentem konsolowym.
@@ -710,7 +712,7 @@ Praca jest podzielona na bramki V2-V5. AI lub człowiek może realizować tylko 
 
 Cel: zakończyć podstawę, na której Vault może zostać dodany bez refaktoryzacji istniejących funkcji.
 
-Status: część Web/CLI jest gotowa do release technicznego. SQLite korzysta ze współdzielonego providera wieloplatformowego, testy trwałości, widoków, porównania, migracji i odzyskiwania katalogu przechodzą, a zależności bezpośrednie nie mają zgłoszonych ostrzeżeń. Ręczny smoke test Web został wykonany i zapisany wraz z dowodami build/test/publish w [VAULT_V2_BOUNDARY.md](VAULT_V2_BOUNDARY.md). Bramka produktu pozostaje otwarta do czasu wykonania i zapisania ręcznych smoke testów Windows i Android.
+Status: część Web/CLI jest gotowa do release technicznego. SQLite korzysta ze współdzielonego providera wieloplatformowego, testy trwałości, widoków, porównania, migracji i odzyskiwania katalogu przechodzą, a zależności bezpośrednie nie mają zgłoszonych ostrzeżeń. Ręczny smoke test Web został wykonany i zapisany wraz z dowodami build/test/publish w [VAULT_V2_BOUNDARY.md](../security/VAULT_V2_BOUNDARY.md). Bramka produktu pozostaje otwarta do czasu wykonania i zapisania ręcznych smoke testów Windows i Android.
 
 Zakres:
 
@@ -732,7 +734,7 @@ Kryterium przejścia:
 
 Cel: zaprojektować Vault przed zapisaniem pierwszego produkcyjnego bajtu zaszyfrowanych danych.
 
-Status: zrealizowane i zamknięte 2026-12-23. Decyzje V3 są zapisane w [VAULT_V3_SECURITY_DESIGN.md](VAULT_V3_SECURITY_DESIGN.md). Dokument domyka model zagrożeń, jawne ograniczenie ochrony otwartego procesu, semantykę hasła i recovery tokena, lifecycle kluczy, profil `BouncyCastle.Cryptography 2.7.0`, uwierzytelniony format V1, atomowy commit, stany i macierz testów S1-S22. Niezależny security review zakończył się `PASS`, bez otwartych ustaleń `CRITICAL`/`HIGH`. Wdrożenie nadal należy do osobnej bramki V4.
+Status: zrealizowane i zamknięte 2026-12-23. Decyzje V3 są zapisane w [VAULT_V3_SECURITY_DESIGN.md](../security/VAULT_V3_SECURITY_DESIGN.md). Dokument domyka model zagrożeń, jawne ograniczenie ochrony otwartego procesu, semantykę hasła i recovery tokena, lifecycle kluczy, profil `BouncyCastle.Cryptography 2.7.0`, uwierzytelniony format V1, atomowy commit, stany i macierz testów S1-S22. Niezależny security review zakończył się `PASS`, bez otwartych ustaleń `CRITICAL`/`HIGH`. Wdrożenie nadal należy do osobnej bramki V4.
 
 Zakres:
 
@@ -757,7 +759,7 @@ Kryterium przejścia:
 
 Cel: utworzyć minimalny, testowalny vault pojedynczego urządzenia bez UI integrującego katalog.
 
-Status: zaimplementowany 2026-12-23 na danych syntetycznych. `Atlasum.Vault` i osobne testy zawierają `Create`, `Open`, `Read`, `Write`, `VerifyIntegrity`, `Lock`, `Backup` i `Recover`, format V1 z `BouncyCastle.Cryptography 2.7.0`, atomową publikację, wyłączną blokadę i jawne stany błędów. Lokalny suite Vault przechodzi 13/13, a niezależny security review zakończył się bez otwartych `CRITICAL`/`HIGH`. Szczegóły: [VAULT_V4_IMPLEMENTATION.md](VAULT_V4_IMPLEMENTATION.md). Runtime Windows i Android pozostaje platformowym dowodem wymaganym przed wydaniem produktu; V5 nadal nie jest rozpoczęte.
+Status: zaimplementowany 2026-12-23 na danych syntetycznych. `Atlasum.Vault` i osobne testy zawierają `Create`, `Open`, `Read`, `Write`, `VerifyIntegrity`, `Lock`, `Backup` i `Recover`, format V1 z `BouncyCastle.Cryptography 2.7.0`, atomową publikację, wyłączną blokadę i jawne stany błędów. Lokalny suite Vault przechodzi 13/13, a niezależny security review zakończył się bez otwartych `CRITICAL`/`HIGH`. Szczegóły: [VAULT_V4_IMPLEMENTATION.md](../security/VAULT_V4_IMPLEMENTATION.md). Runtime Windows i Android pozostaje platformowym dowodem wymaganym przed wydaniem produktu; V5 nadal nie jest rozpoczęte.
 
 Minimalny kontrakt:
 
@@ -788,7 +790,7 @@ Kryterium przejścia:
 
 Cel: udostępnić odblokowane dane Vault wyłącznie przez jawny, ograniczony kontrakt prezentacji.
 
-Status: techniczny preview zaimplementowany 2026-12-24 dla hosta Console. `Application` otrzymuje wyłącznie kontrakt listowania/streamu bez hasła, klucza, sekretu i ścieżki fizycznej; osobny projekt `Atlasum.Infrastructure.Vault` utrzymuje `VaultSession`, synchronizuje unieważnienie streamów i blokuje sesję przy wyjściu. Console pobiera hasło bez echo i wykonuje `vault preview`. Testy Core 22/22, Integration 64/64 oraz Vault 14/14 przechodzą, a niezależny security review V5 zakończył się `PASS`. Web/MAUI UI, synchronizacja i V6 pozostają poza zakresem. Szczegóły: [VAULT_V5_INTEGRATION.md](VAULT_V5_INTEGRATION.md).
+Status: techniczny preview zaimplementowany 2026-12-24 dla hosta Console. `Application` otrzymuje wyłącznie kontrakt listowania/streamu bez hasła, klucza, sekretu i ścieżki fizycznej; osobny projekt `Atlasum.Infrastructure.Vault` utrzymuje `VaultSession`, synchronizuje unieważnienie streamów i blokuje sesję przy wyjściu. Console pobiera hasło bez echo i wykonuje `vault preview`. Testy Core 22/22, Integration 64/64 oraz Vault 14/14 przechodzą, a niezależny security review V5 zakończył się `PASS`. Web/MAUI UI, synchronizacja i V6 pozostają poza zakresem. Szczegóły: [VAULT_V5_INTEGRATION.md](../security/VAULT_V5_INTEGRATION.md).
 
 Zakres:
 
@@ -828,7 +830,7 @@ Cel: umożliwić użytkownikowi dobrowolną synchronizację danych z wybranego f
 
 Warunek rozpoczęcia: bramka Vault V5 musi zostać ukończona, `Atlasum.Vault` musi przejść niezależny przegląd bezpieczeństwa, a osobna decyzja architektoniczna musi zatwierdzić model zagrożeń. Ten etap zakłada istnienie mobilnego hosta `Atlasum.Maui`, ale nie rozpoczyna teraz implementacji synchronizacji, hostingu ani usługi serwerowej.
 
-Status 2026-12-24: V6 design preview został zaimplementowany jako osobny, transport-neutralny projekt `Atlasum.SecureSync` na danych syntetycznych. Zawiera wzajemnie uwierzytelniony pairing OOB z Ed25519/X25519 i identity-bound HMAC proofs, trust/revoke, X25519+HKDF recipient envelope, AES-GCM chunków, podpis manifestu, idempotentny resume, concurrent-safe conflict detection i in-memory transport. Testy przechodzą 15/15, a review nie wykazało otwartych blokad implementacyjnych w zakresie spike. Produkcyjny etap pozostaje jawnie otwarty: brak OS key store, monotonic head, authorization servera, zaszyfrowanego manifestu, mobile hosta, transportu i recovery po utracie wszystkich urządzeń. Szczegóły: [VAULT_V6_SECURE_SYNC_DESIGN.md](VAULT_V6_SECURE_SYNC_DESIGN.md).
+Status 2026-12-24: V6 design preview został zaimplementowany jako osobny, transport-neutralny projekt `Atlasum.SecureSync` na danych syntetycznych. Zawiera wzajemnie uwierzytelniony pairing OOB z Ed25519/X25519 i identity-bound HMAC proofs, trust/revoke, X25519+HKDF recipient envelope, AES-GCM chunków, podpis manifestu, idempotentny resume, concurrent-safe conflict detection i in-memory transport. Testy przechodzą 15/15, a review nie wykazało otwartych blokad implementacyjnych w zakresie spike. Produkcyjny etap pozostaje jawnie otwarty: brak OS key store, monotonic head, authorization servera, zaszyfrowanego manifestu, mobile hosta, transportu i recovery po utracie wszystkich urządzeń. Szczegóły: [VAULT_V6_SECURE_SYNC_DESIGN.md](../security/VAULT_V6_SECURE_SYNC_DESIGN.md).
 
 Zakres projektowania przed pierwszym kodem produkcyjnym:
 

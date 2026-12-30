@@ -1,5 +1,7 @@
 # Vault V5 - kontrolowana integracja
 
+> **Status z 2026-12-30: granica między `Application` a sejfem obowiązuje.** Informacja o braku ekranu sejfu w Web i MAUI jest nieaktualna, oba hosty już go mają.
+
 ## Status
 
 Status: techniczny preview kontrolowanej integracji na lokalnym hoście Console.

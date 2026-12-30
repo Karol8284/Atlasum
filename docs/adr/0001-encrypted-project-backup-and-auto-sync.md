@@ -1,7 +1,14 @@
 # 0001 — Encrypted Project Backup, Restore and Opt-In Background Auto-Sync (V7–V8)
 
-- **Status:** Accepted
+- **Status:** Accepted, partially superseded once [0002](0002-virtual-encrypted-drive-and-ide-workflow.md) and [0003](0003-vault-storage-engine-two-track-and-crypto-agility.md) are accepted
 - **Date:** 2026-12-30
+
+> **Annotation, 2026-12-30.** The original text below is unchanged.
+>
+> - Still valid: source folders stay ordinary local folders and are read-only for the backup pipeline.
+> - Superseded by 0002: the blanket rejection of virtual drives. Documents may use Cryptomator through WinFsp; code stays on a BitLocker-protected disk.
+> - Superseded by 0003: snapshots inside a single `.vault` file and reuse of the `M3`–`M7` cloud adapters.
+> - The [audit](../architecture/AUDIT_2026-12-30.md) found that requirement 3 (verifiable 1:1 restore) is not met: findings F-01, F-02, F-03 and F-04.
 
 ## Context
 

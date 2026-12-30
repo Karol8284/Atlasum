@@ -1,5 +1,7 @@
 # Atlasum - plan wykonawczy rozwoju
 
+> **Dokument archiwalny od 2026-12-30.** Zastąpił go [MASTER_ROADMAP.md](../roadmap/MASTER_ROADMAP.md). Kolejność prac opisana poniżej jest nieaktualna.
+
 ## Status dokumentu
 
 Status: plan wykonawczy poza kanoniczną roadmapą.

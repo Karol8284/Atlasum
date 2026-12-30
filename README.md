@@ -25,7 +25,7 @@ This status is evidence-based and distinguishes successful builds from platform 
 | Windows MAUI build and smoke test | BLOCKED / NOT RUN | Linux cannot execute the Windows XAML compiler; no Windows host was available |
 | Android MAUI build and smoke test | BLOCKED / NOT RUN | Android SDK, `adb`, emulator, and device were unavailable; the SDK build stopped with `XA5300` |
 
-Do not treat the Linux build results as proof that Windows or Android runs correctly. Close the V2 product gate only after the Windows and Android smoke scenarios in [the V2 validation report](docs/VAULT_V2_BOUNDARY.md) have passed and their evidence has been recorded. The [project roadmap](docs/PROJECT_ROADMAP.md) describes the broader milestones.
+Do not treat the Linux build results as proof that Windows or Android runs correctly. Close the V2 product gate only after the Windows and Android smoke scenarios in [the V2 validation report](docs/security/VAULT_V2_BOUNDARY.md) have passed and their evidence has been recorded. The [project roadmap](docs/roadmap/MASTER_ROADMAP.md) describes the broader milestones.
 
 ## Hosts
 
@@ -100,7 +100,7 @@ Inside the container, `Atlasum__Web__BindAnyInterface=true` enables Kestrel to a
 
 The local Web host now includes `/drive` for metadata-only Google Drive browsing. OAuth uses PKCE and the `drive.metadata.readonly` scope; file content is not downloaded and Atlasum cannot upload or modify Drive files. Access tokens are process-local and are cleared on disconnect or restart.
 
-Google OAuth credentials are local secrets. See [docs/GOOGLE_DRIVE_READONLY.md](docs/GOOGLE_DRIVE_READONLY.md) for the Google Cloud Console setup, User Secrets commands, callback URI, validation and limitations.
+Google OAuth credentials are local secrets. See [docs/reference/GOOGLE_DRIVE_READONLY.md](docs/reference/GOOGLE_DRIVE_READONLY.md) for the Google Cloud Console setup, User Secrets commands, callback URI, validation and limitations.
 
 ## Local Vaults
 
@@ -112,11 +112,11 @@ media becomes visible. Web and MAUI use host-owned pickers and never delete or
 rewrite the original. The local V1 intake limit is 16 MiB until chunked Vault
 persistence is designed; the M0 64 MiB stream contract remains unchanged.
 
-See [docs/LOCAL_VAULT_UI.md](docs/LOCAL_VAULT_UI.md) for lifecycle, storage paths, session expiry, tests, and platform limitations.
+See [docs/reference/LOCAL_VAULT_UI.md](docs/reference/LOCAL_VAULT_UI.md) for lifecycle, storage paths, session expiry, tests, and platform limitations.
 
 The Web health endpoint is available at `http://localhost:5278/health`.
 
-The latest recorded test run used .NET SDK 11.0.101 on Ubuntu 24.04 while targeting `net10.0`. That environment required `DOTNET_ROLL_FORWARD=Major` to run the .NET 10 test assemblies. The exact commands, build results, platform blockers, and required host smoke scenarios are in [docs/VAULT_V2_BOUNDARY.md](docs/VAULT_V2_BOUNDARY.md).
+The latest recorded test run used .NET SDK 11.0.101 on Ubuntu 24.04 while targeting `net10.0`. That environment required `DOTNET_ROLL_FORWARD=Major` to run the .NET 10 test assemblies. The exact commands, build results, platform blockers, and required host smoke scenarios are in [docs/security/VAULT_V2_BOUNDARY.md](docs/security/VAULT_V2_BOUNDARY.md).
 
 ## Local database backup and recovery
 
@@ -134,6 +134,6 @@ The catalog database backup is not encrypted and is not a Vault backup. Close al
 
 Vault V3 defined the security model, V4 implements the local BouncyCastle Argon2id/AES-GCM library, V5 adds controlled read-only host integration, and M1 adds local media intake. `Application` never accepts password, key, secret, or physical Vault path. The package and integration remain technical previews: do not use them with real sensitive data until the required Windows/Android runtime evidence is complete. M2 preview and V6 synchronization remain separate gates.
 
-V6 `Atlasum.SecureSync` is a transport-neutral design preview with synthetic device pairing, encrypted resumable chunks, idempotency and conflict tests. It is not a backend, mobile application, or production synchronization service; see [the V6 design report](docs/VAULT_V6_SECURE_SYNC_DESIGN.md).
+V6 `Atlasum.SecureSync` is a transport-neutral design preview with synthetic device pairing, encrypted resumable chunks, idempotency and conflict tests. It is not a backend, mobile application, or production synchronization service; see [the V6 design report](docs/security/VAULT_V6_SECURE_SYNC_DESIGN.md).
 
-See [the V4 implementation report](docs/VAULT_V4_IMPLEMENTATION.md) for validation evidence, package limitations, recovery semantics, and release conditions.
+See [the V4 implementation report](docs/security/VAULT_V4_IMPLEMENTATION.md) for validation evidence, package limitations, recovery semantics, and release conditions.
