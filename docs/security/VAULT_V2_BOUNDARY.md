@@ -1,5 +1,7 @@
 # Vault V2 - granica produktu i kryterium przejścia
 
+> **Status z 2026-12-30: granica obowiązuje, wyniki walidacji są historyczne.** Nowsze wyniki zawiera [audyt](../architecture/AUDIT_2026-12-30.md).
+
 ## Cel
 
 Ta bramka stabilizuje podstawowy Atlasum przed rozpoczęciem projektowania Vault V3. Nie tworzy modułu `Atlasum.Vault`, nie zapisuje zaszyfrowanych danych, nie wybiera algorytmu i nie definiuje lifecycle'u klucza.

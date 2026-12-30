@@ -1,9 +1,11 @@
 # Atlasum — roadmapa V7–V8: szyfrowany backup projektów i auto-sync w tle
 
+> **Dokument archiwalny od 2026-12-30.** Część statusów `DONE` jest sprzeczna z kodem, a opisana funkcja może zgubić dane ([audyt](../architecture/AUDIT_2026-12-30.md): F-01, F-02, F-03, F-27). Nie używać jej do prawdziwych danych.
+
 ## 1. Status i cel dokumentu
 
 - **Status:** `READY FOR EXECUTION` (utworzono `2026-12-30`).
-- **Powiązana decyzja architektoniczna:** [ADR 0001](adr/0001-encrypted-project-backup-and-auto-sync.md).
+- **Powiązana decyzja architektoniczna:** [ADR 0001](../adr/0001-encrypted-project-backup-and-auto-sync.md).
 - **Cel biznesowy:** umożliwić bezpieczną codzienną pracę na zwykłych lokalnych folderach projektów (np. `C:\Private Space`), z szyfrowanym backupem zachowującym strukturę katalogów w wybranym podfolderze Sejfu (`Vault`), automatyczną wysyłką zaszyfrowanych paczek do chmury oraz deterministycznym odtwarzaniem 1:1 po awarii dysku.
 - **Poza zakresem:** wirtualny dysk (`WinFsp`/`Dokany`/`WebDAV`), wbudowane modele AI oraz edytory dokumentów wewnątrz rdzenia Vault.
 

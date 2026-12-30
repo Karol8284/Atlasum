@@ -1,5 +1,7 @@
 # Vault V6 - SecureSync design preview
 
+> **Status z 2026-12-30: raport z prototypu.** `Atlasum.SecureSync` nie ma transportu sieciowego ani hosta. [ADR 0004](../adr/0004-sync-architecture-cloud-first-and-p2p.md) proponuje Syncthing zamiast własnego protokołu.
+
 ## Status
 
 Status: **design preview + synthetic protocol spike**, nie release produkcyjny.

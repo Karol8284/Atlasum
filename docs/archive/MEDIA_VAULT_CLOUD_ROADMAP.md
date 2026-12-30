@@ -1,5 +1,7 @@
 # Media Vault + Cloud Storage Roadmap
 
+> **Dokument archiwalny od 2026-12-30.** Etapy M0–M2 opisują istniejący kod. Etapy M4–M7 są sprzeczne z [audytem](../architecture/AUDIT_2026-12-30.md): adaptery chmurowe nie są zgodne z prawdziwymi API (F-14). [ADR 0003](../adr/0003-vault-storage-engine-two-track-and-crypto-agility.md) proponuje je usunąć.
+
 ## Cel
 
 Umożliwić użytkownikowi lokalne dodawanie zdjęć, filmów, PDF i innych dokumentów do odblokowanego Vault, ich bezpieczny podgląd oraz opcjonalne przechowywanie zaszyfrowanych artefaktów u wybranego dostawcy:

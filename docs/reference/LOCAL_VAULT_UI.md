@@ -1,5 +1,7 @@
 # Lokalne sejfy w Web
 
+> **Status z 2026-12-30: częściowo nieaktualny.** Strona `/vaults` ma już podgląd mediów i backup projektów. Backupu projektów nie używać do prawdziwych danych ([audyt](../architecture/AUDIT_2026-12-30.md): F-01, F-02, F-03).
+
 ## Cel
 
 Strona `/vaults` umożliwia tworzenie i kontrolowane otwieranie lokalnych sejfów z poziomu Web hosta. Jest niezależna od Google Drive i nie wykorzystuje Drive jako magazynu.

@@ -1,5 +1,7 @@
 # Vault V3 - projekt bezpieczeństwa
 
+> **Status z 2026-12-30: obowiązuje jako wymagania, wdrożony częściowo.** Brakuje wymiany klucza danych oraz operacji `ChangePassword`, `RotateRecovery` i `CompromiseRotation` ([F-09](../architecture/AUDIT_2026-12-30.md)). Wspomniany poniżej niezależny review nie ma raportu w repozytorium (F-28), więc bramka G5 z [REAL_DATA_SECURITY_GATES.md](REAL_DATA_SECURITY_GATES.md) pozostaje zamknięta.
+
 Status: **PASS (2026-12-23)** - zakończona decyzja projektowa, bez implementacji `Atlasum.Vault`, bez kryptografii produkcyjnej i bez używania prawdziwych danych. Niezależny security review nie pozostawił otwartego ustalenia `CRITICAL` ani `HIGH`.
 
 Data decyzji: 2026-12-23.

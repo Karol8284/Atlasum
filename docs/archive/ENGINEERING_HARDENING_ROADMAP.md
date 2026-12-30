@@ -1,9 +1,11 @@
 # Atlasum — roadmapa utwardzenia inżynieryjnego i gotowości wykonawczej
 
+> **Dokument archiwalny od 2026-12-30.** Większość etapów wykonano: CI, CPM i testy Web istnieją. Skrypt bramki Windows nie działa ([F-25](../architecture/AUDIT_2026-12-30.md)). Naprawia go zadanie 8 z [EXECUTOR_SESSION_30H.md](../prompts/EXECUTOR_SESSION_30H.md).
+
 ## 1. Status i relacja do pozostałych dokumentów
 
 - **Status:** `READY FOR EXECUTION` (utworzono `2026-12-29`).
-- **Docelowa linia wersji:** etapy `E1`–`E5` stanowią tor **`V7`**. Bieżący release **`v6.0.0`** (Wariant A: hosty `Web`, `Console`, `MAUI` z `Atlasum.SecureSync` nadal jako *design preview*) jest przygotowywany przez `Dockerfile`, poprawkę [release.yml](../.github/workflows/release.yml) i porządek w [README.md](../README.md).
+- **Docelowa linia wersji:** etapy `E1`–`E5` stanowią tor **`V7`**. Bieżący release **`v6.0.0`** (Wariant A: hosty `Web`, `Console`, `MAUI` z `Atlasum.SecureSync` nadal jako *design preview*) jest przygotowywany przez `Dockerfile`, poprawkę [release.yml](../../.github/workflows/release.yml) i porządek w [README.md](../../README.md).
 - **Rola dokumentu:** lista konkretnych, niezależnych etapów technicznych do wykonania przed wejściem w kolejne duże funkcje produktowe (Media Vault / Cloud Storage).
 - **Relacja do istniejących planów:** nie zastępuje [PROJECT_ROADMAP.md](PROJECT_ROADMAP.md), [ATLASUM_DEVELOPMENT_PLAN.md](ATLASUM_DEVELOPMENT_PLAN.md) ani [MEDIA_VAULT_CLOUD_ROADMAP.md](MEDIA_VAULT_CLOUD_ROADMAP.md). Domyka luki w CI, konfiguracji .NET, testach hosta Web, dokumentacji i bramce Windows.
 - **Zasada wykonania:** realizować po jednym etapie naraz, w małych odwracalnych krokach, z walidacją przed przejściem do kolejnego etapu. Operacje Git wykonuje wyłącznie użytkownik.
@@ -26,10 +28,10 @@ flowchart LR
 **Cel:** uzyskać twardy, powtarzalny dowód działania builda, testów i natywnego hosta Windows zamiast otwartego statusu `BLOCKED / NOT RUN`.
 
 **Zakres:**
-- uruchomić [validate-windows-gate.ps1](../scripts/validate-windows-gate.ps1) na natywnym środowisku Windows,
+- uruchomić [validate-windows-gate.ps1](../../scripts/validate-windows-gate.ps1) na natywnym środowisku Windows,
 - sprawdzić wynik wszystkich kroków z wygenerowanego `windows-validation-report.json` (`Core`, `Integration`, `Vault`, `SecureSync`, `Web/Console` Release, `MAUI Windows`, pack + consumer smoke `Vault` i `SecureSync`),
 - uruchomić natywne okno `Atlasum.Maui` na Windows i wykonać ręczny smoke test podstawowego scenariusza (start aplikacji, dashboard, wybór folderu, read-only skan),
-- zapisać wyniki i dowody (wersja `.NET SDK`, build Windows, wersja workloadu MAUI, SHA-256 pakietów) w [VAULT_V2_BOUNDARY.md](VAULT_V2_BOUNDARY.md).
+- zapisać wyniki i dowody (wersja `.NET SDK`, build Windows, wersja workloadu MAUI, SHA-256 pakietów) w [VAULT_V2_BOUNDARY.md](../security/VAULT_V2_BOUNDARY.md).
 
 **Komendy weryfikacyjne:**
 ```powershell
@@ -39,7 +41,7 @@ pwsh -NoProfile -File .\scripts\validate-windows-gate.ps1
 
 **Kryterium zakończenia (DoD):**
 - raport z `validate-windows-gate.ps1` ma status `PASS` (albo jawnie udokumentowane blokery środowiskowe),
-- ręczny smoke test `Atlasum.Maui` na Windows jest wykonany i opisany w [VAULT_V2_BOUNDARY.md](VAULT_V2_BOUNDARY.md),
+- ręczny smoke test `Atlasum.Maui` na Windows jest wykonany i opisany w [VAULT_V2_BOUNDARY.md](../security/VAULT_V2_BOUNDARY.md),
 - status Androida pozostaje jawnie oznaczony jako `NOT RUN` / `BLOCKED`, dopóki nie zostanie wykonany na emulatorze lub urządzeniu.
 
 **Poza zakresem:** konfiguracja Android SDK / emulatora (chyba że środowisko jest już dostępne lokalnie).
@@ -48,7 +50,7 @@ pwsh -NoProfile -File .\scripts\validate-windows-gate.ps1
 
 ### Etap E1 — Automatyzacja CI dla `push` i `pull_request`
 
-**Cel:** wyłapywać regresje, błędy kompilacji i podatności paczek automatycznie przy każdej zmianie, a nie dopiero przy tagowaniu release'u w [release.yml](../.github/workflows/release.yml).
+**Cel:** wyłapywać regresje, błędy kompilacji i podatności paczek automatycznie przy każdej zmianie, a nie dopiero przy tagowaniu release'u w [release.yml](../../.github/workflows/release.yml).
 
 **Zakres:**
 - dodać `.github/workflows/ci.yml` wyzwalany na `push` do `main` oraz `pull_request` do `main`,
@@ -63,7 +65,7 @@ pwsh -NoProfile -File .\scripts\validate-windows-gate.ps1
 
 **Kryterium zakończenia (DoD):**
 - workflow przechodzi lokalną walidację składni YAML oraz zielony przebieg na GitHub Actions po wysłaniu gałęzi/PR przez użytkownika,
-- nie modyfikuje ani nie dubluje logiki publikacji z [release.yml](../.github/workflows/release.yml).
+- nie modyfikuje ani nie dubluje logiki publikacji z [release.yml](../../.github/workflows/release.yml).
 
 **Ryzyka:** pełny build `Atlasum.Maui` w każdym PR wydłuża czas CI i zużycie minut Windows runnera — lepiej pozostawić go w `release.yml` lub jako opcjonalny job na żądanie / harmonogram.
 
@@ -112,11 +114,11 @@ dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Re
 **Cel:** usunąć sprzeczności między dokumentacją a aktualnym stanem repozytorium oraz uporządkować strukturę decyzji architektonicznych.
 
 **Zakres:**
-- zaktualizować [README.md](../README.md):
+- zaktualizować [README.md](../../README.md):
   - usunąć sprzeczność między sekcją `Current status` (*"Web/MAUI UI and catalog integration are not implemented"*) a sekcjami `/drive` i `/vaults`,
   - dodać `Atlasum.Infrastructure.GoogleDrive` do tabeli `Hosts` (lub rozdzielić tabelę na `Hosts` i `Modules / Libraries`),
   - zaktualizować tabelę wyników testów po Etapie E0,
-- zaktualizować [.github/copilot-instructions.md](../.github/copilot-instructions.md):
+- zaktualizować [.github/copilot-instructions.md](../../.github/copilot-instructions.md):
   - zastąpić pozostałości ze startera webowego (`React`, `TypeScript`, `PostgreSQL`) rzeczywistym stackiem Atlasum (`C#/.NET 10`, `Blazor / Razor Class Library`, `MAUI Blazor Hybrid`, `SQLite`, `Vault`),
   - usunąć martwy link `../doc/AI_ASSISTED_DEVELOPMENT_WORKFLOW.md`,
 - dodać brakujące pliki repozytorium:
@@ -148,7 +150,7 @@ dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Re
   - `GET /drive/connect` bez konfiguracji przekierowuje do `/drive?oauth=not-configured` i ustawia `Cache-Control: no-store`,
   - `GET /drive/callback` odrzuca brakujący lub niezgodny parametr `state` / cookie (`/drive?oauth=invalid`), usuwa cookie stanu i ustawia `Cache-Control: no-store`,
   - `GET /drive/callback?error=access_denied` przekierowuje do `/drive?oauth=denied`,
-- wydzielić z [Program.cs](../src/Atlasum.Web/Program.cs) czytelne metody rozszerzające DI w `src/Atlasum.Web/DependencyInjection/` (lub per obszar: `Persistence`, `Scanning`, `GoogleDrive`, `Vault`), bez zmiany zachowania runtime ani dokładania zbędnych abstrakcji.
+- wydzielić z [Program.cs](../../src/Atlasum.Web/Program.cs) czytelne metody rozszerzające DI w `src/Atlasum.Web/DependencyInjection/` (lub per obszar: `Persistence`, `Scanning`, `GoogleDrive`, `Vault`), bez zmiany zachowania runtime ani dokładania zbędnych abstrakcji.
 
 **Pliki dotknięte:**
 - nowy projekt: `tests/Atlasum.Web.Tests/`,
