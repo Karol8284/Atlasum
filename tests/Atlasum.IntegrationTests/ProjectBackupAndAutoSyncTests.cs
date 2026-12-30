@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -365,6 +366,140 @@ public sealed class ProjectBackupAndAutoSyncTests
     }
 
     [Fact]
+    public void SnapshotAndRestore_ShouldProduceWorkingGitRepository()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var sourceDir = Path.Combine(tempRoot, "Repository");
+            Directory.CreateDirectory(sourceDir);
+            RunGit(sourceDir, "init", "-b", "main");
+
+            var readmePath = Path.Combine(sourceDir, "README.txt");
+            File.WriteAllText(readmePath, "initial");
+            RunGit(sourceDir, "add", ".");
+            RunGit(
+                sourceDir,
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Atlasum Tests",
+                "-c",
+                "user.email=atlasum-tests@example.invalid",
+                "commit",
+                "-m",
+                "initial");
+
+            var largeFilePath = Path.Combine(sourceDir, "large.bin");
+            File.WriteAllBytes(largeFilePath, RandomNumberGenerator.GetBytes(18 * 1024 * 1024));
+            RunGit(sourceDir, "add", ".");
+            RunGit(
+                sourceDir,
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Atlasum Tests",
+                "-c",
+                "user.email=atlasum-tests@example.invalid",
+                "commit",
+                "-m",
+                "large object");
+            RunGit(sourceDir, "branch", "feature/bin");
+            RunGit(sourceDir, "branch", "feature/ok");
+            RunGit(sourceDir, "gc");
+
+            var packDirectory = Path.Combine(sourceDir, ".git", "objects", "pack");
+            Assert.Contains(
+                Directory.EnumerateFiles(packDirectory, "*.pack"),
+                path => new FileInfo(path).Length > 16L * 1024 * 1024);
+            File.Delete(largeFilePath);
+
+            var expectedHead = RunGit(sourceDir, "rev-parse", "HEAD");
+            var expectedRefs = RunGit(sourceDir, "for-each-ref", "--format=%(refname)");
+            Assert.Contains("refs/heads/feature/bin", expectedRefs, StringComparison.Ordinal);
+            Assert.Contains("refs/heads/feature/ok", expectedRefs, StringComparison.Ordinal);
+
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "GitRepository",
+                sourceDir,
+                "projects/git-repository",
+                ProjectBackupMapping.DefaultExclusions);
+            ProjectBackupService.SaveMapping(session, mapping);
+            var snapshot = ProjectBackupService.SnapshotFolder(session, mapping);
+            Assert.Empty(snapshot.Errors);
+
+            var restoreDir = Path.Combine(tempRoot, "RestoredRepository");
+            var restore = ProjectBackupService.RestoreFolder(
+                session,
+                mapping.TargetVaultPrefix,
+                restoreDir);
+            Assert.Empty(restore.Errors);
+            RunGit(restoreDir, "fsck", "--full");
+            Assert.Equal(expectedHead, RunGit(restoreDir, "rev-parse", "HEAD"));
+            Assert.Equal(expectedRefs, RunGit(restoreDir, "for-each-ref", "--format=%(refname)"));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void SnapshotFolder_ShouldReportIncompleteGitRepository_WhenMetadataFileExceeds64MiB()
+    {
+        var tempRoot = CreateTempDirectory();
+        try
+        {
+            var sourceDir = Path.Combine(tempRoot, "Repository");
+            var packDirectory = Path.Combine(sourceDir, ".git", "objects", "pack");
+            Directory.CreateDirectory(packDirectory);
+            using (var oversizedPack = new FileStream(
+                       Path.Combine(packDirectory, "oversized.pack"),
+                       FileMode.CreateNew,
+                       FileAccess.Write,
+                       FileShare.None))
+            {
+                oversizedPack.SetLength(64L * 1024 * 1024 + 1);
+            }
+
+            var vaultPath = Path.Combine(tempRoot, "project.vault");
+            using (var created = VaultStore.Create(vaultPath, StrongPassword.AsMemory()))
+            {
+                Assert.NotEmpty(created.GetRecoveryToken());
+            }
+
+            using var session = VaultStore.Open(vaultPath, StrongPassword.AsMemory());
+            var mapping = new ProjectBackupMapping(
+                Guid.NewGuid(),
+                "GitRepository",
+                sourceDir,
+                "projects/git-repository",
+                ProjectBackupMapping.DefaultExclusions);
+            ProjectBackupService.SaveMapping(session, mapping);
+
+            var snapshot = ProjectBackupService.SnapshotFolder(session, mapping);
+
+            Assert.Contains(
+                snapshot.Errors,
+                error => error.Contains(
+                    "repozytorium git nie będzie kompletne w tej kopii",
+                    StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SnapshotFolder_ShouldRetainLastReadableVersion_WhenFileStaysLocked()
     {
         var tempRoot = CreateTempDirectory();
@@ -623,6 +758,29 @@ public sealed class ProjectBackupAndAutoSyncTests
         var path = Path.Combine(Path.GetTempPath(), "Atlasum.ProjectBackupTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static string RunGit(string workingDirectory, params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Could not start git.");
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', arguments)} failed: {error}");
+        return output.Trim();
     }
 
     private sealed class WindowsFactAttribute : FactAttribute

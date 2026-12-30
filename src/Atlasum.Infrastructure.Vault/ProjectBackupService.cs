@@ -153,9 +153,15 @@ public static class ProjectBackupService
             try
             {
                 info = new FileInfo(filePath);
-                if (info.Length > mapping.MaxFileSizeBytes)
+                var isGitFile = IsInsideGitDirectory(relativePath);
+                var maximumFileSizeBytes = isGitFile
+                    ? 64L * 1024 * 1024
+                    : mapping.MaxFileSizeBytes;
+                if (info.Length > maximumFileSizeBytes)
                 {
-                    errors.Add($"{relativePath}: exceeds {mapping.MaxFileSizeBytes} bytes limit.");
+                    errors.Add(isGitFile
+                        ? $"{relativePath}: repozytorium git nie będzie kompletne w tej kopii."
+                        : $"{relativePath}: exceeds {mapping.MaxFileSizeBytes} bytes limit.");
                     RetainPrevious(logicalPath, existingForPrefix, nextFilesForPrefix, seenPaths, recordedPaths, ref retained);
                     continue;
                 }
@@ -721,6 +727,19 @@ public static class ProjectBackupService
         var normalized = relativePath.Replace('\\', '/');
         var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var fileName = segments.Length > 0 ? segments[^1] : normalized;
+        var gitDirectoryIndex = Array.FindIndex(
+            segments,
+            segment => string.Equals(segment, ".git", StringComparison.OrdinalIgnoreCase));
+        if (gitDirectoryIndex >= 0)
+        {
+            var pathBeforeGit = string.Join('/', segments.Take(gitDirectoryIndex));
+            if (pathBeforeGit.Length > 0 && IsExcluded(pathBeforeGit, patterns))
+            {
+                return true;
+            }
+
+            return fileName.EndsWith(".lock", StringComparison.OrdinalIgnoreCase);
+        }
 
         foreach (var rawPattern in patterns)
         {
@@ -763,6 +782,11 @@ public static class ProjectBackupService
 
         return false;
     }
+
+    private static bool IsInsideGitDirectory(string relativePath) =>
+        relativePath.Replace('\\', '/')
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Any(segment => string.Equals(segment, ".git", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> EnumerateFilesSafely(
         string root,
