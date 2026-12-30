@@ -28,7 +28,7 @@ Bramka jest otwarta tylko z dowodem: datą, komendą lub scenariuszem i wynikiem
 | **G3. Uruchomienie na docelowych platformach** | scenariusz create, open, import, lock, reopen, restore na Windows i Androidzie | zapisany przebieg ręczny z wersją systemu | **NOT RUN** |
 | **G4. Wymiana klucza** | wyciek hasła lub DEK da się zamknąć nowym kluczem | stara kopia i stare hasło nie odszyfrowują treści zapisanej po rotacji | **No-Go** (F-09) |
 | **G5. Niezależny przegląd** | przegląd wykonany przez osobę spoza projektu, z raportem w repozytorium | raport z zakresem, wersją i listą ustaleń | **No-Go** |
-| **G6. Powierzchnia lokalna** | host odrzuca obcy nagłówek `Host`, brak jawnych kopii i systemowego backupu na Androidzie | test HTTP i kontrola scalonego manifestu | **No-Go** — host i testy HTTP PASS; Android Debug/merged manifest `NOT RUN` (brak połączenia do feedu Android SDK) |
+| **G6. Powierzchnia lokalna** | host odrzuca obcy nagłówek `Host`, brak jawnych kopii i systemowego backupu na Androidzie | test HTTP i kontrola scalonego manifestu | **Go — 2026-12-30**; `ae5a9da`; CI `52864453650`: Web host tests, Android Debug i merged manifest PASS |
 | **G7. Odzyskanie bez Atlasum** | istnieje niezależne narzędzie i instrukcja | druga osoba odtwarza dane według wydruku | **No-Go** dla `.vault`; **Go** dla Cryptomatora i restic |
 
 ### Które bramki dotyczą czego
