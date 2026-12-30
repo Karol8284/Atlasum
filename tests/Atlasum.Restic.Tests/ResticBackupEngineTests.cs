@@ -1,0 +1,283 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using Atlasum.Application.Backup;
+using Atlasum.Infrastructure.Restic;
+
+namespace Atlasum.Restic.Tests;
+
+public sealed class ResticBackupEngineTests
+{
+    private const string Password = "Atlasum-Restic-Synthetic-Password-2026!";
+    private const string WrongPassword = "Atlasum-Restic-Wrong-Password-2026!";
+
+    [Fact]
+    public void Parser_ShouldIgnoreUnknownFieldsAndMessageTypes()
+    {
+        var result = ResticJsonParser.ParseBackup(
+            [
+                """{"message_type":"future_event","future":"ignored"}""",
+                """{"message_type":"summary","snapshot_id":"abc123","future":42}"""
+            ],
+            [],
+            0);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        Assert.Equal("abc123", result.SnapshotId);
+        Assert.Empty(result.Problems);
+    }
+
+    [Fact]
+    public void Parser_ShouldKeepSnapshotAndNamedProblem_ForIncompleteBackup()
+    {
+        var result = ResticJsonParser.ParseBackup(
+            ["""{"message_type":"summary","snapshot_id":"partial123"}"""],
+            ["""{"message_type":"error","item":"documents/locked.docx","error":"access denied"}"""],
+            3);
+
+        Assert.Equal(BackupOperationState.Incomplete, result.State);
+        Assert.Equal("partial123", result.SnapshotId);
+        Assert.Equal(["documents/locked.docx"], result.Problems);
+    }
+
+    [ResticFact]
+    public async Task BackupAndRestore_ShouldReturnIdenticalTree()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Dane", "Żółw z polską nazwą");
+        Directory.CreateDirectory(Path.Combine(source, "pusty-katalog"));
+        File.WriteAllText(Path.Combine(source, "załącznik-ąę.txt"), "synthetic private archive", Encoding.UTF8);
+        File.WriteAllText(Path.Combine(source, "binary.bin"), "synthetic binary", Encoding.UTF8);
+
+        RunGit(source, "init");
+        RunGit(source, "config", "user.name", "Atlasum Restic Test");
+        RunGit(source, "config", "user.email", "restic-test@example.invalid");
+        RunGit(source, "config", "commit.gpgsign", "false");
+        RunGit(source, "add", ".");
+        RunGit(source, "commit", "-m", "synthetic baseline");
+        RunGit(source, "branch", "feature/bin");
+
+        var engine = fixture.CreateEngine();
+        var backup = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, backup.State);
+        Assert.False(string.IsNullOrWhiteSpace(backup.SnapshotId));
+        var snapshots = await engine.ListSnapshotsAsync("primary", CancellationToken.None);
+        Assert.Contains(snapshots, snapshot => snapshot.Id == backup.SnapshotId);
+
+        var restore = Path.Combine(fixture.Root, "Restored");
+        var result = await engine.RestoreAsync(
+            new RestoreRequest(
+                "primary",
+                backup.SnapshotId!,
+                source,
+                restore),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        AssertTreesEqual(source, restore);
+        Assert.Equal(0, RunGitExitCode(restore, "fsck", "--full"));
+    }
+
+    [WindowsResticFact]
+    public async Task Backup_ShouldReportIncompleteAndNameFile_WhenFileIsLocked()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        var lockedPath = Path.Combine(source, "locked.txt");
+        File.WriteAllText(lockedPath, "locked synthetic file");
+
+        using var locked = new FileStream(
+            lockedPath,
+            FileMode.Open,
+            FileAccess.ReadWrite,
+            FileShare.None);
+        var result = await fixture.CreateEngine().BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Incomplete, result.State);
+        Assert.Contains(result.Problems, problem =>
+            problem.Contains("locked.txt", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [ResticFact]
+    public async Task Backup_ShouldFailWithWrongPassword()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "synthetic.txt"), "data");
+
+        var result = await fixture.CreateEngine(WrongPassword).BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Failed, result.State);
+        Assert.Equal(BackupFailureReason.WrongPassword, result.FailureReason);
+    }
+
+    [ResticFact]
+    public async Task Restore_ShouldWork_WithEmptyCache()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "synthetic.txt"), "data from another computer");
+        var backup = await fixture.CreateEngine().BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        Assert.Equal(BackupOperationState.Complete, backup.State);
+
+        var emptyCache = Path.Combine(fixture.Root, "FreshCache");
+        Directory.CreateDirectory(emptyCache);
+        var freshEngine = fixture.CreateEngine(cacheDirectory: emptyCache);
+        var restore = Path.Combine(fixture.Root, "FreshRestore");
+        var result = await freshEngine.RestoreAsync(
+            new RestoreRequest("primary", backup.SnapshotId!, source, restore),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        AssertTreesEqual(source, restore);
+    }
+
+    private static void AssertTreesEqual(string expectedRoot, string actualRoot)
+    {
+        var expectedDirectories = Directory.EnumerateDirectories(expectedRoot, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(expectedRoot, path))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        var actualDirectories = Directory.EnumerateDirectories(actualRoot, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(actualRoot, path))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedDirectories, actualDirectories);
+
+        var expectedFiles = Directory.EnumerateFiles(expectedRoot, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(expectedRoot, path))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        var actualFiles = Directory.EnumerateFiles(actualRoot, "*", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(actualRoot, path))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(expectedFiles, actualFiles);
+        foreach (var relativePath in expectedFiles)
+        {
+            Assert.Equal(
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(expectedRoot, relativePath)))),
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(actualRoot, relativePath)))));
+        }
+    }
+
+    private static void RunGit(string workingDirectory, params string[] arguments)
+    {
+        var exitCode = RunGitExitCode(workingDirectory, arguments);
+        Assert.Equal(0, exitCode);
+    }
+
+    private static int RunGitExitCode(string workingDirectory, params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        startInfo.ArgumentList.Add("-c");
+        startInfo.ArgumentList.Add("commit.gpgsign=false");
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Git did not start.");
+        process.WaitForExit();
+        return process.ExitCode;
+    }
+
+    private sealed class ResticFixture : IAsyncDisposable
+    {
+        private ResticFixture(string root, string repository)
+        {
+            Root = root;
+            Repository = repository;
+        }
+
+        public string Root { get; }
+        public string Repository { get; }
+
+        public static async Task<ResticFixture> CreateAsync()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "Atlasum.Restic.Tests", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var repository = Path.Combine(root, "repository");
+            var fixture = new ResticFixture(root, repository);
+            Directory.CreateDirectory(repository);
+            await RunResticAsync(
+                ["init", "--repo", repository],
+                Password);
+            return fixture;
+        }
+
+        public ResticBackupEngine CreateEngine(
+            string password = Password,
+            string? cacheDirectory = null)
+        {
+            var executable = Environment.GetEnvironmentVariable("ATLASUM_RESTIC_PATH")
+                ?? throw new InvalidOperationException("ATLASUM_RESTIC_PATH is not configured.");
+            return new ResticBackupEngine(
+                new ResticOptions
+                {
+                    ExecutablePath = executable,
+                    Repositories = new Dictionary<string, string>
+                    {
+                        ["primary"] = Repository
+                    },
+                    CacheDirectory = cacheDirectory
+                },
+                new TestPasswordSource(password));
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Directory.Delete(Root, recursive: true);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class TestPasswordSource(string password) : IResticPasswordSource
+    {
+        public ValueTask<string> GetPasswordAsync(string repositoryId, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(password);
+    }
+
+    private static async Task RunResticAsync(
+        IReadOnlyList<string> arguments,
+        string password)
+    {
+        var executable = Environment.GetEnvironmentVariable("ATLASUM_RESTIC_PATH")
+            ?? throw new InvalidOperationException("ATLASUM_RESTIC_PATH is not configured.");
+        var startInfo = new ProcessStartInfo(executable)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        startInfo.Environment["RESTIC_PASSWORD"] = password;
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("restic did not start.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.True(
+            process.ExitCode == 0,
+            $"restic exited {process.ExitCode}: {await stderr}\n{await stdout}");
+    }
+}

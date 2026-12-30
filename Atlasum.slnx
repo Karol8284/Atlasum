@@ -8,6 +8,7 @@
     <Project Path="src/Atlasum.Infrastructure.AzureBlob/Atlasum.Infrastructure.AzureBlob.csproj" />
     <Project Path="src/Atlasum.Infrastructure.S3/Atlasum.Infrastructure.S3.csproj" />
     <Project Path="src/Atlasum.Infrastructure.OneDrive/Atlasum.Infrastructure.OneDrive.csproj" />
+    <Project Path="src/Atlasum.Infrastructure.Restic/Atlasum.Infrastructure.Restic.csproj" />
     <Project Path="src/Atlasum.Infrastructure.Vault/Atlasum.Infrastructure.Vault.csproj" />
     <Project Path="src/Atlasum.Maui/Atlasum.Maui.csproj" />
     <Project Path="src/Atlasum.Presentation/Atlasum.Presentation.csproj" />
@@ -18,6 +19,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj" />
     <Project Path="tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj" />
+    <Project Path="tests/Atlasum.Restic.Tests/Atlasum.Restic.Tests.csproj" />
     <Project Path="tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj" />
     <Project Path="tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj" />
     <Project Path="tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj" />

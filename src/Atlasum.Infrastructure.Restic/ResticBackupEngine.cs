@@ -1,0 +1,254 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using Atlasum.Application.Backup;
+
+namespace Atlasum.Infrastructure.Restic;
+
+public sealed class ResticBackupEngine : IBackupEngine
+{
+    private readonly ResticOptions _options;
+    private readonly IResticPasswordSource _passwordSource;
+
+    public ResticBackupEngine(
+        ResticOptions options,
+        IResticPasswordSource passwordSource)
+    {
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _passwordSource = passwordSource ?? throw new ArgumentNullException(nameof(passwordSource));
+        ArgumentException.ThrowIfNullOrWhiteSpace(_options.ExecutablePath);
+    }
+
+    public async Task<BackupOperationResult> BackupAsync(
+        BackupRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateIdentifier(request.RepositoryId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
+
+        var repositoryPath = ResolveRepository(request.RepositoryId);
+        var arguments = new List<string>
+        {
+            "--repo",
+            repositoryPath,
+            "--json",
+            "backup"
+        };
+        foreach (var pattern in request.ExcludePatterns ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(pattern))
+            {
+                continue;
+            }
+
+            arguments.Add("--exclude");
+            arguments.Add(pattern);
+        }
+
+        if (request.UseFileSystemSnapshot)
+        {
+            arguments.Add("--use-fs-snapshot");
+        }
+
+        arguments.Add(Path.GetFullPath(request.SourcePath));
+        var processResult = await RunAsync(
+            request.RepositoryId,
+            arguments,
+            cancellationToken);
+        if (processResult.FailureReason is { } failureReason)
+        {
+            return new BackupOperationResult(
+                BackupOperationState.Failed,
+                FailureReason: failureReason);
+        }
+
+        return ResticJsonParser.ParseBackup(
+            processResult.StandardOutput,
+            processResult.StandardError,
+            processResult.ExitCode);
+    }
+
+    public async Task<IReadOnlyList<BackupSnapshot>> ListSnapshotsAsync(
+        string repositoryId,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateIdentifier(repositoryId);
+        var processResult = await RunAsync(
+            repositoryId,
+            [
+                "--repo",
+                ResolveRepository(repositoryId),
+                "--json",
+                "snapshots"
+            ],
+            cancellationToken);
+        if (processResult.ExitCode != 0)
+        {
+            if (processResult.ExitCode == 130)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            throw new ResticCommandException(
+                processResult.FailureReason ?? ResticJsonParser.GetFailureReason(
+                    processResult.ExitCode,
+                    processResult.StandardError),
+                processResult.ExitCode);
+        }
+
+        return ResticJsonParser.ParseSnapshots(processResult.StandardOutput);
+    }
+
+    public async Task<BackupOperationResult> RestoreAsync(
+        RestoreRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ValidateIdentifier(request.RepositoryId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SnapshotId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.SourceSubdirectory);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.DestinationPath);
+
+        var selector = $"{request.SnapshotId}:{request.SourceSubdirectory}";
+        var processResult = await RunAsync(
+            request.RepositoryId,
+            [
+                "--repo",
+                ResolveRepository(request.RepositoryId),
+                "--json",
+                "restore",
+                selector,
+                "--target",
+                Path.GetFullPath(request.DestinationPath)
+            ],
+            cancellationToken);
+        if (processResult.FailureReason is { } failureReason)
+        {
+            return new BackupOperationResult(
+                BackupOperationState.Failed,
+                FailureReason: failureReason);
+        }
+
+        return ResticJsonParser.ParseRestore(
+            processResult.StandardError,
+            processResult.ExitCode);
+    }
+
+    private async Task<ResticProcessResult> RunAsync(
+        string repositoryId,
+        IReadOnlyList<string> arguments,
+        CancellationToken cancellationToken)
+    {
+        var password = await _passwordSource.GetPasswordAsync(
+            repositoryId,
+            cancellationToken);
+        if (string.IsNullOrWhiteSpace(password))
+        {
+            throw new InvalidOperationException(
+                $"No restic password is available for repository '{repositoryId}'.");
+        }
+
+        var startInfo = new ProcessStartInfo(_options.ExecutablePath)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        foreach (var argument in arguments)
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+
+        startInfo.Environment["RESTIC_PASSWORD"] = password;
+        if (!string.IsNullOrWhiteSpace(_options.CacheDirectory))
+        {
+            startInfo.Environment["RESTIC_CACHE_DIR"] = Path.GetFullPath(_options.CacheDirectory);
+        }
+
+        Process? process = null;
+        Task<string[]>? standardOutput = null;
+        Task<string[]>? standardError = null;
+        try
+        {
+            process = Process.Start(startInfo);
+            if (process is null)
+            {
+                return ResticProcessResult.Failed(BackupFailureReason.ExecutionUnavailable);
+            }
+
+            standardOutput = ReadAllLinesAsync(process.StandardOutput);
+            standardError = ReadAllLinesAsync(process.StandardError);
+            await process.WaitForExitAsync(cancellationToken);
+            return new ResticProcessResult(
+                process.ExitCode,
+                await standardOutput,
+                await standardError);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (process is { HasExited: false })
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
+            }
+
+            if (standardOutput is not null && standardError is not null)
+            {
+                await Task.WhenAll(standardOutput, standardError);
+            }
+
+            return new ResticProcessResult(130, [], []);
+        }
+        catch (Exception exception) when (
+            exception is Win32Exception
+            or FileNotFoundException
+            or DirectoryNotFoundException)
+        {
+            return ResticProcessResult.Failed(BackupFailureReason.ExecutionUnavailable);
+        }
+        finally
+        {
+            process?.Dispose();
+        }
+    }
+
+    private string ResolveRepository(string repositoryId)
+    {
+        if (!_options.Repositories.TryGetValue(repositoryId, out var repositoryPath) ||
+            string.IsNullOrWhiteSpace(repositoryPath))
+        {
+            throw new KeyNotFoundException(
+                $"No restic repository is configured for logical identifier '{repositoryId}'.");
+        }
+
+        return Path.GetFullPath(repositoryPath);
+    }
+
+    private static void ValidateIdentifier(string repositoryId) =>
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
+
+    private static async Task<string[]> ReadAllLinesAsync(StreamReader reader)
+    {
+        var lines = new List<string>();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            lines.Add(line);
+        }
+
+        return lines.ToArray();
+    }
+
+    private sealed record ResticProcessResult(
+        int ExitCode,
+        IReadOnlyList<string> StandardOutput,
+        IReadOnlyList<string> StandardError,
+        BackupFailureReason? FailureReason = null)
+    {
+        public static ResticProcessResult Failed(BackupFailureReason reason)
+        {
+            var code = reason == BackupFailureReason.ExecutionUnavailable ? 127 : 1;
+            return new ResticProcessResult(code, [], [], reason);
+        }
+    }
+}

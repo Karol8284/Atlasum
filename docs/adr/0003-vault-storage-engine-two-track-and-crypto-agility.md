@@ -1,6 +1,6 @@
 # 0003 — Silnik przechowywania: dwa tory i crypto agility
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-30
 - **Częściowo zastępuje:** [0001](0001-encrypted-project-backup-and-auto-sync.md) w zakresie formatu kopii i adapterów chmurowych
 

@@ -1,0 +1,237 @@
+using System.Text.Json;
+using Atlasum.Application.Backup;
+
+namespace Atlasum.Infrastructure.Restic;
+
+internal static class ResticJsonParser
+{
+    public static BackupOperationResult ParseBackup(
+        IReadOnlyList<string> stdout,
+        IReadOnlyList<string> stderr,
+        int exitCode)
+    {
+        var problems = ExtractProblems(stderr);
+        var snapshotId = ReadSnapshotId(stdout);
+        if (exitCode == 3)
+        {
+            return new BackupOperationResult(
+                BackupOperationState.Incomplete,
+                snapshotId,
+                Problems: problems,
+                FailureReason: BackupFailureReason.None);
+        }
+
+        if (exitCode == 130)
+        {
+            return new BackupOperationResult(BackupOperationState.Cancelled);
+        }
+
+        if (exitCode != 0)
+        {
+            return new BackupOperationResult(
+                BackupOperationState.Failed,
+                Problems: problems,
+                FailureReason: GetFailureReason(exitCode, problems));
+        }
+
+        return string.IsNullOrWhiteSpace(snapshotId)
+            ? new BackupOperationResult(
+                BackupOperationState.Failed,
+                Problems: problems,
+                FailureReason: BackupFailureReason.Unknown)
+            : new BackupOperationResult(
+                BackupOperationState.Complete,
+                snapshotId,
+                problems);
+    }
+
+    public static BackupOperationResult ParseRestore(
+        IReadOnlyList<string> stderr,
+        int exitCode)
+    {
+        var problems = ExtractProblems(stderr);
+        return exitCode switch
+        {
+            0 => new BackupOperationResult(BackupOperationState.Complete, Problems: problems),
+            130 => new BackupOperationResult(BackupOperationState.Cancelled),
+            _ => new BackupOperationResult(
+                BackupOperationState.Failed,
+                Problems: problems,
+                FailureReason: GetFailureReason(exitCode, problems))
+        };
+    }
+
+    public static IReadOnlyList<BackupSnapshot> ParseSnapshots(IReadOnlyList<string> stdout)
+    {
+        var json = string.Join('\n', stdout);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new InvalidDataException("restic snapshots returned no JSON payload.");
+        }
+
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("restic snapshots returned a non-array JSON payload.");
+        }
+
+        var snapshots = new List<BackupSnapshot>();
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            if (!item.TryGetProperty("id", out var idProperty) ||
+                idProperty.ValueKind != JsonValueKind.String ||
+                !item.TryGetProperty("time", out var timeProperty) ||
+                !timeProperty.TryGetDateTimeOffset(out var time))
+            {
+                continue;
+            }
+
+            snapshots.Add(new BackupSnapshot(
+                idProperty.GetString()!,
+                GetOptionalString(item, "short_id"),
+                time,
+                GetOptionalString(item, "hostname"),
+                GetStringArray(item, "paths")));
+        }
+
+        return snapshots
+            .OrderByDescending(snapshot => snapshot.CreatedAtUtc)
+            .ToArray();
+    }
+
+    private static string? ReadSnapshotId(IEnumerable<string> lines)
+    {
+        foreach (var line in lines)
+        {
+            if (!TryParseObject(line, out var document))
+            {
+                continue;
+            }
+
+            using (document)
+            {
+                if (GetOptionalString(document.RootElement, "message_type") == "summary")
+                {
+                    var snapshotId = GetOptionalNullableString(document.RootElement, "snapshot_id");
+                    if (!string.IsNullOrWhiteSpace(snapshotId))
+                    {
+                        return snapshotId;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string[] ExtractProblems(IEnumerable<string> lines)
+    {
+        var problems = new List<string>();
+        foreach (var line in lines)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                continue;
+            }
+
+            if (!TryParseObject(line, out var document))
+            {
+                problems.Add(line);
+                continue;
+            }
+
+            using (document)
+            {
+                var messageType = GetOptionalNullableString(document.RootElement, "message_type");
+                if (messageType is not null && messageType is not "error" and not "warning")
+                {
+                    continue;
+                }
+
+                var item = GetOptionalNullableString(document.RootElement, "item");
+                if (!string.IsNullOrWhiteSpace(item))
+                {
+                    problems.Add(item);
+                }
+            }
+        }
+
+        return problems.ToArray();
+    }
+
+    internal static BackupFailureReason GetFailureReason(
+        int exitCode,
+        IReadOnlyList<string> problems)
+    {
+        if (problems.Any(problem =>
+                problem.Contains("wrong password", StringComparison.OrdinalIgnoreCase)))
+        {
+            return BackupFailureReason.WrongPassword;
+        }
+
+        if (problems.Any(problem =>
+                problem.Contains("already locked", StringComparison.OrdinalIgnoreCase)))
+        {
+            return BackupFailureReason.RepositoryLocked;
+        }
+
+        if (problems.Any(problem =>
+                problem.Contains("unable to open config file", StringComparison.OrdinalIgnoreCase) ||
+                problem.Contains("repository does not exist", StringComparison.OrdinalIgnoreCase)))
+        {
+            return BackupFailureReason.RepositoryNotFound;
+        }
+
+        return exitCode switch
+        {
+            10 => BackupFailureReason.RepositoryNotFound,
+            11 => BackupFailureReason.RepositoryLocked,
+            12 => BackupFailureReason.WrongPassword,
+            _ => BackupFailureReason.Unknown
+        };
+    }
+
+    private static bool TryParseObject(string line, out JsonDocument? document)
+    {
+        try
+        {
+            document = JsonDocument.Parse(line);
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                return true;
+            }
+
+            document.Dispose();
+            document = null;
+            return false;
+        }
+        catch (JsonException)
+        {
+            document = null;
+            return false;
+        }
+    }
+
+    private static string GetOptionalString(JsonElement element, string name) =>
+        GetOptionalNullableString(element, name) ?? string.Empty;
+
+    private static string? GetOptionalNullableString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    private static string[] GetStringArray(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var value) ||
+            value.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return value.EnumerateArray()
+            .Where(item => item.ValueKind == JsonValueKind.String)
+            .Select(item => item.GetString()!)
+            .ToArray();
+    }
+}
