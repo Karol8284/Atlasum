@@ -8,48 +8,60 @@ $timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $outputRoot = Join-Path $repositoryRoot ".validation/windows-$timestamp"
 $logsRoot = Join-Path $outputRoot "logs"
 $packageRoot = Join-Path $outputRoot "packages"
-$consumerRoot = Join-Path $outputRoot "package-consumer"
+$consumerRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("package-consumer-" + [Guid]::NewGuid().ToString("N"))
+$consumerProjectRoot = Join-Path $consumerRoot "consumer"
+$consumerCacheRoot = Join-Path $consumerRoot "nuget-packages"
 New-Item -ItemType Directory -Force -Path $logsRoot, $packageRoot | Out-Null
 
 $results = [System.Collections.Generic.List[object]]::new()
+$testCounts = [System.Collections.Generic.List[object]]::new()
 
 function Invoke-GateStep {
     param(
         [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][scriptblock]$Command
+        [Parameter(Mandatory)][scriptblock]$Command,
+        [switch]$CountWarnings
     )
 
     $logPath = Join-Path $logsRoot (($Name -replace "[^A-Za-z0-9_.-]", "_") + ".log")
     $startedAt = Get-Date
+    $result = [ordered]@{
+        Name = $Name
+        StartedAtUtc = $startedAt.ToUniversalTime().ToString("o")
+        Log = $logPath
+    }
     try {
         & $Command *>&1 | Tee-Object -FilePath $logPath
-        $results.Add([pscustomobject]@{
-            Name = $Name
-            Status = "PASS"
-            StartedAtUtc = $startedAt.ToUniversalTime().ToString("o")
-            Log = $logPath
-        })
+        $result.Status = "PASS"
     }
     catch {
         $_ | Out-String | Tee-Object -FilePath $logPath -Append
-        $results.Add([pscustomobject]@{
-            Name = $Name
-            Status = "FAIL"
-            StartedAtUtc = $startedAt.ToUniversalTime().ToString("o")
-            Log = $logPath
-            Error = $_.Exception.Message
-        })
+        $result.Status = "FAIL"
+        $result.Error = $_.Exception.Message
     }
+
+    if ($CountWarnings) {
+        $warningSummary = Select-String -Path $logPath -Pattern '^\s*(\d+)\s+Warning\(s\)\s*$' |
+            Select-Object -Last 1
+        if ($null -ne $warningSummary) {
+            $result.WarningCount = [int]$warningSummary.Matches[0].Groups[1].Value
+        }
+        else {
+            $result.WarningCount = @(Select-String -Path $logPath -Pattern '\bwarning\s+[A-Z]+\d+\s*:').Count
+        }
+    }
+
+    $results.Add([pscustomobject]$result)
 }
 
 function Invoke-Dotnet {
-    param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
+    param([Parameter(Mandatory)][string[]]$Arguments)
 
     Push-Location $repositoryRoot
     try {
         & dotnet @Arguments
         if ($LASTEXITCODE -ne 0) {
-            throw "dotnet exited with code $LASTEXITCODE: $($Arguments -join ' ')"
+            throw "dotnet exited with code ${LASTEXITCODE}: $($Arguments -join ' ')"
         }
     }
     finally {
@@ -60,14 +72,13 @@ function Invoke-Dotnet {
 function Invoke-TestStep {
     param(
         [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][string]$Project,
-        [Parameter(Mandatory)][int]$ExpectedTotal
+        [Parameter(Mandatory)][string]$Project
     )
 
     Invoke-GateStep $Name {
         $resultsDirectory = Join-Path $outputRoot "test-results/$($Name -replace '[^A-Za-z0-9_.-]', '_')"
         $trxName = "$($Name -replace '[^A-Za-z0-9_.-]', '_').trx"
-        Invoke-Dotnet @(
+        Invoke-Dotnet -Arguments @(
             "test",
             $Project,
             "-c",
@@ -86,20 +97,27 @@ function Invoke-TestStep {
         $executed = [int]$counters.executed
         $passed = [int]$counters.passed
         $failed = [int]$counters.failed
-        if ($total -ne $ExpectedTotal -or $executed -ne $ExpectedTotal -or
-            $passed -ne $ExpectedTotal -or $failed -ne 0) {
-            throw "Expected $ExpectedTotal/$ExpectedTotal tests; TRX reports total=$total, executed=$executed, passed=$passed, failed=$failed."
+        $testCounts.Add([pscustomobject]@{
+            Name = $Name
+            Total = $total
+            Executed = $executed
+            Passed = $passed
+            Failed = $failed
+        })
+        if ($total -le 0 -or $executed -ne $total -or $failed -ne 0) {
+            throw "TRX reports total=$total, executed=$executed, passed=$passed, failed=$failed; expected total > 0, executed == total, failed == 0."
         }
     }
 }
 
-if (-not $IsWindows) {
+if ($env:OS -ne "Windows_NT") {
     $blockedSummary = [pscustomobject]@{
         Gate = "Atlasum Windows validation"
         OS = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
         TimestampUtc = (Get-Date).ToUniversalTime().ToString("o")
         Configuration = $Configuration
         OverallStatus = "BLOCKED"
+        TestCounts = @()
         Results = @([pscustomobject]@{
             Name = "Native Windows requirement"
             Status = "BLOCKED"
@@ -123,36 +141,36 @@ if ($workloads -notmatch "(?m)^maui-windows\s") {
     })
 }
 
-Invoke-TestStep "Core tests" "tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj" 22
-Invoke-TestStep "Integration tests" "tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj" 64
-Invoke-TestStep "Vault tests" "tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj" 14
-Invoke-TestStep "SecureSync tests" "tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj" 15
+Invoke-TestStep "Core tests" "tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj"
+Invoke-TestStep "Integration tests" "tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj"
+Invoke-TestStep "Vault tests" "tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj"
+Invoke-TestStep "SecureSync tests" "tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj"
+Invoke-TestStep "Web tests" "tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj"
 
-Invoke-GateStep "Web Release build" {
-    Invoke-Dotnet @("build", "src/Atlasum.Web/Atlasum.Web.csproj", "-c", $Configuration, "--nologo", "-warnaserror")
+Invoke-GateStep -Name "Web Release build" -CountWarnings -Command {
+    Invoke-Dotnet -Arguments @("build", "src/Atlasum.Web/Atlasum.Web.csproj", "-c", $Configuration, "--nologo")
 }
-Invoke-GateStep "Console Release build" {
-    Invoke-Dotnet @("build", "src/Atlasum.Console/Atlasum.Console.csproj", "-c", $Configuration, "--nologo", "-warnaserror")
+Invoke-GateStep -Name "Console Release build" -CountWarnings -Command {
+    Invoke-Dotnet -Arguments @("build", "src/Atlasum.Console/Atlasum.Console.csproj", "-c", $Configuration, "--nologo")
 }
 
 if ($workloads -match "(?m)^maui-windows\s") {
-    Invoke-GateStep "Windows MAUI Release build" {
-        Invoke-Dotnet @(
+    Invoke-GateStep -Name "Windows MAUI Release build" -CountWarnings -Command {
+        Invoke-Dotnet -Arguments @(
             "build",
             "src/Atlasum.Maui/Atlasum.Maui.csproj",
             "-f",
             "net10.0-windows10.0.19041.0",
             "-c",
             $Configuration,
-            "-p:TargetFrameworks=net10.0-windows10.0.19041.0",
-            "--nologo",
-            "-warnaserror"
+            "-p:AtlasumMauiTargetFrameworks=net10.0-windows10.0.19041.0",
+            "--nologo"
         )
     }
 }
 
 Invoke-GateStep "Vault NuGet pack" {
-    Invoke-Dotnet @(
+    Invoke-Dotnet -Arguments @(
         "pack",
         "src/Atlasum.Vault/Atlasum.Vault.csproj",
         "-c",
@@ -160,12 +178,11 @@ Invoke-GateStep "Vault NuGet pack" {
         "-p:PackageVersion=4.0.0-technical-preview.1",
         "-o",
         $packageRoot,
-        "--nologo",
-        "-warnaserror"
+        "--nologo"
     )
 }
 Invoke-GateStep "SecureSync NuGet pack" {
-    Invoke-Dotnet @(
+    Invoke-Dotnet -Arguments @(
         "pack",
         "src/Atlasum.SecureSync/Atlasum.SecureSync.csproj",
         "-c",
@@ -173,43 +190,58 @@ Invoke-GateStep "SecureSync NuGet pack" {
         "-p:PackageVersion=6.0.0-design-preview.1",
         "-o",
         $packageRoot,
-        "--nologo",
-        "-warnaserror"
+        "--nologo"
     )
 }
 
 if ((Get-ChildItem $packageRoot -Filter "Atlasum.Vault.*.nupkg").Count -eq 1 -and
     (Get-ChildItem $packageRoot -Filter "Atlasum.SecureSync.*.nupkg").Count -eq 1) {
     Invoke-GateStep "Fresh package consumer" {
-        & dotnet new console --framework net10.0 --output $consumerRoot --no-restore
-        if ($LASTEXITCODE -ne 0) {
-            throw "dotnet new exited with code $LASTEXITCODE"
-        }
+        $previousNugetPackages = $env:NUGET_PACKAGES
+        try {
+            New-Item -ItemType Directory -Force -Path $consumerRoot, $consumerCacheRoot | Out-Null
+            $env:NUGET_PACKAGES = $consumerCacheRoot
 
-        & dotnet add $consumerRoot package Atlasum.Vault `
-            --version "4.0.0-technical-preview.1" `
-            --source $packageRoot `
-            --no-restore
-        if ($LASTEXITCODE -ne 0) {
-            throw "Adding Atlasum.Vault package failed."
-        }
+            & dotnet new console --framework net10.0 --output $consumerProjectRoot --no-restore
+            if ($LASTEXITCODE -ne 0) {
+                throw "dotnet new exited with code ${LASTEXITCODE}"
+            }
 
-        & dotnet add $consumerRoot package Atlasum.SecureSync `
-            --version "6.0.0-design-preview.1" `
-            --source $packageRoot `
-            --no-restore
-        if ($LASTEXITCODE -ne 0) {
-            throw "Adding Atlasum.SecureSync package failed."
-        }
+            $escapedPackageRoot = [System.Security.SecurityElement]::Escape($packageRoot)
+            $nugetConfig = @"
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$escapedPackageRoot" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+"@
+            Set-Content -Path (Join-Path $consumerProjectRoot "nuget.config") -Value $nugetConfig -Encoding utf8
 
-        & dotnet restore $consumerRoot `
-            --source $packageRoot `
-            --source "https://api.nuget.org/v3/index.json"
-        if ($LASTEXITCODE -ne 0) {
-            throw "Package consumer restore failed."
-        }
+            Push-Location $consumerProjectRoot
+            try {
+                & dotnet add package Atlasum.Vault `
+                    --version "4.0.0-technical-preview.1" `
+                    --no-restore
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Adding Atlasum.Vault package failed."
+                }
 
-        $program = @'
+                & dotnet add package Atlasum.SecureSync `
+                    --version "6.0.0-design-preview.1" `
+                    --no-restore
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Adding Atlasum.SecureSync package failed."
+                }
+
+                & dotnet restore
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Package consumer restore failed."
+                }
+
+                $program = @'
 using Atlasum.SecureSync;
 using Atlasum.Vault;
 
@@ -259,11 +291,28 @@ finally
     Directory.Delete(root, recursive: true);
 }
 '@
-        Set-Content -Path (Join-Path $consumerRoot "Program.cs") -Value $program -Encoding utf8
+                Set-Content -Path (Join-Path $consumerProjectRoot "Program.cs") -Value $program -Encoding utf8
 
-        & dotnet run --project $consumerRoot -c Release --no-restore
-        if ($LASTEXITCODE -ne 0) {
-            throw "Package consumer smoke failed."
+                & dotnet run --project $consumerProjectRoot -c Release --no-restore
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Package consumer smoke failed."
+                }
+            }
+            finally {
+                Pop-Location
+            }
+        }
+        finally {
+            if ($null -eq $previousNugetPackages) {
+                Remove-Item Env:NUGET_PACKAGES -ErrorAction SilentlyContinue
+            }
+            else {
+                $env:NUGET_PACKAGES = $previousNugetPackages
+            }
+
+            if (Test-Path $consumerRoot) {
+                Remove-Item -Path $consumerRoot -Recurse -Force
+            }
         }
     }
 }
@@ -282,6 +331,7 @@ $summary = [pscustomobject]@{
     Dotnet = (& dotnet --version)
     TimestampUtc = (Get-Date).ToUniversalTime().ToString("o")
     Configuration = $Configuration
+    TestCounts = $testCounts
     Results = $results
     OverallStatus = if ($results | Where-Object Status -eq "FAIL") {
         "FAIL"

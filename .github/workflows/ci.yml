@@ -63,3 +63,34 @@ jobs:
               exit 1
             fi
           done
+
+  windows-maui:
+    name: Windows tests and MAUI build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install MAUI Windows workload
+        run: dotnet workload install maui-windows
+
+      - name: Run automated tests (Release)
+        run: |
+          dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj -c Release
+          dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj -c Release
+          dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj -c Release
+          dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj -c Release
+          dotnet test tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj -c Release
+
+      - name: Build MAUI Windows (Release)
+        run: >-
+          dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj
+          -f net10.0-windows10.0.19041.0
+          -c Release
+          -p:AtlasumMauiTargetFrameworks=net10.0-windows10.0.19041.0

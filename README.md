@@ -12,13 +12,15 @@ This status is evidence-based and distinguishes successful builds from platform 
 
 | Area | Status | Latest evidence |
 | --- | --- | --- |
-| Core tests | PASS | 22/22 on 2026-12-23 |
-| Integration tests | PASS | 79/79 M1 focused integration on 2026-12-26 |
-| Vault V4/V5/M0/M1 tests | PASS | 54/54 Vault tests on 2026-12-26 |
-| SecureSync V6 design-preview tests | PASS | 15/15 on 2026-12-24 |
-| Full regression | PASS | 170/170 Core, Integration, Vault and SecureSync tests on 2026-12-26 |
+| Core tests | PASS | 22/22 on 2026-12-30 (`DOTNET_ROLL_FORWARD=Major`) |
+| Integration tests | PASS / NOT RUN | 117 passed; 1 Windows-only test skipped on 2026-12-30 (`DOTNET_ROLL_FORWARD=Major`) |
+| Vault V4/V5/M0/M1 tests | PASS | 54/54 on 2026-12-30 (`DOTNET_ROLL_FORWARD=Major`) |
+| SecureSync V6 design-preview tests | PASS | 19/19 on 2026-12-30 (`DOTNET_ROLL_FORWARD=Major`) |
+| Web tests | PASS | 10/10 on 2026-12-30 (`DOTNET_ROLL_FORWARD=Major`) |
+| Full regression after task 6 | PASS / NOT RUN | 220 passed; 1 Windows-only test skipped across five projects on 2026-12-30 |
+| Windows validation gate | BLOCKED / NOT RUN | Gate execution unavailable: this Linux host has neither `powershell` nor `pwsh`; native Windows CI is pending |
 | Vault NuGet technical preview | PASS | Local `.nupkg` packed without warnings and passed a fresh-package consumer smoke |
-| Web and Console Release builds | PASS | Both built with 0 warnings and 0 errors on 2026-12-26 |
+| Web and Console Release builds | PASS | Web: 71 warnings/0 errors; Console: 3 warnings/0 errors on 2026-12-30 (Linux, .NET SDK 11.0.101) |
 | M1 Web intake smoke | PASS | Create/open/import/lock/reopen with synthetic mislabeled JPEG; 0 console errors |
 | Published Web health check | PASS | `GET /health` returned HTTP 200 and `Healthy` |
 | Full solution build on Linux | BLOCKED | The solution includes the Windows MAUI target and Windows XAML tooling |
@@ -59,6 +61,7 @@ dotnet test tests/Atlasum.Core.Tests/Atlasum.Core.Tests.csproj
 dotnet test tests/Atlasum.IntegrationTests/Atlasum.IntegrationTests.csproj
 dotnet test tests/Atlasum.Vault.Tests/Atlasum.Vault.Tests.csproj
 dotnet test tests/Atlasum.SecureSync.Tests/Atlasum.SecureSync.Tests.csproj
+dotnet test tests/Atlasum.Web.Tests/Atlasum.Web.Tests.csproj
 ```
 
 Build the Web and Console Release targets:
