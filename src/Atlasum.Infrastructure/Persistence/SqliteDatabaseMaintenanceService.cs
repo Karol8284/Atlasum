@@ -79,9 +79,10 @@ public sealed class SqliteDatabaseMaintenanceService
     internal static List<string> VerifySchema(
         SqliteConnection connection,
         bool requireIdentity,
-        bool requireComplete)
+        bool requireComplete,
+        bool checkContent = true)
     {
-        var errors = ReadIntegrityErrors(connection);
+        var errors = checkContent ? ReadIntegrityErrors(connection) : [];
         if (requireIdentity)
         {
             if (ReadPragmaInteger(connection, "application_id") != SqliteSchemaMetadata.ApplicationId)
@@ -120,7 +121,11 @@ public sealed class SqliteDatabaseMaintenanceService
         }
 
         errors.AddRange(ReadSchemaDefinitionErrors(connection, existingTableNames));
-        errors.AddRange(ReadForeignKeyErrors(connection));
+        if (checkContent)
+        {
+            errors.AddRange(ReadForeignKeyErrors(connection));
+        }
+
         errors.AddRange(ReadForeignKeyDefinitionErrors(connection, existingTableNames));
         errors.AddRange(ReadUniqueDefinitionErrors(connection, existingTableNames));
         return errors;
