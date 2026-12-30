@@ -84,13 +84,47 @@ public static class ProjectBackupService
     }
 
     /// <summary>
+    /// Clears a retention hold after explicit user confirmation and immediately applies cleanup.
+    /// </summary>
+    public static ulong ResumeRetention(
+        VaultSession session,
+        Guid mappingId,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var manifest = ReadManifest(session);
+        var mapping = manifest.Mappings.FirstOrDefault(item => item.MappingId == mappingId)
+            ?? throw new KeyNotFoundException("The selected folder mapping does not exist.");
+
+        if (!manifest.RetentionCleanupHeldMappingIds.Remove(mappingId))
+        {
+            return session.CurrentGeneration;
+        }
+
+        ApplyRetentionPolicy(
+            manifest,
+            mapping,
+            (timeProvider ?? TimeProvider.System).GetUtcNow());
+        return session.CommitBatch(
+            new Dictionary<string, byte[]>(StringComparer.Ordinal)
+            {
+                [ProjectBackupManifest.EntryName] = SerializeManifest(manifest)
+            },
+            FindUnreferencedProjectEntries(session, manifest));
+    }
+
+    /// <summary>
     /// Performs a read-only incremental snapshot of a mapped local folder in one atomic Vault batch commit.
     /// </summary>
-    public static ProjectSnapshotReport SnapshotFolder(VaultSession session, ProjectBackupMapping mapping)
+    public static ProjectSnapshotReport SnapshotFolder(
+        VaultSession session,
+        ProjectBackupMapping mapping,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(mapping);
         mapping.Validate();
+        var utcNow = (timeProvider ?? TimeProvider.System).GetUtcNow();
 
         var sourceRoot = Path.GetFullPath(mapping.SourceFolderPath);
         if (!Directory.Exists(sourceRoot))
@@ -286,55 +320,36 @@ public static class ProjectBackupService
         var directoriesChanged = !existingDirectoriesForPrefix.SetEquals(nextDirectoriesForPrefix);
         var removed = existingForPrefix.Keys.Count(path => !seenPaths.Contains(path));
 
-        // Update current manifest file index (keep all files outside this prefix untouched).
-        manifest.Files.RemoveAll(file => IsUnderPrefix(file.LogicalPath, prefix));
-        manifest.Files.AddRange(nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase));
-        manifest.Directories.RemoveAll(directory => IsUnderPrefix(directory, prefix));
-        manifest.Directories.AddRange(nextDirectoriesForPrefix.OrderBy(directory => directory, StringComparer.OrdinalIgnoreCase));
-
-        // Append retained snapshot generation (keeps older opaque entries for rollback/ransomware protection).
-        manifest.History.Add(new ProjectSnapshotGeneration(
-            nextGeneration,
-            mapping.MappingId,
-            prefix,
-            DateTimeOffset.UtcNow,
-            nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase).ToArray())
-        {
-            Directories = nextDirectoriesForPrefix
-                .OrderBy(directory => directory, StringComparer.OrdinalIgnoreCase)
-                .ToArray()
-        });
-
-        // Apply retention policy per mapping and delete only entries no longer referenced by any retained generation or current index.
-        var mappingHistory = manifest.History
-            .Where(item => item.MappingId == mapping.MappingId)
-            .OrderByDescending(item => item.Generation)
-            .ToArray();
-        if (mappingHistory.Length > mapping.RetentionCount)
-        {
-            var expiredGenerations = mappingHistory.Skip(mapping.RetentionCount).ToHashSet();
-            manifest.History.RemoveAll(item => expiredGenerations.Contains(item));
-        }
-
-        var referencedOpaquePaths = manifest.Files
-            .Select(file => file.OpaquePath)
-            .Concat(manifest.History.SelectMany(generation => generation.Files.Select(file => file.OpaquePath)))
-            .ToHashSet(StringComparer.Ordinal);
-
-        var removals = session.ListEntries()
-            .Select(entry => entry.Name)
-            .Where(name => name.StartsWith("proj-", StringComparison.Ordinal) && !referencedOpaquePaths.Contains(name))
-            .ToArray();
-
-        if (added == 0 &&
+        var hasPreviousSnapshot = manifest.History.Any(item => item.MappingId == mapping.MappingId);
+        if (hasPreviousSnapshot &&
+            added == 0 &&
             updated == 0 &&
             removed == 0 &&
-            !directoriesChanged &&
-            removals.Length == 0 &&
-            manifest.Version >= 2 &&
-            manifest.History.Count > 1)
+            !directoriesChanged)
         {
-            // No data changed; skip rewriting the Vault file.
+            if (manifest.Version < 2)
+            {
+                var migratedGeneration = session.CommitBatch(
+                    new Dictionary<string, byte[]>(StringComparer.Ordinal)
+                    {
+                        [ProjectBackupManifest.EntryName] = SerializeManifest(manifest)
+                    });
+                return new ProjectSnapshotReport(
+                    mapping.MappingId,
+                    prefix,
+                    migratedGeneration,
+                    0,
+                    0,
+                    unchanged,
+                    0,
+                    excluded,
+                    errors,
+                    retained)
+                {
+                    SkippedLinks = skippedLinks
+                };
+            }
+
             return new ProjectSnapshotReport(
                 mapping.MappingId,
                 prefix,
@@ -351,6 +366,40 @@ public static class ProjectBackupService
             };
         }
 
+        // Update current manifest file index (keep all files outside this prefix untouched).
+        manifest.Files.RemoveAll(file => IsUnderPrefix(file.LogicalPath, prefix));
+        manifest.Files.AddRange(nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase));
+        manifest.Directories.RemoveAll(directory => IsUnderPrefix(directory, prefix));
+        manifest.Directories.AddRange(nextDirectoriesForPrefix.OrderBy(directory => directory, StringComparer.OrdinalIgnoreCase));
+
+        // Append retained snapshot generation (keeps older opaque entries for rollback/ransomware protection).
+        manifest.History.Add(new ProjectSnapshotGeneration(
+            nextGeneration,
+            mapping.MappingId,
+            prefix,
+            utcNow,
+            nextFilesForPrefix.OrderBy(file => file.LogicalPath, StringComparer.OrdinalIgnoreCase).ToArray())
+        {
+            Directories = nextDirectoriesForPrefix
+                .OrderBy(directory => directory, StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+        });
+
+        var changedOrRemoved = checked(updated + removed);
+        var shouldHoldCleanup = existingForPrefix.Count >= 20 &&
+            ((long)changedOrRemoved * 100) > ((long)existingForPrefix.Count * 30);
+        if (shouldHoldCleanup &&
+            !manifest.RetentionCleanupHeldMappingIds.Contains(mapping.MappingId))
+        {
+            manifest.RetentionCleanupHeldMappingIds.Add(mapping.MappingId);
+        }
+
+        if (!manifest.RetentionCleanupHeldMappingIds.Contains(mapping.MappingId))
+        {
+            ApplyRetentionPolicy(manifest, mapping, utcNow);
+        }
+
+        var removals = FindUnreferencedProjectEntries(session, manifest);
         upserts[ProjectBackupManifest.EntryName] = SerializeManifest(manifest);
         var committedGeneration = session.CommitBatch(upserts, removals);
 
@@ -913,6 +962,38 @@ public static class ProjectBackupService
         }
 
         return logicalPath[prefixWithSlash.Length..];
+    }
+
+    private static void ApplyRetentionPolicy(
+        ProjectBackupManifest manifest,
+        ProjectBackupMapping mapping,
+        DateTimeOffset utcNow)
+    {
+        var mappingHistory = manifest.History
+            .Where(item => item.MappingId == mapping.MappingId)
+            .ToArray();
+        var retainedGenerations = SnapshotRetentionPolicy.SelectRetained(
+            mappingHistory,
+            utcNow,
+            mapping.RetentionCount);
+        manifest.History.RemoveAll(item =>
+            item.MappingId == mapping.MappingId &&
+            !retainedGenerations.Contains(item.Generation));
+    }
+
+    private static string[] FindUnreferencedProjectEntries(
+        VaultSession session,
+        ProjectBackupManifest manifest)
+    {
+        var referencedOpaquePaths = manifest.Files
+            .Select(file => file.OpaquePath)
+            .Concat(manifest.History.SelectMany(generation => generation.Files.Select(file => file.OpaquePath)))
+            .ToHashSet(StringComparer.Ordinal);
+        return session.ListEntries()
+            .Select(entry => entry.Name)
+            .Where(name => name.StartsWith("proj-", StringComparison.Ordinal) &&
+                           !referencedOpaquePaths.Contains(name))
+            .ToArray();
     }
 
     private static byte[] SerializeManifest(ProjectBackupManifest manifest) =>

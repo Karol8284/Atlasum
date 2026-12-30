@@ -458,6 +458,16 @@
                                                 }
                                             </div>
                                         }
+                                        @if (Model.ProjectManifest.RetentionCleanupHeldMappingIds.Contains(mapping.MappingId))
+                                        {
+                                            <div class="scan-message status--warning">
+                                                <strong>Porządkowanie historii jest wstrzymane z powodu dużej liczby zmian.</strong>
+                                            </div>
+                                            <form method="post" asp-page-handler="ResumeRetention">
+                                                <input type="hidden" name="MappingId" value="@mapping.MappingId" />
+                                                <button class="report-button" type="submit">To moje zmiany, wznów porządkowanie historii</button>
+                                            </form>
+                                        }
                                         <div class="action-row">
                                             <form method="post" asp-page-handler="RunSnapshot">
                                                 <input type="hidden" name="MappingId" value="@mapping.MappingId" />

@@ -189,6 +189,7 @@ public sealed class ProjectBackupManifest
     public List<ProjectFileRecord> Files { get; set; } = [];
     public List<string> Directories { get; set; } = [];
     public List<ProjectSnapshotGeneration> History { get; set; } = [];
+    public List<Guid> RetentionCleanupHeldMappingIds { get; set; } = [];
 }
 
 /// <summary>

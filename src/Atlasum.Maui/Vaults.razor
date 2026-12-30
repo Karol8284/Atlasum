@@ -277,6 +277,15 @@
                                         }
                                     </div>
                                 }
+                                @if (_projectManifest.RetentionCleanupHeldMappingIds.Contains(mapping.MappingId))
+                                {
+                                    <div class="scan-message status--warning">
+                                        <strong>Porządkowanie historii jest wstrzymane z powodu dużej liczby zmian.</strong>
+                                    </div>
+                                    <button class="report-button" type="button" @onclick="() => ResumeRetention(mapping.MappingId)">
+                                        To moje zmiany, wznów porządkowanie historii
+                                    </button>
+                                }
                                 <div class="action-row">
                                     <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)">Wykonaj backup teraz</button>
                                     <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)">Usuń mapowanie</button>
@@ -1007,6 +1016,28 @@
             or VaultException
             or IOException
             or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            Reload();
+        }
+    }
+
+    private void ResumeRetention(Guid mappingId)
+    {
+        try
+        {
+            VaultCatalog.ResumeProjectRetention(BrowserSessionId, mappingId);
+            SetSuccess("Wznowiono porządkowanie historii.");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or KeyNotFoundException
+            or InvalidOperationException
+            or VaultException
+            or IOException)
         {
             SetError(exception.Message);
         }
