@@ -48,7 +48,7 @@
                             <div class="vault-card__heading">
                                 <div>
                                     <p class="eyebrow">ZADANIE</p>
-                                    <h3><code>@job.JobId</code></h3>
+                                    <h3>@GetPolicy(job.JobId)?.DisplayName</h3>
                                 </div>
                                 <span class="status @(job.State == BackupJobState.Complete ? "status--ready" : job.State == BackupJobState.Failed ? "status--warning" : string.Empty)">
                                     @job.State.ToString().ToUpperInvariant()
@@ -80,14 +80,60 @@
                                 }
                                 else
                                 {
-                                    <button class="report-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => PauseAsync(job.JobId, 30)">
+                                    <button class="report-button" type="button" disabled="@_busy" @onclick="() => PauseAsync(job.JobId, 30)">
                                         Wstrzymaj na 30 min
                                     </button>
-                                    <button class="report-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => PauseAsync(job.JobId, 0)">
+                                    <button class="report-button" type="button" disabled="@_busy" @onclick="() => PauseAsync(job.JobId, 0)">
                                         Wstrzymaj do wznowienia
                                     </button>
                                 }
                             </div>
+                            @if (GetPolicy(job.JobId) is { } policy)
+                            {
+                                var editor = GetEditor(policy);
+                                <details class="vault-inline-form">
+                                    <summary>Reguły synchronizacji · @policy.RepositoryId</summary>
+                                    <label class="vault-checkbox-field">
+                                        <input type="checkbox" @bind="editor.RunOnStartup" />
+                                        Uruchamiaj przy logowaniu
+                                    </label>
+                                    <label class="vault-checkbox-field">
+                                        <input type="checkbox" @bind="editor.RunOnShutdown" />
+                                        Uruchamiaj przy wylogowaniu
+                                    </label>
+                                    <label class="vault-checkbox-field">
+                                        <input type="checkbox" @bind="editor.RunOnNetworkConnection" />
+                                        Uruchamiaj po zmianie sieci
+                                    </label>
+                                    <label class="vault-checkbox-field">
+                                        <input type="checkbox" @bind="editor.RunOnDeviceConnection" />
+                                        Uruchamiaj po podłączeniu urządzenia
+                                    </label>
+                                    <label class="vault-checkbox-field">
+                                        <input type="checkbox" @bind="editor.AllowMeteredNetwork" />
+                                        Zezwalaj na sieć taryfową
+                                    </label>
+                                    <label>
+                                        Interwał w godzinach (0 = wyłączony)
+                                        <input type="number" min="0" step="0.5" @bind="editor.IntervalHours" />
+                                    </label>
+                                    <label>
+                                        Godziny lokalne (HH:mm, przecinki)
+                                        <input @bind="editor.DailyTimes" placeholder="02:00, 14:30" />
+                                    </label>
+                                    <label>
+                                        Dozwolone SSID/profil(e) sieci
+                                        <input @bind="editor.NetworkNames" placeholder="HomeNetwork, Biuro" />
+                                    </label>
+                                    <label>
+                                        Dozwolone identyfikatory Bluetooth/dysku
+                                        <input @bind="editor.DeviceIds" placeholder="backup-disk-id" />
+                                    </label>
+                                    <button class="refresh-button" type="button" disabled="@_busy" @onclick="() => SavePolicyAsync(editor.JobId)">
+                                        Zapisz reguły
+                                    </button>
+                                </details>
+                            }
                         </article>
                     }
                 </div>
@@ -140,6 +186,7 @@
     private bool _busy;
     private CancellationTokenSource? _lifecycle = new();
     private Task? _refreshLoop;
+    private readonly Dictionary<Guid, TriggerEditor> _editors = [];
 
     protected override async Task OnInitializedAsync()
     {
@@ -171,6 +218,10 @@
             _snapshot = await WorkerControl.GetSnapshotAsync(
                 _lifecycle?.Token ?? CancellationToken.None);
             _error = null;
+            foreach (var policy in _snapshot.Policies)
+            {
+                _editors.TryAdd(policy.JobId, TriggerEditor.From(policy));
+            }
         }
         catch (Exception exception) when (
             exception is IOException
@@ -203,6 +254,29 @@
     private Task ResumeAsync(Guid jobId) =>
         RunControlAsync(() => WorkerControl.ResumeAsync(jobId));
 
+    private BackupWorkerJobPolicy? GetPolicy(Guid jobId) =>
+        _snapshot?.Policies.FirstOrDefault(policy => policy.JobId == jobId);
+
+    private TriggerEditor GetEditor(BackupWorkerJobPolicy policy) =>
+        _editors.TryGetValue(policy.JobId, out var editor)
+            ? editor
+            : (_editors[policy.JobId] = TriggerEditor.From(policy));
+
+    private Task SavePolicyAsync(Guid jobId) =>
+        RunControlAsync(async () =>
+        {
+            if (!_editors.TryGetValue(jobId, out var editor))
+            {
+                throw new InvalidOperationException("Nie znaleziono edytora reguł.");
+            }
+
+            await WorkerControl.UpdateTriggerPolicyAsync(
+                jobId,
+                editor.ToPolicy());
+            _editors.Remove(jobId);
+            await RefreshAsync();
+        });
+
     private async Task RunControlAsync(Func<Task> action)
     {
         _busy = true;
@@ -213,6 +287,7 @@
         }
         catch (Exception exception) when (
             exception is IOException
+            or ArgumentException
             or TimeoutException
             or InvalidOperationException)
         {
@@ -249,5 +324,66 @@
         _lifecycle?.Cancel();
         _lifecycle?.Dispose();
         _lifecycle = null;
+    }
+
+    private sealed class TriggerEditor
+    {
+        public required Guid JobId { get; init; }
+        public bool RunOnStartup { get; set; }
+        public bool RunOnShutdown { get; set; }
+        public bool RunOnNetworkConnection { get; set; }
+        public bool RunOnDeviceConnection { get; set; }
+        public bool AllowMeteredNetwork { get; set; }
+        public double IntervalHours { get; set; }
+        public string DailyTimes { get; set; } = string.Empty;
+        public string NetworkNames { get; set; } = string.Empty;
+        public string DeviceIds { get; set; } = string.Empty;
+
+        public static TriggerEditor From(BackupWorkerJobPolicy policy) =>
+            new()
+            {
+                JobId = policy.JobId,
+                RunOnStartup = policy.Triggers.RunOnStartup,
+                RunOnShutdown = policy.Triggers.RunOnShutdown,
+                RunOnNetworkConnection = policy.Triggers.RunOnNetworkConnection,
+                RunOnDeviceConnection = policy.Triggers.RunOnDeviceConnection,
+                AllowMeteredNetwork = policy.Triggers.AllowMeteredNetwork,
+                IntervalHours = policy.Triggers.Interval?.TotalHours ?? 0,
+                DailyTimes = string.Join(
+                    ", ",
+                    policy.Triggers.DailyLocalTimes.Select(time => time.ToString("HH:mm"))),
+                NetworkNames = string.Join(", ", policy.Triggers.AllowedNetworkNames),
+                DeviceIds = string.Join(", ", policy.Triggers.AllowedDeviceIds)
+            };
+
+        public BackupTriggerPolicy ToPolicy()
+        {
+            var times = DailyTimes
+                .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(value => TimeOnly.TryParse(value, out var time)
+                    ? time
+                    : throw new ArgumentException($"Nieprawidłowa godzina: {value}."))
+                .ToArray();
+            if (IntervalHours < 0)
+            {
+                throw new ArgumentException("Interwał nie może być ujemny.");
+            }
+
+            return new BackupTriggerPolicy(
+                RunOnStartup,
+                RunOnShutdown,
+                RunOnNetworkConnection,
+                RunOnDeviceConnection,
+                IntervalHours > 0 ? TimeSpan.FromHours(IntervalHours) : null,
+                times,
+                SplitList(NetworkNames),
+                SplitList(DeviceIds),
+                AllowMeteredNetwork);
+        }
+
+        private static string[] SplitList(string value) =>
+            value.Split(
+                [',', ';'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }

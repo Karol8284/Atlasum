@@ -106,6 +106,24 @@ public sealed class ResticBackupCoordinatorTests
         Assert.Equal(1, engine.BackupCalls);
     }
 
+    [Fact]
+    public async Task Pause_ShouldCancelRunningBackupAndKeepJobPaused()
+    {
+        var engine = new BlockingBackupEngine();
+        var job = CreateJob(new BackupTriggerPolicy());
+        var coordinator = new ResticBackupCoordinator(engine, [job]);
+
+        var running = coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(BackupTriggerKind.Manual));
+        await engine.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        coordinator.Pause(job.JobId, "internet is too slow");
+        var result = Assert.Single(await running);
+
+        Assert.True(result.Started);
+        Assert.Equal(BackupJobState.Paused, result.State);
+        Assert.Equal(BackupJobState.Paused, Assert.Single(coordinator.GetStatuses()).State);
+    }
+
     private static BackupJobDefinition CreateJob(BackupTriggerPolicy policy) =>
         new(
             Guid.NewGuid(),
@@ -154,6 +172,54 @@ public sealed class ResticBackupCoordinatorTests
             return Task.FromResult(new BackupOperationResult(
                 BackupOperationState.Complete,
                 "snapshot-" + BackupCalls));
+        }
+
+        public Task<IReadOnlyList<BackupSnapshot>> ListSnapshotsAsync(
+            string repositoryId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<BackupSnapshot>>([]);
+
+        public Task<BackupOperationResult> RestoreAsync(
+            RestoreRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+    }
+
+    private sealed class BlockingBackupEngine : IBackupEngine
+    {
+        public TaskCompletionSource Started { get; } = new(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<BackupOperationResult> InitializeRepositoryAsync(
+            string repositoryId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+
+        public Task<BackupOperationResult> CheckRepositoryAsync(
+            string repositoryId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+
+        public Task<BackupRetentionPlan> PreviewRetentionAsync(
+            string repositoryId,
+            BackupRetentionPolicy policy,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupRetentionPlan([], []));
+
+        public Task<BackupOperationResult> ApplyRetentionAsync(
+            string repositoryId,
+            BackupRetentionPolicy policy,
+            IReadOnlyList<string> approvedSnapshotIdsToRemove,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+
+        public async Task<BackupOperationResult> BackupAsync(
+            BackupRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new BackupOperationResult(BackupOperationState.Cancelled);
         }
 
         public Task<IReadOnlyList<BackupSnapshot>> ListSnapshotsAsync(

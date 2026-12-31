@@ -13,30 +13,34 @@ public sealed class ResticBackupControlHost
     private readonly ResticBackupCoordinator _coordinator;
     private readonly ResticBackupRuntime _runtime;
     private readonly string _pipeName;
+    private readonly Func<Guid, BackupTriggerPolicy, Task>? _persistPolicy;
     private readonly ConcurrentDictionary<Guid, BackupProgress> _progress = [];
 
     public ResticBackupControlHost(
         ResticBackupCoordinator coordinator,
         ResticBackupRuntime runtime,
         IBackupProgressSource progressSource,
-        string pipeName = DefaultPipeName)
+        string pipeName = DefaultPipeName,
+        Func<Guid, BackupTriggerPolicy, Task>? persistPolicy = null)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         ArgumentNullException.ThrowIfNull(progressSource);
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         _pipeName = pipeName;
+        _persistPolicy = persistPolicy;
         progressSource.ProgressChanged += progress => _progress[progress.OperationId] = progress;
     }
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
+        var activeClients = new List<Task>();
         while (!cancellationToken.IsCancellationRequested)
         {
-            await using var pipe = new NamedPipeServerStream(
+            var pipe = new NamedPipeServerStream(
                 _pipeName,
                 PipeDirection.InOut,
-                1,
+                16,
                 PipeTransmissionMode.Byte,
                 PipeOptions.Asynchronous,
                 64 * 1024,
@@ -44,15 +48,25 @@ public sealed class ResticBackupControlHost
             try
             {
                 await pipe.WaitForConnectionAsync(cancellationToken);
-                await HandleClientAsync(pipe, cancellationToken);
+                activeClients.Add(HandleClientAsync(pipe, cancellationToken));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                return;
+                await pipe.DisposeAsync();
+                break;
             }
             catch (IOException)
             {
+                await pipe.DisposeAsync();
             }
+        }
+
+        try
+        {
+            await Task.WhenAll(activeClients);
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -60,49 +74,63 @@ public sealed class ResticBackupControlHost
         NamedPipeServerStream pipe,
         CancellationToken cancellationToken)
     {
-        using var reader = new StreamReader(
-            pipe,
-            Encoding.UTF8,
-            detectEncodingFromByteOrderMarks: false,
-            bufferSize: 4096,
-            leaveOpen: true);
-        await using var writer = new StreamWriter(
-            pipe,
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
-            bufferSize: 4096,
-            leaveOpen: true)
-        {
-            AutoFlush = true,
-            NewLine = "\n"
-        };
-
-        var line = await reader.ReadLineAsync(cancellationToken);
-        if (string.IsNullOrWhiteSpace(line))
-        {
-            return;
-        }
-
-        BackupControlResponse response;
         try
         {
-            var request = JsonSerializer.Deserialize<BackupControlRequest>(
-                line,
-                s_jsonOptions)
-                ?? throw new InvalidDataException("The backup control request is empty.");
-            response = await ExecuteAsync(request, cancellationToken);
-        }
-        catch (Exception exception) when (
-            exception is ArgumentException
-            or InvalidOperationException
-            or KeyNotFoundException
-            or JsonException)
-        {
-            response = new BackupControlResponse(Error: exception.Message);
-        }
+            await using (pipe)
+            {
+                using var reader = new StreamReader(
+                    pipe,
+                    Encoding.UTF8,
+                    detectEncodingFromByteOrderMarks: false,
+                    bufferSize: 4096,
+                    leaveOpen: true);
+                await using var writer = new StreamWriter(
+                    pipe,
+                    new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                    bufferSize: 4096,
+                    leaveOpen: true)
+                {
+                    AutoFlush = true,
+                    NewLine = "\n"
+                };
 
-        await writer.WriteLineAsync(
-            JsonSerializer.Serialize(response, s_jsonOptions).AsMemory(),
-            cancellationToken);
+                var line = await reader.ReadLineAsync(cancellationToken);
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    return;
+                }
+
+                BackupControlResponse response;
+                try
+                {
+                    var request = JsonSerializer.Deserialize<BackupControlRequest>(
+                        line,
+                        s_jsonOptions)
+                        ?? throw new InvalidDataException("The backup control request is empty.");
+                    response = await ExecuteAsync(request, cancellationToken);
+                }
+                catch (Exception exception) when (
+                    exception is ArgumentException
+                    or InvalidOperationException
+                    or KeyNotFoundException
+                    or JsonException)
+                {
+                    response = new BackupControlResponse(Error: exception.Message);
+                }
+
+                await writer.WriteLineAsync(
+                    JsonSerializer.Serialize(response, s_jsonOptions).AsMemory(),
+                    cancellationToken);
+                await writer.FlushAsync(cancellationToken);
+                await reader.ReadLineAsync(cancellationToken);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
     }
 
     private async Task<BackupControlResponse> ExecuteAsync(
@@ -119,7 +147,8 @@ public sealed class ResticBackupControlHost
                             .Where(progress =>
                                 progress.State is BackupProgressState.Running or BackupProgressState.Incomplete)
                             .OrderByDescending(progress => progress.OperationId)
-                            .ToArray()));
+                            .ToArray(),
+                        _coordinator.GetPolicies()));
             case BackupControlAction.Trigger when request.Trigger is not null:
                 await _runtime.EnqueueAsync(request.Trigger, cancellationToken);
                 return new BackupControlResponse();
@@ -133,6 +162,16 @@ public sealed class ResticBackupControlHost
                 return new BackupControlResponse();
             case BackupControlAction.Resume when request.JobId is Guid jobId:
                 _coordinator.Resume(jobId);
+                return new BackupControlResponse();
+            case BackupControlAction.UpdatePolicy
+                when request.JobId is Guid jobId &&
+                     request.Policy is not null:
+                if (_persistPolicy is not null)
+                {
+                    await _persistPolicy(jobId, request.Policy);
+                }
+
+                _coordinator.UpdateTriggerPolicy(jobId, request.Policy);
                 return new BackupControlResponse();
             default:
                 throw new ArgumentException("The backup control request is invalid.");
@@ -195,6 +234,17 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
                 jobId),
             cancellationToken);
 
+    public Task UpdateTriggerPolicyAsync(
+        Guid jobId,
+        BackupTriggerPolicy policy,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(
+            new BackupControlRequest(
+                BackupControlAction.UpdatePolicy,
+                jobId,
+                Policy: policy),
+            cancellationToken);
+
     private async Task<BackupControlResponse> SendAsync(
         BackupControlRequest request,
         CancellationToken cancellationToken)
@@ -237,6 +287,8 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
             s_jsonOptions)
             ?? throw new InvalidDataException(
                 "The backup worker returned an empty control response.");
+        await writer.WriteLineAsync("ack".AsMemory(), timeout.Token);
+        await writer.FlushAsync(timeout.Token);
         if (!string.IsNullOrWhiteSpace(response.Error))
         {
             throw new InvalidOperationException(response.Error);
@@ -251,7 +303,8 @@ internal enum BackupControlAction
     Snapshot,
     Trigger,
     Pause,
-    Resume
+    Resume,
+    UpdatePolicy
 }
 
 internal sealed record BackupControlRequest(
@@ -259,7 +312,8 @@ internal sealed record BackupControlRequest(
     Guid? JobId = null,
     string? Reason = null,
     long? PauseDurationSeconds = null,
-    BackupTriggerContext? Trigger = null);
+    BackupTriggerContext? Trigger = null,
+    BackupTriggerPolicy? Policy = null);
 
 internal sealed record BackupControlResponse(
     BackupWorkerSnapshot? Snapshot = null,

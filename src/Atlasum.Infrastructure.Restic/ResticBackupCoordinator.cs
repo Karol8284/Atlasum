@@ -1,4 +1,5 @@
 using Atlasum.Application.Backup;
+using System.Collections.Concurrent;
 
 namespace Atlasum.Infrastructure.Restic;
 
@@ -6,9 +7,10 @@ public sealed class ResticBackupCoordinator
 {
     private readonly IBackupEngine _engine;
     private readonly TimeProvider _timeProvider;
-    private readonly IReadOnlyList<BackupJobDefinition> _jobs;
-    private readonly Dictionary<Guid, BackupJobStatus> _statuses;
+    private readonly ConcurrentDictionary<Guid, BackupJobDefinition> _jobs;
+    private readonly ConcurrentDictionary<Guid, BackupJobStatus> _statuses;
     private readonly Dictionary<Guid, DateTimeOffset> _lastScheduleMinute = [];
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _runningCancellations = [];
     private readonly SemaphoreSlim _triggerGate = new(1, 1);
 
     public ResticBackupCoordinator(
@@ -19,22 +21,25 @@ public sealed class ResticBackupCoordinator
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(jobs);
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _jobs = jobs.ToArray();
-        if (_jobs.Select(job => job.JobId).Distinct().Count() != _jobs.Count)
+        var jobList = jobs.ToList();
+        if (jobList.Select(job => job.JobId).Distinct().Count() != jobList.Count)
         {
             throw new ArgumentException(
                 "Backup job identifiers must be unique.",
                 nameof(jobs));
         }
 
-        foreach (var job in _jobs)
+        foreach (var job in jobList)
         {
             Validate(job);
         }
 
-        _statuses = _jobs.ToDictionary(
+        _jobs = new ConcurrentDictionary<Guid, BackupJobDefinition>(
+            jobList.ToDictionary(job => job.JobId));
+        _statuses = new ConcurrentDictionary<Guid, BackupJobStatus>(
+            jobList.ToDictionary(
             job => job.JobId,
-            job => new BackupJobStatus(job.JobId, BackupJobState.Idle));
+            job => new BackupJobStatus(job.JobId, BackupJobState.Idle)));
     }
 
     public event Action<BackupJobStatus>? StatusChanged;
@@ -43,6 +48,30 @@ public sealed class ResticBackupCoordinator
         _statuses.Values
             .OrderBy(status => status.JobId)
             .ToArray();
+
+    public IReadOnlyList<BackupWorkerJobPolicy> GetPolicies() =>
+        _jobs.Values
+            .OrderBy(job => job.DisplayName ?? job.JobId.ToString())
+            .Select(job => new BackupWorkerJobPolicy(
+                job.JobId,
+                job.DisplayName ?? job.JobId.ToString(),
+                job.RepositoryId,
+                job.Triggers))
+            .ToArray();
+
+    public void UpdateTriggerPolicy(
+        Guid jobId,
+        BackupTriggerPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!_jobs.TryGetValue(jobId, out var job))
+        {
+            throw new KeyNotFoundException($"Backup job '{jobId}' does not exist.");
+        }
+
+        Validate(job with { Triggers = policy });
+        _jobs[jobId] = job with { Triggers = policy };
+    }
 
     public void Pause(
         Guid jobId,
@@ -55,10 +84,10 @@ public sealed class ResticBackupCoordinator
             throw new KeyNotFoundException($"Backup job '{jobId}' does not exist.");
         }
 
-        if (status.State == BackupJobState.Running)
+        if (status.State == BackupJobState.Running &&
+            _runningCancellations.TryGetValue(jobId, out var runningCancellation))
         {
-            throw new InvalidOperationException(
-                "A running backup must be cancelled through its operation token before pausing the job.");
+            runningCancellation.Cancel();
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -95,7 +124,7 @@ public sealed class ResticBackupCoordinator
         {
             var now = _timeProvider.GetUtcNow();
             var results = new List<BackupCoordinatorResult>();
-            foreach (var job in _jobs)
+            foreach (var job in _jobs.Values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var status = _statuses[job.JobId];
@@ -120,6 +149,9 @@ public sealed class ResticBackupCoordinator
                     LastError = null
                 });
                 RecordScheduleMinute(job.JobId, trigger.Kind, now);
+                using var jobCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken);
+                _runningCancellations[job.JobId] = jobCancellation;
                 try
                 {
                     var operation = await _engine.BackupAsync(
@@ -127,7 +159,7 @@ public sealed class ResticBackupCoordinator
                             job.RepositoryId,
                             job.SourcePath,
                             job.ExclusionPatterns),
-                        cancellationToken);
+                        jobCancellation.Token);
                     var completedState = operation.State == BackupOperationState.Complete
                         ? BackupJobState.Complete
                         : BackupJobState.Failed;
@@ -151,6 +183,23 @@ public sealed class ResticBackupCoordinator
                         true,
                         completedState,
                         OperationResult: operation));
+                }
+                catch (OperationCanceledException) when (
+                    jobCancellation.IsCancellationRequested &&
+                    !cancellationToken.IsCancellationRequested)
+                {
+                    SetStatus(_statuses[job.JobId] with
+                    {
+                        State = BackupJobState.Paused,
+                        LastCompletedAtUtc = _timeProvider.GetUtcNow(),
+                        LastError = "Backup cancelled and paused by the user."
+                    });
+                    results.Add(new BackupCoordinatorResult(
+                        job.JobId,
+                        true,
+                        BackupJobState.Paused,
+                        "Backup cancelled and paused by the user."));
+                    continue;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -178,6 +227,12 @@ public sealed class ResticBackupCoordinator
                         true,
                         BackupJobState.Failed,
                         exception.Message));
+                }
+                finally
+                {
+                    _runningCancellations.TryRemove(
+                        job.JobId,
+                        out _);
                 }
             }
 
