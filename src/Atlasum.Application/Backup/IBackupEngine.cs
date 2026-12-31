@@ -2,6 +2,14 @@ namespace Atlasum.Application.Backup;
 
 public interface IBackupEngine
 {
+    Task<BackupOperationResult> InitializeRepositoryAsync(
+        string repositoryId,
+        CancellationToken cancellationToken = default);
+
+    Task<BackupOperationResult> CheckRepositoryAsync(
+        string repositoryId,
+        CancellationToken cancellationToken = default);
+
     Task<BackupOperationResult> BackupAsync(
         BackupRequest request,
         CancellationToken cancellationToken = default);

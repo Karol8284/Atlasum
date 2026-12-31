@@ -41,6 +41,23 @@ public sealed class ResticBackupEngineTests
     }
 
     [ResticFact]
+    public async Task InitializeAndCheckRepository_ShouldComplete()
+    {
+        await using var fixture = await ResticFixture.CreateAsync(initialize: false);
+        var engine = fixture.CreateEngine();
+
+        var initialized = await engine.InitializeRepositoryAsync(
+            "primary",
+            CancellationToken.None);
+        var checkedRepository = await engine.CheckRepositoryAsync(
+            "primary",
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, initialized.State);
+        Assert.Equal(BackupOperationState.Complete, checkedRepository.State);
+    }
+
+    [ResticFact]
     public async Task BackupAndRestore_ShouldReturnIdenticalTree()
     {
         await using var fixture = await ResticFixture.CreateAsync();
@@ -209,16 +226,20 @@ public sealed class ResticBackupEngineTests
         public string Root { get; }
         public string Repository { get; }
 
-        public static async Task<ResticFixture> CreateAsync()
+        public static async Task<ResticFixture> CreateAsync(bool initialize = true)
         {
             var root = Path.Combine(Path.GetTempPath(), "Atlasum.Restic.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             var repository = Path.Combine(root, "repository");
             var fixture = new ResticFixture(root, repository);
             Directory.CreateDirectory(repository);
-            await RunResticAsync(
-                ["init", "--repo", repository],
-                Password);
+            if (initialize)
+            {
+                await RunResticAsync(
+                    ["init", "--repo", repository],
+                    Password);
+            }
+
             return fixture;
         }
 

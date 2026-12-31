@@ -18,6 +18,39 @@ public sealed class ResticBackupEngine : IBackupEngine
         ArgumentException.ThrowIfNullOrWhiteSpace(_options.ExecutablePath);
     }
 
+    public async Task<BackupOperationResult> InitializeRepositoryAsync(
+        string repositoryId,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateIdentifier(repositoryId);
+        var processResult = await RunAsync(
+            repositoryId,
+            [
+                "--repo",
+                ResolveRepository(repositoryId),
+                "--json",
+                "init"
+            ],
+            cancellationToken);
+        return ParseRepositoryOperation(processResult);
+    }
+
+    public async Task<BackupOperationResult> CheckRepositoryAsync(
+        string repositoryId,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateIdentifier(repositoryId);
+        var processResult = await RunAsync(
+            repositoryId,
+            [
+                "--repo",
+                ResolveRepository(repositoryId),
+                "check"
+            ],
+            cancellationToken);
+        return ParseRepositoryOperation(processResult);
+    }
+
     public async Task<BackupOperationResult> BackupAsync(
         BackupRequest request,
         CancellationToken cancellationToken = default)
@@ -211,6 +244,34 @@ public sealed class ResticBackupEngine : IBackupEngine
         {
             process?.Dispose();
         }
+    }
+
+    private static BackupOperationResult ParseRepositoryOperation(
+        ResticProcessResult processResult)
+    {
+        if (processResult.FailureReason is { } failureReason)
+        {
+            return new BackupOperationResult(
+                BackupOperationState.Failed,
+                FailureReason: failureReason);
+        }
+
+        if (processResult.ExitCode == 130)
+        {
+            return new BackupOperationResult(BackupOperationState.Cancelled);
+        }
+
+        var problems = processResult.StandardError
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+        return processResult.ExitCode == 0
+            ? new BackupOperationResult(BackupOperationState.Complete, Problems: problems)
+            : new BackupOperationResult(
+                BackupOperationState.Failed,
+                Problems: problems,
+                FailureReason: ResticJsonParser.GetFailureReason(
+                    processResult.ExitCode,
+                    problems));
     }
 
     private string ResolveRepository(string repositoryId)
