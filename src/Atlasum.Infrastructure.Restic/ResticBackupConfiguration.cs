@@ -37,6 +37,57 @@ public sealed class ResticBackupConfiguration
             CacheDirectory = CacheDirectory
         };
 
+    public static async Task SaveTriggerPolicyAsync(
+        string path,
+        Guid jobId,
+        BackupTriggerPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var fullPath = Path.GetFullPath(path);
+        var configuration = Load(fullPath);
+        var jobIndex = configuration.Jobs.FindIndex(job => job.JobId == jobId);
+        if (jobIndex < 0)
+        {
+            throw new KeyNotFoundException($"Backup job '{jobId}' does not exist.");
+        }
+
+        configuration.Jobs[jobIndex] = configuration.Jobs[jobIndex] with
+        {
+            Triggers = policy
+        };
+        configuration.Validate();
+        var temporaryPath = fullPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var stream = new FileStream(
+                             temporaryPath,
+                             FileMode.CreateNew,
+                             FileAccess.Write,
+                             FileShare.None,
+                             4096,
+                             FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await JsonSerializer.SerializeAsync(
+                    stream,
+                    configuration,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                    {
+                        WriteIndented = true
+                    });
+                await stream.FlushAsync();
+            }
+
+            File.Move(temporaryPath, fullPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                File.Delete(temporaryPath);
+            }
+        }
+    }
+
     private void Validate()
     {
         if (Version != 1)

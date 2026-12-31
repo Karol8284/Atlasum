@@ -84,4 +84,57 @@ public sealed class ResticBackupConfigurationTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public async Task SaveTriggerPolicy_ShouldPersistOnlySelectedJobPolicy()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(
+                path,
+                """
+                {
+                  "version": 1,
+                  "executablePath": "restic",
+                  "repositories": { "projects": "/synthetic/repository" },
+                  "jobs": [{
+                    "jobId": "11111111-2222-3333-4444-555555555555",
+                    "repositoryId": "projects",
+                    "sourcePath": "/synthetic/source",
+                    "triggers": {
+                      "runOnStartup": false,
+                      "dailyLocalTimes": ["02:00"]
+                    }
+                  }]
+                }
+                """);
+            var id = Guid.Parse("11111111-2222-3333-4444-555555555555");
+            var policy = new Atlasum.Application.Backup.BackupTriggerPolicy(
+                RunOnStartup: true,
+                DailyLocalTimes: [new TimeOnly(23, 30)],
+                AllowedNetworkNames: ["HomeNetwork"],
+                AllowedDeviceIds: ["backup-disk"]);
+
+            await ResticBackupConfiguration.SaveTriggerPolicyAsync(
+                path,
+                id,
+                policy);
+
+            var updated = ResticBackupConfiguration.Load(path);
+            var job = Assert.Single(updated.Jobs);
+            Assert.True(job.Triggers.RunOnStartup);
+            Assert.Equal(
+                [new TimeOnly(23, 30)],
+                job.Triggers.DailyLocalTimes);
+            Assert.Equal(["HomeNetwork"], job.Triggers.AllowedNetworkNames);
+            Assert.Equal(["backup-disk"], job.Triggers.AllowedDeviceIds);
+            Assert.Equal("/synthetic/repository", updated.Repositories["projects"]);
+            Assert.Equal("/synthetic/source", job.SourcePath);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

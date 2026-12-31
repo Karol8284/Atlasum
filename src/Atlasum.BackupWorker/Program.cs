@@ -55,7 +55,12 @@ environment.Start();
 var controlHost = new ResticBackupControlHost(
     coordinator,
     runtime,
-    engine);
+    engine,
+    persistPolicy: async (jobId, policy) =>
+        await ResticBackupConfiguration.SaveTriggerPolicyAsync(
+            configPath,
+            jobId,
+            policy));
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
 {

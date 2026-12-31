@@ -43,7 +43,8 @@ public sealed record BackupJobDefinition(
     string RepositoryId,
     string SourcePath,
     BackupTriggerPolicy Triggers,
-    IReadOnlyList<string>? ExclusionPatterns = null)
+    IReadOnlyList<string>? ExclusionPatterns = null,
+    string? DisplayName = null)
 {
     public IReadOnlyList<string> ExclusionPatterns { get; init; } =
         ExclusionPatterns ?? [];
@@ -81,7 +82,18 @@ public sealed record BackupCoordinatorResult(
 
 public sealed record BackupWorkerSnapshot(
     IReadOnlyList<BackupJobStatus> Jobs,
-    IReadOnlyList<BackupProgress> ActiveProgress);
+    IReadOnlyList<BackupProgress> ActiveProgress,
+    IReadOnlyList<BackupWorkerJobPolicy>? Policies = null)
+{
+    public IReadOnlyList<BackupWorkerJobPolicy> Policies { get; init; } =
+        Policies ?? [];
+}
+
+public sealed record BackupWorkerJobPolicy(
+    Guid JobId,
+    string DisplayName,
+    string RepositoryId,
+    BackupTriggerPolicy Triggers);
 
 public interface IBackupWorkerControl
 {
@@ -100,5 +112,10 @@ public interface IBackupWorkerControl
 
     Task ResumeAsync(
         Guid jobId,
+        CancellationToken cancellationToken = default);
+
+    Task UpdateTriggerPolicyAsync(
+        Guid jobId,
+        BackupTriggerPolicy policy,
         CancellationToken cancellationToken = default);
 }

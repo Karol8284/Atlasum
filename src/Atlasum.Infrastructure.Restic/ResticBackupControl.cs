@@ -13,19 +13,22 @@ public sealed class ResticBackupControlHost
     private readonly ResticBackupCoordinator _coordinator;
     private readonly ResticBackupRuntime _runtime;
     private readonly string _pipeName;
+    private readonly Func<Guid, BackupTriggerPolicy, Task>? _persistPolicy;
     private readonly ConcurrentDictionary<Guid, BackupProgress> _progress = [];
 
     public ResticBackupControlHost(
         ResticBackupCoordinator coordinator,
         ResticBackupRuntime runtime,
         IBackupProgressSource progressSource,
-        string pipeName = DefaultPipeName)
+        string pipeName = DefaultPipeName,
+        Func<Guid, BackupTriggerPolicy, Task>? persistPolicy = null)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
         ArgumentNullException.ThrowIfNull(progressSource);
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         _pipeName = pipeName;
+        _persistPolicy = persistPolicy;
         progressSource.ProgressChanged += progress => _progress[progress.OperationId] = progress;
     }
 
@@ -119,7 +122,8 @@ public sealed class ResticBackupControlHost
                             .Where(progress =>
                                 progress.State is BackupProgressState.Running or BackupProgressState.Incomplete)
                             .OrderByDescending(progress => progress.OperationId)
-                            .ToArray()));
+                            .ToArray(),
+                        _coordinator.GetPolicies()));
             case BackupControlAction.Trigger when request.Trigger is not null:
                 await _runtime.EnqueueAsync(request.Trigger, cancellationToken);
                 return new BackupControlResponse();
@@ -133,6 +137,16 @@ public sealed class ResticBackupControlHost
                 return new BackupControlResponse();
             case BackupControlAction.Resume when request.JobId is Guid jobId:
                 _coordinator.Resume(jobId);
+                return new BackupControlResponse();
+            case BackupControlAction.UpdatePolicy
+                when request.JobId is Guid jobId &&
+                     request.Policy is not null:
+                if (_persistPolicy is not null)
+                {
+                    await _persistPolicy(jobId, request.Policy);
+                }
+
+                _coordinator.UpdateTriggerPolicy(jobId, request.Policy);
                 return new BackupControlResponse();
             default:
                 throw new ArgumentException("The backup control request is invalid.");
@@ -195,6 +209,17 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
                 jobId),
             cancellationToken);
 
+    public Task UpdateTriggerPolicyAsync(
+        Guid jobId,
+        BackupTriggerPolicy policy,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(
+            new BackupControlRequest(
+                BackupControlAction.UpdatePolicy,
+                jobId,
+                Policy: policy),
+            cancellationToken);
+
     private async Task<BackupControlResponse> SendAsync(
         BackupControlRequest request,
         CancellationToken cancellationToken)
@@ -251,7 +276,8 @@ internal enum BackupControlAction
     Snapshot,
     Trigger,
     Pause,
-    Resume
+    Resume,
+    UpdatePolicy
 }
 
 internal sealed record BackupControlRequest(
@@ -259,7 +285,8 @@ internal sealed record BackupControlRequest(
     Guid? JobId = null,
     string? Reason = null,
     long? PauseDurationSeconds = null,
-    BackupTriggerContext? Trigger = null);
+    BackupTriggerContext? Trigger = null,
+    BackupTriggerPolicy? Policy = null);
 
 internal sealed record BackupControlResponse(
     BackupWorkerSnapshot? Snapshot = null,

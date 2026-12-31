@@ -198,6 +198,8 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         var decodedHtml = WebUtility.HtmlDecode(html);
         Assert.Contains("WYSYŁANIE ZMIAN", decodedHtml, StringComparison.Ordinal);
         Assert.Contains("changed-file.txt", decodedHtml, StringComparison.Ordinal);
+        Assert.Contains("Reguły synchronizacji", decodedHtml, StringComparison.Ordinal);
+        Assert.Contains("HomeNetwork", decodedHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -452,6 +454,16 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
                             1024,
                             512,
                             ["changed-file.txt"])
+                    ],
+                    [
+                        new BackupWorkerJobPolicy(
+                            _status.JobId,
+                            "Projekty",
+                            "projects",
+                            new BackupTriggerPolicy(
+                                RunOnStartup: true,
+                                DailyLocalTimes: [new TimeOnly(2, 0)],
+                                AllowedNetworkNames: ["HomeNetwork"]))
                     ]));
 
             public Task TriggerAsync(
@@ -484,6 +496,12 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
                 };
                 return Task.CompletedTask;
             }
+
+            public Task UpdateTriggerPolicyAsync(
+                Guid jobId,
+                BackupTriggerPolicy policy,
+                CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
         }
     }
 }

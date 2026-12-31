@@ -49,6 +49,18 @@ public sealed class ResticBackupControlTests
 
             snapshot = await client.GetSnapshotAsync(cancellation.Token);
             Assert.Equal(BackupJobState.Complete, Assert.Single(snapshot.Jobs).State);
+
+            await client.UpdateTriggerPolicyAsync(
+                job.JobId,
+                new BackupTriggerPolicy(
+                    RunOnNetworkConnection: true,
+                    AllowedNetworkNames: ["HomeNetwork"],
+                    AllowMeteredNetwork: false),
+                cancellation.Token);
+            snapshot = await client.GetSnapshotAsync(cancellation.Token);
+            var policy = Assert.Single(snapshot.Policies);
+            Assert.True(policy.Triggers.RunOnNetworkConnection);
+            Assert.Equal(["HomeNetwork"], policy.Triggers.AllowedNetworkNames);
         }
         finally
         {
