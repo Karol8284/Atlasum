@@ -11,6 +11,30 @@ public sealed class ResticBackupEngineTests
     private const string Password = "Atlasum-Restic-Synthetic-Password-2026!";
     private const string WrongPassword = "Atlasum-Restic-Wrong-Password-2026!";
 
+    [ResticFact]
+    public async Task Backup_ShouldPublishProgressAndSummary()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "changed.txt"), "synthetic backup progress");
+        var engine = fixture.CreateEngine();
+        var reports = new List<BackupProgress>();
+        engine.ProgressChanged += report => reports.Add(report);
+
+        var result = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        Assert.Contains(reports, report => report.State == BackupProgressState.Running);
+        var summary = Assert.Single(reports.Where(report =>
+            report.State == BackupProgressState.Complete));
+        Assert.Equal(result.SnapshotId, summary.SnapshotId);
+        Assert.True(summary.FilesDone > 0);
+        Assert.True(summary.BytesDone > 0);
+    }
+
     [WindowsFact]
     public async Task WindowsCredentialSource_ShouldStoreReadAndDeleteSyntheticPassword()
     {

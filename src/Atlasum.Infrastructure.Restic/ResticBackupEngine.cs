@@ -4,10 +4,12 @@ using Atlasum.Application.Backup;
 
 namespace Atlasum.Infrastructure.Restic;
 
-public sealed class ResticBackupEngine : IBackupEngine
+public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
 {
     private readonly ResticOptions _options;
     private readonly IResticPasswordSource _passwordSource;
+
+    public event Action<BackupProgress>? ProgressChanged;
 
     public ResticBackupEngine(
         ResticOptions options,
@@ -131,6 +133,11 @@ public sealed class ResticBackupEngine : IBackupEngine
         ValidateIdentifier(request.RepositoryId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.SourcePath);
 
+        var operationId = Guid.NewGuid();
+        PublishProgress(new BackupProgress(
+            operationId,
+            request.RepositoryId,
+            BackupProgressState.Running));
         var repositoryPath = ResolveRepository(request.RepositoryId);
         var arguments = new List<string>
         {
@@ -159,7 +166,8 @@ public sealed class ResticBackupEngine : IBackupEngine
         var processResult = await RunAsync(
             request.RepositoryId,
             arguments,
-            cancellationToken);
+            cancellationToken,
+            line => PublishRunningProgress(operationId, request.RepositoryId, line));
         if (processResult.FailureReason is { } failureReason)
         {
             return new BackupOperationResult(
@@ -167,10 +175,16 @@ public sealed class ResticBackupEngine : IBackupEngine
                 FailureReason: failureReason);
         }
 
-        return ResticJsonParser.ParseBackup(
+        var result = ResticJsonParser.ParseBackup(
             processResult.StandardOutput,
             processResult.StandardError,
             processResult.ExitCode);
+        PublishProgress(ResticJsonParser.ParseBackupSummary(
+            operationId,
+            request.RepositoryId,
+            result,
+            processResult.StandardOutput));
+        return result;
     }
 
     public async Task<IReadOnlyList<BackupSnapshot>> ListSnapshotsAsync(
@@ -242,7 +256,8 @@ public sealed class ResticBackupEngine : IBackupEngine
     private async Task<ResticProcessResult> RunAsync(
         string repositoryId,
         IReadOnlyList<string> arguments,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Action<string>? standardOutputObserver = null)
     {
         var password = await _passwordSource.GetPasswordAsync(
             repositoryId,
@@ -282,7 +297,9 @@ public sealed class ResticBackupEngine : IBackupEngine
                 return ResticProcessResult.Failed(BackupFailureReason.ExecutionUnavailable);
             }
 
-            standardOutput = ReadAllLinesAsync(process.StandardOutput);
+            standardOutput = ReadAllLinesAsync(
+                process.StandardOutput,
+                standardOutputObserver);
             standardError = ReadAllLinesAsync(process.StandardError);
             await process.WaitForExitAsync(cancellationToken);
             return new ResticProcessResult(
@@ -416,16 +433,37 @@ public sealed class ResticBackupEngine : IBackupEngine
     private static void ValidateIdentifier(string repositoryId) =>
         ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
 
-    private static async Task<string[]> ReadAllLinesAsync(StreamReader reader)
+    private static async Task<string[]> ReadAllLinesAsync(
+        StreamReader reader,
+        Action<string>? observer = null)
     {
         var lines = new List<string>();
         while (await reader.ReadLineAsync() is { } line)
         {
             lines.Add(line);
+            observer?.Invoke(line);
         }
 
         return lines.ToArray();
     }
+
+    private void PublishRunningProgress(
+        Guid operationId,
+        string repositoryId,
+        string line)
+    {
+        if (ResticJsonParser.TryParseBackupRunningProgress(
+                operationId,
+                repositoryId,
+                line,
+                out var progress))
+        {
+            PublishProgress(progress);
+        }
+    }
+
+    private void PublishProgress(BackupProgress progress) =>
+        ProgressChanged?.Invoke(progress);
 
     private sealed record ResticProcessResult(
         int ExitCode,
