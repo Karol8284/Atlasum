@@ -94,6 +94,15 @@ jobs:
           -File scripts/validate-windows-gate.ps1
           -Configuration Release
 
+      - name: Upload Windows validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .validation
+          if-no-files-found: warn
+          retention-days: 7
+
   android-maui:
     name: Android MAUI build and manifest gate
     runs-on: ubuntu-latest
