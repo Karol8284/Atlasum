@@ -87,6 +87,10 @@ jobs:
       - name: Install MAUI Windows workload
         run: dotnet workload install maui-windows
 
+      - name: Test Windows gate error handling
+        shell: powershell
+        run: ./tests/validate-windows-gate.Tests.ps1
+
       - name: Run Windows validation gate
         shell: powershell
         run: >-
