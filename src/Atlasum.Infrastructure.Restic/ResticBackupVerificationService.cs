@@ -5,7 +5,7 @@ using Atlasum.Application.Backup;
 
 namespace Atlasum.Infrastructure.Restic;
 
-public sealed class ResticBackupVerificationService
+public sealed class ResticBackupVerificationService : IResticBackupVerificationService
 {
     private readonly IBackupEngine _engine;
     private readonly string _verificationRoot;

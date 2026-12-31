@@ -124,6 +124,29 @@ public sealed class ResticBackupCoordinatorTests
         Assert.Equal(BackupJobState.Paused, Assert.Single(coordinator.GetStatuses()).State);
     }
 
+    [Fact]
+    public async Task RunDueVerifications_ShouldRespectIntervalAndMarkFailedState()
+    {
+        var engine = new RecordingBackupEngine();
+        var verification = new RecordingVerificationService();
+        var job = CreateJob(new BackupTriggerPolicy(
+            VerificationInterval: TimeSpan.FromDays(7)));
+        var coordinator = new ResticBackupCoordinator(
+            engine,
+            [job],
+            verificationService: verification);
+
+        var first = await coordinator.RunDueVerificationsAsync();
+        var second = await coordinator.RunDueVerificationsAsync();
+
+        Assert.Single(first);
+        Assert.Empty(second);
+        Assert.Equal(1, verification.Calls);
+        Assert.Equal(
+            BackupJobState.Failed,
+            Assert.Single(coordinator.GetStatuses()).State);
+    }
+
     private static BackupJobDefinition CreateJob(BackupTriggerPolicy policy) =>
         new(
             Guid.NewGuid(),
@@ -231,5 +254,24 @@ public sealed class ResticBackupCoordinatorTests
             RestoreRequest request,
             CancellationToken cancellationToken = default) =>
             Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+    }
+
+    private sealed class RecordingVerificationService : IResticBackupVerificationService
+    {
+        public int Calls { get; private set; }
+
+        public Task<BackupVerificationResult> VerifyLatestAsync(
+            string repositoryId,
+            string sourcePath,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new BackupVerificationResult(
+                false,
+                "snapshot-1",
+                0,
+                0,
+                ["synthetic failure"]));
+        }
     }
 }

@@ -28,7 +28,8 @@ public sealed record BackupTriggerPolicy(
     IReadOnlyList<TimeOnly>? DailyLocalTimes = null,
     IReadOnlyList<string>? AllowedNetworkNames = null,
     IReadOnlyList<string>? AllowedDeviceIds = null,
-    bool AllowMeteredNetwork = false)
+    bool AllowMeteredNetwork = false,
+    TimeSpan? VerificationInterval = null)
 {
     public IReadOnlyList<TimeOnly> DailyLocalTimes { get; init; } =
         DailyLocalTimes ?? [];

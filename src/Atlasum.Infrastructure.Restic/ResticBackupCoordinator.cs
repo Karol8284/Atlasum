@@ -12,13 +12,13 @@ public sealed class ResticBackupCoordinator
     private readonly Dictionary<Guid, DateTimeOffset> _lastScheduleMinute = [];
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _runningCancellations = [];
     private readonly SemaphoreSlim _triggerGate = new(1, 1);
-    private readonly ResticBackupVerificationService? _verificationService;
+    private readonly IResticBackupVerificationService? _verificationService;
 
     public ResticBackupCoordinator(
         IBackupEngine engine,
         IEnumerable<BackupJobDefinition> jobs,
         TimeProvider? timeProvider = null,
-        ResticBackupVerificationService? verificationService = null)
+        IResticBackupVerificationService? verificationService = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(jobs);
@@ -99,9 +99,47 @@ public sealed class ResticBackupCoordinator
         {
             LastVerificationAtUtc = _timeProvider.GetUtcNow(),
             LastVerificationSucceeded = result.IsProtected,
-            LastVerificationErrors = result.Errors
+            LastVerificationErrors = result.Errors,
+            State = result.IsProtected
+                ? _statuses[jobId].State
+                : BackupJobState.Failed,
+            LastError = result.IsProtected
+                ? _statuses[jobId].LastError
+                : $"Restore verification failed: {result.Errors.Count} problem(s)."
         });
         return result;
+    }
+
+    public async Task<IReadOnlyList<BackupVerificationResult>> RunDueVerificationsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (_verificationService is null)
+        {
+            return [];
+        }
+
+        var results = new List<BackupVerificationResult>();
+        var now = _timeProvider.GetUtcNow();
+        foreach (var job in _jobs.Values)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var policy = job.Triggers;
+            var status = _statuses[job.JobId];
+            if (policy.VerificationInterval is not { } interval ||
+                interval <= TimeSpan.Zero ||
+                status.State is BackupJobState.Running or BackupJobState.Paused ||
+                (status.LastVerificationAtUtc is { } last &&
+                 now - last < interval))
+            {
+                continue;
+            }
+
+            results.Add(await VerifyJobLatestAsync(
+                job.JobId,
+                cancellationToken));
+        }
+
+        return results;
     }
 
     public void Pause(
@@ -449,6 +487,14 @@ public sealed class ResticBackupCoordinator
         if (job.Triggers.Interval is { } interval && interval <= TimeSpan.Zero)
         {
             throw new ArgumentException("The backup interval must be positive.", nameof(job));
+        }
+
+        if (job.Triggers.VerificationInterval is { } verificationInterval &&
+            verificationInterval <= TimeSpan.Zero)
+        {
+            throw new ArgumentException(
+                "The verification interval must be positive.",
+                nameof(job));
         }
     }
 }

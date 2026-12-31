@@ -141,6 +141,10 @@
                                         <input type="number" min="0" step="0.5" @bind="editor.IntervalHours" />
                                     </label>
                                     <label>
+                                        Próbne odtworzenie co ile dni (0 = ręcznie)
+                                        <input type="number" min="0" step="1" @bind="editor.VerificationDays" />
+                                    </label>
+                                    <label>
                                         Godziny lokalne (HH:mm, przecinki)
                                         <input @bind="editor.DailyTimes" placeholder="02:00, 14:30" />
                                     </label>
@@ -368,6 +372,7 @@
         public bool RunOnDeviceConnection { get; set; }
         public bool AllowMeteredNetwork { get; set; }
         public double IntervalHours { get; set; }
+        public double VerificationDays { get; set; }
         public string DailyTimes { get; set; } = string.Empty;
         public string NetworkNames { get; set; } = string.Empty;
         public string DeviceIds { get; set; } = string.Empty;
@@ -382,6 +387,7 @@
                 RunOnDeviceConnection = policy.Triggers.RunOnDeviceConnection,
                 AllowMeteredNetwork = policy.Triggers.AllowMeteredNetwork,
                 IntervalHours = policy.Triggers.Interval?.TotalHours ?? 0,
+                VerificationDays = policy.Triggers.VerificationInterval?.TotalDays ?? 0,
                 DailyTimes = string.Join(
                     ", ",
                     policy.Triggers.DailyLocalTimes.Select(time => time.ToString("HH:mm"))),
@@ -401,6 +407,10 @@
             {
                 throw new ArgumentException("Interwał nie może być ujemny.");
             }
+            if (VerificationDays < 0)
+            {
+                throw new ArgumentException("Interwał weryfikacji nie może być ujemny.");
+            }
 
             return new BackupTriggerPolicy(
                 RunOnStartup,
@@ -411,7 +421,10 @@
                 times,
                 SplitList(NetworkNames),
                 SplitList(DeviceIds),
-                AllowMeteredNetwork);
+                AllowMeteredNetwork,
+                VerificationDays > 0
+                    ? TimeSpan.FromDays(VerificationDays)
+                    : null);
         }
 
         private static string[] SplitList(string value) =>
