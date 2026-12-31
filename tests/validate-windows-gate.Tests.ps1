@@ -9,7 +9,8 @@ if ($parseErrors.Count -ne 0) {
 
 foreach ($scriptPath in @(
     (Join-Path $PSScriptRoot "../scripts/install-windows-backup-worker.ps1"),
-    (Join-Path $PSScriptRoot "../scripts/uninstall-windows-backup-worker.ps1")
+    (Join-Path $PSScriptRoot "../scripts/uninstall-windows-backup-worker.ps1"),
+    (Join-Path $PSScriptRoot "../scripts/set-windows-restic-password.ps1")
 )) {
     $scriptTokens = $null
     $scriptErrors = $null
