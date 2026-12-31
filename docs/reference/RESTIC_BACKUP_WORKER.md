@@ -57,6 +57,20 @@ $worker = Resolve-Path "src\Atlasum.BackupWorker\bin\Release\net10.0-windows10.0
   -ConfigurationPath "C:\Users\<user>\AppData\Local\Atlasum\backup-worker.json"
 ```
 
+Store the repository password in the same Windows user profile:
+
+```powershell
+.\scripts\set-windows-restic-password.ps1 -RepositoryId projects
+```
+
+The prompt uses `Read-Host -AsSecureString`. The password is not accepted as a
+command-line argument and the script is not a reusable secret reader. To remove
+it:
+
+```powershell
+.\scripts\set-windows-restic-password.ps1 -RepositoryId projects -Remove
+```
+
 The installer registers:
 
 - a hidden task at the current user's logon,
