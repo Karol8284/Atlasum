@@ -51,6 +51,62 @@ public sealed class ResticBackupEngine : IBackupEngine
         return ParseRepositoryOperation(processResult);
     }
 
+    public async Task<BackupRetentionPlan> PreviewRetentionAsync(
+        string repositoryId,
+        BackupRetentionPolicy policy,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateIdentifier(repositoryId);
+        ArgumentNullException.ThrowIfNull(policy);
+        var arguments = new List<string>
+        {
+            "--repo",
+            ResolveRepository(repositoryId),
+            "--json",
+            "forget",
+            "--dry-run"
+        };
+        AddRetentionArgument(arguments, "--keep-last", policy.KeepLast);
+        AddRetentionArgument(arguments, "--keep-hourly", policy.KeepHourly);
+        AddRetentionArgument(arguments, "--keep-daily", policy.KeepDaily);
+        AddRetentionArgument(arguments, "--keep-weekly", policy.KeepWeekly);
+        AddRetentionArgument(arguments, "--keep-monthly", policy.KeepMonthly);
+        AddRetentionArgument(arguments, "--keep-yearly", policy.KeepYearly);
+        if (arguments[^1] == "--dry-run")
+        {
+            throw new ArgumentException(
+                "At least one retention period must be configured.",
+                nameof(policy));
+        }
+
+        var processResult = await RunAsync(
+            repositoryId,
+            arguments,
+            cancellationToken);
+        if (processResult.FailureReason is { } failureReason)
+        {
+            throw new ResticCommandException(
+                failureReason,
+                processResult.ExitCode);
+        }
+
+        if (processResult.ExitCode == 130)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        if (processResult.ExitCode != 0)
+        {
+            throw new ResticCommandException(
+                ResticJsonParser.GetFailureReason(
+                    processResult.ExitCode,
+                    processResult.StandardError),
+                processResult.ExitCode);
+        }
+
+        return ResticJsonParser.ParseRetentionPlan(processResult.StandardOutput);
+    }
+
     public async Task<BackupOperationResult> BackupAsync(
         BackupRequest request,
         CancellationToken cancellationToken = default)
@@ -272,6 +328,27 @@ public sealed class ResticBackupEngine : IBackupEngine
                 FailureReason: ResticJsonParser.GetFailureReason(
                     processResult.ExitCode,
                     problems));
+    }
+
+    private static void AddRetentionArgument(
+        ICollection<string> arguments,
+        string option,
+        int? count)
+    {
+        if (count is null)
+        {
+            return;
+        }
+
+        if (count <= 0)
+        {
+            throw new ArgumentOutOfRangeException(
+                option,
+                "Retention counts must be greater than zero.");
+        }
+
+        arguments.Add(option);
+        arguments.Add(count.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private string ResolveRepository(string repositoryId)

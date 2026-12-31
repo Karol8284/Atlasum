@@ -10,6 +10,11 @@ public interface IBackupEngine
         string repositoryId,
         CancellationToken cancellationToken = default);
 
+    Task<BackupRetentionPlan> PreviewRetentionAsync(
+        string repositoryId,
+        BackupRetentionPolicy policy,
+        CancellationToken cancellationToken = default);
+
     Task<BackupOperationResult> BackupAsync(
         BackupRequest request,
         CancellationToken cancellationToken = default);
@@ -41,6 +46,18 @@ public sealed record BackupSnapshot(
     DateTimeOffset CreatedAtUtc,
     string HostName,
     IReadOnlyList<string> Paths);
+
+public sealed record BackupRetentionPolicy(
+    int? KeepLast = null,
+    int? KeepHourly = null,
+    int? KeepDaily = null,
+    int? KeepWeekly = null,
+    int? KeepMonthly = null,
+    int? KeepYearly = null);
+
+public sealed record BackupRetentionPlan(
+    IReadOnlyList<string> SnapshotsToKeep,
+    IReadOnlyList<string> SnapshotsToRemove);
 
 public enum BackupOperationState
 {

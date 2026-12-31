@@ -41,6 +41,34 @@ public sealed class ResticBackupEngineTests
     }
 
     [ResticFact]
+    public async Task PreviewRetention_ShouldKeepLatestAndPlanOlderRemoval()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        var sourceFile = Path.Combine(source, "synthetic.txt");
+        var engine = fixture.CreateEngine();
+
+        File.WriteAllText(sourceFile, "first");
+        var first = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        File.WriteAllText(sourceFile, "second");
+        await Task.Delay(10);
+        var second = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        var plan = await engine.PreviewRetentionAsync(
+            "primary",
+            new BackupRetentionPolicy(KeepLast: 1),
+            CancellationToken.None);
+
+        Assert.Contains(second.SnapshotId, plan.SnapshotsToKeep);
+        Assert.Contains(first.SnapshotId, plan.SnapshotsToRemove);
+    }
+
+    [ResticFact]
     public async Task InitializeAndCheckRepository_ShouldComplete()
     {
         await using var fixture = await ResticFixture.CreateAsync(initialize: false);
