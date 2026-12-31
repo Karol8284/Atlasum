@@ -15,6 +15,7 @@ public sealed class ResticBackupControlHost
     private readonly string _pipeName;
     private readonly Func<Guid, BackupTriggerPolicy, Task>? _persistPolicy;
     private readonly ConcurrentDictionary<Guid, BackupProgress> _progress = [];
+    private readonly ConcurrentDictionary<Guid, BackupControlCacheEntry> _requestCache = [];
 
     public ResticBackupControlHost(
         ResticBackupCoordinator coordinator,
@@ -107,7 +108,18 @@ public sealed class ResticBackupControlHost
                         line,
                         s_jsonOptions)
                         ?? throw new InvalidDataException("The backup control request is empty.");
-                    response = await ExecuteAsync(request, cancellationToken);
+                    PurgeExpiredRequests();
+                    if (request.RequestId == Guid.Empty)
+                    {
+                        request = request with { RequestId = Guid.NewGuid() };
+                    }
+
+                    var cached = _requestCache.GetOrAdd(
+                        request.RequestId,
+                        _ => new BackupControlCacheEntry(
+                            DateTimeOffset.UtcNow,
+                            ExecuteAsync(request, cancellationToken)));
+                    response = await cached.Response;
                 }
                 catch (Exception exception) when (
                     exception is ArgumentException
@@ -130,6 +142,19 @@ public sealed class ResticBackupControlHost
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+        }
+    }
+
+    private void PurgeExpiredRequests()
+    {
+        var cutoff = DateTimeOffset.UtcNow.AddMinutes(-5);
+        foreach (var entry in _requestCache)
+        {
+            if (entry.Value.CreatedAtUtc < cutoff &&
+                entry.Value.Response.IsCompleted)
+            {
+                _requestCache.TryRemove(entry.Key, out _);
+            }
         }
     }
 
@@ -268,6 +293,41 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
         BackupControlRequest request,
         CancellationToken cancellationToken)
     {
+        var identifiedRequest = request with { RequestId = Guid.NewGuid() };
+        IOException? lastConnectionError = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                return await SendAsyncOnce(
+                    identifiedRequest,
+                    cancellationToken);
+            }
+            catch (IOException exception)
+            {
+                lastConnectionError = exception;
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(25 * (attempt + 1)),
+                    cancellationToken);
+            }
+            catch (OperationCanceledException)
+                when (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(
+                    TimeSpan.FromMilliseconds(25 * (attempt + 1)),
+                    cancellationToken);
+            }
+        }
+
+        throw new IOException(
+            "The backup worker control connection remained unstable.",
+            lastConnectionError);
+    }
+
+    private async Task<BackupControlResponse> SendAsyncOnce(
+        BackupControlRequest request,
+        CancellationToken cancellationToken)
+    {
         await using var pipe = new NamedPipeClientStream(
             ".",
             _pipeName,
@@ -283,7 +343,7 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
             detectEncodingFromByteOrderMarks: false,
             bufferSize: 4096,
             leaveOpen: true);
-        await using var writer = new StreamWriter(
+        await using         var writer = new StreamWriter(
             pipe,
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             bufferSize: 4096,
@@ -346,9 +406,14 @@ internal sealed record BackupControlRequest(
     string? Reason = null,
     long? PauseDurationSeconds = null,
     BackupTriggerContext? Trigger = null,
-    BackupTriggerPolicy? Policy = null);
+    BackupTriggerPolicy? Policy = null,
+    Guid RequestId = default);
 
 internal sealed record BackupControlResponse(
     BackupWorkerSnapshot? Snapshot = null,
     string? Error = null,
     BackupVerificationResult? Verification = null);
+
+internal sealed record BackupControlCacheEntry(
+    DateTimeOffset CreatedAtUtc,
+    Task<BackupControlResponse> Response);
