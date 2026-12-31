@@ -18,6 +18,7 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  RestoreLockedMode: true
   RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
@@ -144,6 +145,8 @@ jobs:
           unzip -l dist/Atlasum.Vault.*.snupkg
 
       - name: Smoke test packaged Vault API
+        env:
+          RestoreLockedMode: false
         run: |
           dotnet new console --framework net10.0 --output /tmp/atlasum-v4-consumer --no-restore
           dotnet add /tmp/atlasum-v4-consumer package Atlasum.Vault \
