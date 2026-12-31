@@ -6,6 +6,83 @@ namespace Atlasum.Infrastructure.Restic;
 
 internal static class ResticJsonParser
 {
+    public static bool TryParseBackupRunningProgress(
+        Guid operationId,
+        string repositoryId,
+        string line,
+        [NotNullWhen(true)] out BackupProgress? progress)
+    {
+        progress = null;
+        if (!TryParseObject(line, out var document))
+        {
+            return false;
+        }
+
+        using (document)
+        {
+            if (GetOptionalString(document.RootElement, "message_type") != "status")
+            {
+                return false;
+            }
+
+            progress = new BackupProgress(
+                operationId,
+                repositoryId,
+                BackupProgressState.Running,
+                GetInt64(document.RootElement, "total_files"),
+                GetInt64(document.RootElement, "files_done"),
+                GetInt64(document.RootElement, "total_bytes"),
+                GetInt64(document.RootElement, "bytes_done"),
+                GetStringArray(document.RootElement, "current_files"));
+            return true;
+        }
+    }
+
+    public static BackupProgress ParseBackupSummary(
+        Guid operationId,
+        string repositoryId,
+        BackupOperationResult result,
+        IReadOnlyList<string> stdout)
+    {
+        var totalFiles = 0L;
+        var totalBytes = 0L;
+        foreach (var line in stdout)
+        {
+            if (!TryParseObject(line, out var document))
+            {
+                continue;
+            }
+
+            using (document)
+            {
+                if (GetOptionalString(document.RootElement, "message_type") != "summary")
+                {
+                    continue;
+                }
+
+                totalFiles = GetInt64(document.RootElement, "total_files_processed");
+                totalBytes = GetInt64(document.RootElement, "total_bytes_processed");
+                break;
+            }
+        }
+
+        return new BackupProgress(
+            operationId,
+            repositoryId,
+            result.State switch
+            {
+                BackupOperationState.Complete => BackupProgressState.Complete,
+                BackupOperationState.Incomplete => BackupProgressState.Incomplete,
+                BackupOperationState.Cancelled => BackupProgressState.Cancelled,
+                _ => BackupProgressState.Failed
+            },
+            totalFiles,
+            totalFiles,
+            totalBytes,
+            totalBytes,
+            SnapshotId: result.SnapshotId);
+    }
+
     public static BackupOperationResult ParseBackup(
         IReadOnlyList<string> stdout,
         IReadOnlyList<string> stderr,
@@ -264,6 +341,13 @@ internal static class ResticJsonParser
             .Select(item => item.GetString()!)
             .ToArray();
     }
+
+    private static long GetInt64(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.Number &&
+        value.TryGetInt64(out var number)
+            ? number
+            : 0;
 
     private static void AddSnapshotIds(
         JsonElement group,

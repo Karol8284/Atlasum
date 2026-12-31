@@ -1,0 +1,147 @@
+using Atlasum.Application.Backup;
+using Atlasum.Infrastructure.Restic;
+
+namespace Atlasum.Restic.Tests;
+
+public sealed class ResticBackupCoordinatorTests
+{
+    [Fact]
+    public async Task StartupAndManual_ShouldRespectPauseAndResume()
+    {
+        var time = new FixedTimeProvider(
+            new DateTimeOffset(2026, 1, 1, 12, 0, 0, TimeSpan.Zero));
+        var engine = new RecordingBackupEngine();
+        var job = CreateJob(new BackupTriggerPolicy(RunOnStartup: true));
+        var coordinator = new ResticBackupCoordinator(engine, [job], time);
+
+        var startup = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(BackupTriggerKind.Startup));
+        coordinator.Pause(job.JobId, "Internet is slow", TimeSpan.FromMinutes(30));
+        var paused = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(BackupTriggerKind.Manual));
+        coordinator.Resume(job.JobId);
+        var manual = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(BackupTriggerKind.Manual));
+
+        Assert.True(Assert.Single(startup).Started);
+        Assert.False(Assert.Single(paused).Started);
+        Assert.Equal("Internet is slow", Assert.Single(paused).Reason);
+        Assert.True(Assert.Single(manual).Started);
+        Assert.Equal(2, engine.BackupCalls);
+    }
+
+    [Fact]
+    public async Task NetworkAndDeviceTrigger_ShouldRequireApprovedConditions()
+    {
+        var engine = new RecordingBackupEngine();
+        var job = CreateJob(new BackupTriggerPolicy(
+            RunOnNetworkConnection: true,
+            RunOnDeviceConnection: true,
+            AllowedNetworkNames: ["Home"],
+            AllowedDeviceIds: ["nas-via-bluetooth"]));
+        var coordinator = new ResticBackupCoordinator(engine, [job]);
+
+        var metered = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(
+                BackupTriggerKind.NetworkConnected,
+                IsMeteredNetwork: true,
+                NetworkName: "Home",
+                ConnectedDeviceIds: ["nas-via-bluetooth"]));
+        var wrongNetwork = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(
+                BackupTriggerKind.NetworkConnected,
+                NetworkName: "Office",
+                ConnectedDeviceIds: ["nas-via-bluetooth"]));
+        var approved = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(
+                BackupTriggerKind.DeviceConnected,
+                NetworkName: "Home",
+                ConnectedDeviceIds: ["nas-via-bluetooth"]));
+
+        Assert.Equal("The current network is metered.", Assert.Single(metered).Reason);
+        Assert.Equal("The current network is not on the allowed list.", Assert.Single(wrongNetwork).Reason);
+        Assert.True(Assert.Single(approved).Started);
+        Assert.Equal(1, engine.BackupCalls);
+    }
+
+    [Fact]
+    public async Task ScheduleTick_ShouldRunDailyTimeOnlyOncePerMinute()
+    {
+        var time = new FixedTimeProvider(
+            new DateTimeOffset(2026, 1, 1, 2, 0, 30, TimeSpan.Zero));
+        var engine = new RecordingBackupEngine();
+        var job = CreateJob(new BackupTriggerPolicy(
+            DailyLocalTimes: [new TimeOnly(2, 0)]));
+        var coordinator = new ResticBackupCoordinator(engine, [job], time);
+
+        var first = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(BackupTriggerKind.ScheduleTick));
+        var duplicate = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(BackupTriggerKind.ScheduleTick));
+
+        Assert.True(Assert.Single(first).Started);
+        Assert.False(Assert.Single(duplicate).Started);
+        Assert.Equal(1, engine.BackupCalls);
+    }
+
+    private static BackupJobDefinition CreateJob(BackupTriggerPolicy policy) =>
+        new(
+            Guid.NewGuid(),
+            "primary",
+            "/synthetic/source",
+            policy,
+            [".git"]);
+
+    private sealed class FixedTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
+    }
+
+    private sealed class RecordingBackupEngine : IBackupEngine
+    {
+        public int BackupCalls { get; private set; }
+
+        public Task<BackupOperationResult> InitializeRepositoryAsync(
+            string repositoryId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+
+        public Task<BackupOperationResult> CheckRepositoryAsync(
+            string repositoryId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+
+        public Task<BackupRetentionPlan> PreviewRetentionAsync(
+            string repositoryId,
+            BackupRetentionPolicy policy,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupRetentionPlan([], []));
+
+        public Task<BackupOperationResult> ApplyRetentionAsync(
+            string repositoryId,
+            BackupRetentionPolicy policy,
+            IReadOnlyList<string> approvedSnapshotIdsToRemove,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+
+        public Task<BackupOperationResult> BackupAsync(
+            BackupRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            BackupCalls++;
+            return Task.FromResult(new BackupOperationResult(
+                BackupOperationState.Complete,
+                "snapshot-" + BackupCalls));
+        }
+
+        public Task<IReadOnlyList<BackupSnapshot>> ListSnapshotsAsync(
+            string repositoryId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<BackupSnapshot>>([]);
+
+        public Task<BackupOperationResult> RestoreAsync(
+            RestoreRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BackupOperationResult(BackupOperationState.Complete));
+    }
+}

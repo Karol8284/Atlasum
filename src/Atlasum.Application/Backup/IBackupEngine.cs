@@ -34,6 +34,34 @@ public interface IBackupEngine
         CancellationToken cancellationToken = default);
 }
 
+public interface IBackupProgressSource
+{
+    event Action<BackupProgress>? ProgressChanged;
+}
+
+public enum BackupProgressState
+{
+    Running,
+    Complete,
+    Incomplete,
+    Failed,
+    Cancelled
+}
+
+public sealed record BackupProgress(
+    Guid OperationId,
+    string RepositoryId,
+    BackupProgressState State,
+    long TotalFiles = 0,
+    long FilesDone = 0,
+    long TotalBytes = 0,
+    long BytesDone = 0,
+    IReadOnlyList<string>? CurrentFiles = null,
+    string? SnapshotId = null)
+{
+    public IReadOnlyList<string> CurrentFiles { get; init; } = CurrentFiles ?? [];
+}
+
 public sealed record BackupRequest(
     string RepositoryId,
     string SourcePath,
