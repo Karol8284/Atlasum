@@ -22,6 +22,13 @@ source paths stay in this host-owned file:
       "jobId": "11111111-2222-3333-4444-555555555555",
       "repositoryId": "projects",
       "sourcePath": "C:\\Projects",
+      "displayName": "Projekty",
+      "protectionSetId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "classification": "B",
+      "sourceMedium": "InternalDisk",
+      "repositoryMedium": "RemovableDisk",
+      "isRepositoryOffsite": false,
+      "repositoryDisplayLocation": "Dysk przenośny",
       "triggers": {
         "runOnStartup": true,
         "runOnShutdown": true,
@@ -38,6 +45,12 @@ source paths stay in this host-owned file:
   ]
 }
 ```
+
+`protectionSetId` joins copies of the same source. Add another job for a
+different repository and mark its medium/offsite flag. Atlasum counts the
+original plus unique repositories, distinct media, one offsite copy and
+successful restore verification. It reports `PROTECTED` only when all
+conditions are met; missing metadata remains `NOT READY`.
 
 `runOnNetworkConnection` and `runOnDeviceConnection` are policy flags. Their
 events must be enqueueed by the host with the current network/device context;

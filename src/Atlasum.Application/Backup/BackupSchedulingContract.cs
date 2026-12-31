@@ -45,7 +45,13 @@ public sealed record BackupJobDefinition(
     string SourcePath,
     BackupTriggerPolicy Triggers,
     IReadOnlyList<string>? ExclusionPatterns = null,
-    string? DisplayName = null)
+    string? DisplayName = null,
+    Guid? ProtectionSetId = null,
+    BackupDataClassification Classification = BackupDataClassification.Unclassified,
+    BackupStorageMedium SourceMedium = BackupStorageMedium.Unknown,
+    BackupStorageMedium RepositoryMedium = BackupStorageMedium.Unknown,
+    bool IsRepositoryOffsite = false,
+    string? RepositoryDisplayLocation = null)
 {
     public IReadOnlyList<string> ExclusionPatterns { get; init; } =
         ExclusionPatterns ?? [];
@@ -101,7 +107,13 @@ public sealed record BackupWorkerJobPolicy(
     Guid JobId,
     string DisplayName,
     string RepositoryId,
-    BackupTriggerPolicy Triggers);
+    BackupTriggerPolicy Triggers,
+    Guid? ProtectionSetId = null,
+    BackupDataClassification Classification = BackupDataClassification.Unclassified,
+    BackupStorageMedium SourceMedium = BackupStorageMedium.Unknown,
+    BackupStorageMedium RepositoryMedium = BackupStorageMedium.Unknown,
+    bool IsRepositoryOffsite = false,
+    string? RepositoryDisplayLocation = null);
 
 public interface IBackupWorkerControl
 {

@@ -1,10 +1,12 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Atlasum.Application.Backup;
 
 namespace Atlasum.Infrastructure.Restic;
 
 public sealed class ResticBackupConfiguration
 {
+    private static readonly JsonSerializerOptions s_jsonOptions = CreateJsonOptions();
     public int Version { get; init; } = 1;
     public string ExecutablePath { get; init; } = "restic";
     public Dictionary<string, string> Repositories { get; init; } = [];
@@ -22,7 +24,7 @@ public sealed class ResticBackupConfiguration
             FileShare.Read);
         var configuration = JsonSerializer.Deserialize<ResticBackupConfiguration>(
             stream,
-            new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            s_jsonOptions)
             ?? throw new InvalidDataException(
                 "The backup worker configuration is empty.");
         configuration.Validate();
@@ -70,10 +72,7 @@ public sealed class ResticBackupConfiguration
                 await JsonSerializer.SerializeAsync(
                     stream,
                     configuration,
-                    new JsonSerializerOptions(JsonSerializerDefaults.Web)
-                    {
-                        WriteIndented = true
-                    });
+                    s_jsonOptions);
                 await stream.FlushAsync();
             }
 
@@ -137,6 +136,7 @@ public sealed class ResticBackupConfiguration
                 throw new InvalidDataException(
                     $"Backup job '{job.JobId}' references unknown repository '{job.RepositoryId}'.");
             }
+
         }
 
         if (Jobs.Select(job => job.JobId).Distinct().Count() != Jobs.Count)
@@ -144,5 +144,15 @@ public sealed class ResticBackupConfiguration
             throw new InvalidDataException(
                 "Backup job identifiers must be unique.");
         }
+    }
+
+    private static JsonSerializerOptions CreateJsonOptions()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            WriteIndented = true
+        };
+        options.Converters.Add(new JsonStringEnumConverter());
+        return options;
     }
 }
