@@ -1,6 +1,8 @@
+using Atlasum.Application.Backup;
 using Atlasum.Application.GoogleDrive;
 using Atlasum.Core.GoogleDrive;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Infrastructure.Restic;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Vault;
 using Atlasum.Web.Components;
@@ -9,6 +11,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddSingleton<IBackupWorkerControl, ResticBackupControlClient>();
 builder.Services.Insert(
     0,
     ServiceDescriptor.Singleton<IStartupFilter, SecurityHeadersStartupFilter>());

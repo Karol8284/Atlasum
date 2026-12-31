@@ -1,0 +1,253 @@
+@page "/backups"
+@using Atlasum.Application.Backup
+@implements IDisposable
+@inject IBackupWorkerControl WorkerControl
+
+<PageTitle>Atlasum | Kopie w tle</PageTitle>
+
+<div class="dashboard-page">
+    <section class="page-hero">
+        <div>
+            <p class="eyebrow">RESTIC · LOKALNY WORKER</p>
+            <h1>Kopie w tle</h1>
+            <p class="page-subtitle">
+                Steruj synchronizacją bez otwartego okna i sprawdzaj, które pliki są obecnie wysyłane lub odtwarzane.
+            </p>
+        </div>
+        <button class="refresh-button" type="button" @onclick="RefreshAsync">Odśwież stan</button>
+    </section>
+
+    @if (_error is not null)
+    {
+        <section class="scan-message status--warning">
+            <strong>Worker backupu jest niedostępny.</strong>
+            <p>@_error</p>
+        </section>
+    }
+
+    @if (_snapshot is not null)
+    {
+        <section class="surface-panel">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">AKTYWNE ZADANIA</p>
+                    <h2>@_snapshot.Jobs.Count</h2>
+                </div>
+            </div>
+
+            @if (_snapshot.Jobs.Count == 0)
+            {
+                <p class="empty-copy">Worker nie ma jeszcze skonfigurowanych zadań backupu.</p>
+            }
+            else
+            {
+                <div class="vault-grid">
+                    @foreach (var job in _snapshot.Jobs)
+                    {
+                        <article class="vault-card">
+                            <div class="vault-card__heading">
+                                <div>
+                                    <p class="eyebrow">ZADANIE</p>
+                                    <h3><code>@job.JobId</code></h3>
+                                </div>
+                                <span class="status @(job.State == BackupJobState.Complete ? "status--ready" : job.State == BackupJobState.Failed ? "status--warning" : string.Empty)">
+                                    @job.State.ToString().ToUpperInvariant()
+                                </span>
+                            </div>
+                            <dl class="profile-details">
+                                <div><dt>Ostatni trigger</dt><dd>@(job.LastTrigger?.ToString() ?? "—")</dd></div>
+                                <div><dt>Start</dt><dd>@FormatTime(job.LastStartedAtUtc)</dd></div>
+                                <div><dt>Koniec</dt><dd>@FormatTime(job.LastCompletedAtUtc)</dd></div>
+                                <div><dt>Snapshot</dt><dd><code>@(job.LastSnapshotId ?? "—")</code></dd></div>
+                                @if (job.PauseReason is not null)
+                                {
+                                    <div><dt>Pauza</dt><dd>@job.PauseReason @FormatPause(job.PausedUntilUtc)</dd></div>
+                                }
+                                @if (job.LastError is not null)
+                                {
+                                    <div><dt>Błąd</dt><dd>@job.LastError</dd></div>
+                                }
+                            </dl>
+                            <div class="action-row">
+                                <button class="refresh-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => RunNowAsync(job.JobId)">
+                                    Uruchom teraz
+                                </button>
+                                @if (job.State == BackupJobState.Paused)
+                                {
+                                    <button class="report-button" type="button" disabled="@_busy" @onclick="() => ResumeAsync(job.JobId)">
+                                        Wznów
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button class="report-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => PauseAsync(job.JobId, 30)">
+                                        Wstrzymaj na 30 min
+                                    </button>
+                                    <button class="report-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => PauseAsync(job.JobId, 0)">
+                                        Wstrzymaj do wznowienia
+                                    </button>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="surface-panel">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">TRANSFER</p>
+                    <h2>Aktywne operacje</h2>
+                </div>
+                <span class="item-count">@_snapshot.ActiveProgress.Count</span>
+            </div>
+            @if (_snapshot.ActiveProgress.Count == 0)
+            {
+                <p class="empty-copy">Brak aktywnego uploadu ani odtwarzania.</p>
+            }
+            else
+            {
+                <div class="vault-grid">
+                    @foreach (var progress in _snapshot.ActiveProgress)
+                    {
+                        <article class="vault-card">
+                            <p class="eyebrow">
+                                @(progress.Direction == BackupProgressDirection.Upload ? "WYSYŁANIE ZMIAN" : "POBIERANIE I ODTWARZANIE")
+                            </p>
+                            <h3>@progress.FilesDone.ToString("N0") / @progress.TotalFiles.ToString("N0") plików</h3>
+                            <p>@FormatBytes(progress.BytesDone) / @FormatBytes(progress.TotalBytes)</p>
+                            @if (progress.CurrentFiles.Count > 0)
+                            {
+                                <ul>
+                                    @foreach (var file in progress.CurrentFiles.Take(20))
+                                    {
+                                        <li><code>@file</code></li>
+                                    }
+                                </ul>
+                            }
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    private BackupWorkerSnapshot? _snapshot;
+    private string? _error;
+    private bool _busy;
+    private CancellationTokenSource? _lifecycle = new();
+    private Task? _refreshLoop;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _refreshLoop = RefreshLoopAsync();
+    }
+
+    private async Task RefreshLoopAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+            while (_lifecycle is not null &&
+                   await timer.WaitForNextTickAsync(_lifecycle.Token))
+            {
+                await RefreshAsync();
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _snapshot = await WorkerControl.GetSnapshotAsync(
+                _lifecycle?.Token ?? CancellationToken.None);
+            _error = null;
+        }
+        catch (Exception exception) when (
+            exception is IOException
+            or TimeoutException
+            or OperationCanceledException
+            or InvalidOperationException)
+        {
+            _error = exception.Message;
+        }
+    }
+
+    private async Task RunNowAsync(Guid jobId)
+    {
+        await RunControlAsync(
+            () => WorkerControl.TriggerAsync(
+                new BackupTriggerContext(
+                    BackupTriggerKind.Manual,
+                    JobId: jobId)));
+    }
+
+    private Task PauseAsync(Guid jobId, int minutes) =>
+        RunControlAsync(
+            () => WorkerControl.PauseAsync(
+                jobId,
+                minutes == 0
+                    ? "Wstrzymane przez użytkownika do wznowienia."
+                    : $"Wstrzymane przez użytkownika na {minutes} minut.",
+                minutes == 0 ? null : TimeSpan.FromMinutes(minutes)));
+
+    private Task ResumeAsync(Guid jobId) =>
+        RunControlAsync(() => WorkerControl.ResumeAsync(jobId));
+
+    private async Task RunControlAsync(Func<Task> action)
+    {
+        _busy = true;
+        try
+        {
+            await action();
+            await RefreshAsync();
+        }
+        catch (Exception exception) when (
+            exception is IOException
+            or TimeoutException
+            or InvalidOperationException)
+        {
+            _error = exception.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string FormatTime(DateTimeOffset? value) =>
+        value?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? "—";
+
+    private static string FormatPause(DateTimeOffset? value) =>
+        value is null ? "· do wznowienia" : $"· do {value.Value.ToLocalTime():HH:mm:ss}";
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] suffixes = ["B", "KiB", "MiB", "GiB", "TiB"];
+        double value = bytes;
+        var index = 0;
+        while (value >= 1024 && index < suffixes.Length - 1)
+        {
+            value /= 1024;
+            index++;
+        }
+
+        return $"{value:N1} {suffixes[index]}";
+    }
+
+    public void Dispose()
+    {
+        _lifecycle?.Cancel();
+        _lifecycle?.Dispose();
+        _lifecycle = null;
+    }
+}
