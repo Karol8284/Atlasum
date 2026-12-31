@@ -52,6 +52,10 @@ var runtime = new ResticBackupRuntime(
         ?? new BackupTriggerContext(kind));
 environment = new WindowsBackupEnvironment(runtime);
 environment.Start();
+var controlHost = new ResticBackupControlHost(
+    coordinator,
+    runtime,
+    engine);
 using var shutdown = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
 {
@@ -61,8 +65,17 @@ Console.CancelKeyPress += (_, eventArgs) =>
 using var signal = PosixSignalRegistration.Create(
     PosixSignal.SIGTERM,
     _ => shutdown.Cancel());
-await runtime.RunAsync(shutdown.Token);
-environment.Dispose();
+var controlTask = controlHost.RunAsync(shutdown.Token);
+try
+{
+    await runtime.RunAsync(shutdown.Token);
+}
+finally
+{
+    shutdown.Cancel();
+    await controlTask;
+    environment.Dispose();
+}
 return 0;
 
 static string? GetArgument(string[] arguments, string name)

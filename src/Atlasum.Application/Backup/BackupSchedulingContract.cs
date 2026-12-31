@@ -54,7 +54,8 @@ public sealed record BackupTriggerContext(
     bool IsNetworkConnected = true,
     bool IsMeteredNetwork = false,
     string? NetworkName = null,
-    IReadOnlyList<string>? ConnectedDeviceIds = null)
+    IReadOnlyList<string>? ConnectedDeviceIds = null,
+    Guid? JobId = null)
 {
     public IReadOnlyList<string> ConnectedDeviceIds { get; init; } =
         ConnectedDeviceIds ?? [];
@@ -77,3 +78,27 @@ public sealed record BackupCoordinatorResult(
     BackupJobState State,
     string? Reason = null,
     BackupOperationResult? OperationResult = null);
+
+public sealed record BackupWorkerSnapshot(
+    IReadOnlyList<BackupJobStatus> Jobs,
+    IReadOnlyList<BackupProgress> ActiveProgress);
+
+public interface IBackupWorkerControl
+{
+    Task<BackupWorkerSnapshot> GetSnapshotAsync(
+        CancellationToken cancellationToken = default);
+
+    Task TriggerAsync(
+        BackupTriggerContext trigger,
+        CancellationToken cancellationToken = default);
+
+    Task PauseAsync(
+        Guid jobId,
+        string reason,
+        TimeSpan? duration = null,
+        CancellationToken cancellationToken = default);
+
+    Task ResumeAsync(
+        Guid jobId,
+        CancellationToken cancellationToken = default);
+}

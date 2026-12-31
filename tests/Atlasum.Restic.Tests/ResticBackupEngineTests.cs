@@ -33,6 +33,43 @@ public sealed class ResticBackupEngineTests
         Assert.Equal(result.SnapshotId, summary.SnapshotId);
         Assert.True(summary.FilesDone > 0);
         Assert.True(summary.BytesDone > 0);
+        Assert.Equal(BackupProgressDirection.Upload, summary.Direction);
+    }
+
+    [ResticFact]
+    public async Task Restore_ShouldPublishDownloadProgressAndSummary()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        File.WriteAllBytes(
+            Path.Combine(source, "synthetic.bin"),
+            RandomNumberGenerator.GetBytes(8 * 1024 * 1024));
+        var engine = fixture.CreateEngine();
+        var backup = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        var reports = new List<BackupProgress>();
+        engine.ProgressChanged += report => reports.Add(report);
+        var destination = Path.Combine(fixture.Root, "Restore");
+
+        var result = await engine.RestoreAsync(
+            new RestoreRequest(
+                "primary",
+                backup.SnapshotId!,
+                source,
+                destination),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        Assert.Contains(reports, report =>
+            report.Direction == BackupProgressDirection.Download &&
+            report.State == BackupProgressState.Running);
+        var summary = Assert.Single(reports.Where(report =>
+            report.Direction == BackupProgressDirection.Download &&
+            report.State == BackupProgressState.Complete));
+        Assert.True(summary.FilesDone > 0);
+        Assert.True(summary.BytesDone > 0);
     }
 
     [WindowsFact]

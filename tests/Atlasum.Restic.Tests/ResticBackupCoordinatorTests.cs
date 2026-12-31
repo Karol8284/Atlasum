@@ -84,6 +84,28 @@ public sealed class ResticBackupCoordinatorTests
         Assert.Equal(1, engine.BackupCalls);
     }
 
+    [Fact]
+    public async Task ManualTrigger_ShouldRunOnlyRequestedJob()
+    {
+        var engine = new RecordingBackupEngine();
+        var first = CreateJob(new BackupTriggerPolicy());
+        var second = CreateJob(new BackupTriggerPolicy());
+        var coordinator = new ResticBackupCoordinator(engine, [first, second]);
+
+        var results = await coordinator.HandleTriggerAsync(
+            new BackupTriggerContext(
+                BackupTriggerKind.Manual,
+                JobId: first.JobId));
+
+        Assert.Single(results, result => result.Started);
+        Assert.Contains(
+            results,
+            result => result.JobId == second.JobId &&
+                      !result.Started &&
+                      result.Reason == "Trigger targets another job.");
+        Assert.Equal(1, engine.BackupCalls);
+    }
+
     private static BackupJobDefinition CreateJob(BackupTriggerPolicy policy) =>
         new(
             Guid.NewGuid(),

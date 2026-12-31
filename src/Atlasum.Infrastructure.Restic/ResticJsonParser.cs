@@ -29,6 +29,7 @@ internal static class ResticJsonParser
                 operationId,
                 repositoryId,
                 BackupProgressState.Running,
+                BackupProgressDirection.Upload,
                 GetInt64(document.RootElement, "total_files"),
                 GetInt64(document.RootElement, "files_done"),
                 GetInt64(document.RootElement, "total_bytes"),
@@ -76,11 +77,93 @@ internal static class ResticJsonParser
                 BackupOperationState.Cancelled => BackupProgressState.Cancelled,
                 _ => BackupProgressState.Failed
             },
+            BackupProgressDirection.Upload,
             totalFiles,
             totalFiles,
             totalBytes,
             totalBytes,
             SnapshotId: result.SnapshotId);
+    }
+
+    public static bool TryParseRestoreRunningProgress(
+        Guid operationId,
+        string repositoryId,
+        string line,
+        [NotNullWhen(true)] out BackupProgress? progress)
+    {
+        progress = null;
+        if (!TryParseObject(line, out var document))
+        {
+            return false;
+        }
+
+        using (document)
+        {
+            if (GetOptionalString(document.RootElement, "message_type") != "status")
+            {
+                return false;
+            }
+
+            progress = new BackupProgress(
+                operationId,
+                repositoryId,
+                BackupProgressState.Running,
+                BackupProgressDirection.Download,
+                GetInt64(document.RootElement, "total_files"),
+                GetInt64(document.RootElement, "files_restored"),
+                GetInt64(document.RootElement, "total_bytes"),
+                GetInt64(document.RootElement, "bytes_restored"));
+            return true;
+        }
+    }
+
+    public static BackupProgress ParseRestoreSummary(
+        Guid operationId,
+        string repositoryId,
+        BackupOperationResult result,
+        IReadOnlyList<string> stdout)
+    {
+        var totalFiles = 0L;
+        var filesDone = 0L;
+        var totalBytes = 0L;
+        var bytesDone = 0L;
+        foreach (var line in stdout)
+        {
+            if (!TryParseObject(line, out var document))
+            {
+                continue;
+            }
+
+            using (document)
+            {
+                if (GetOptionalString(document.RootElement, "message_type") != "summary")
+                {
+                    continue;
+                }
+
+                totalFiles = GetInt64(document.RootElement, "total_files");
+                filesDone = GetInt64(document.RootElement, "files_restored");
+                totalBytes = GetInt64(document.RootElement, "total_bytes");
+                bytesDone = GetInt64(document.RootElement, "bytes_restored");
+                break;
+            }
+        }
+
+        return new BackupProgress(
+            operationId,
+            repositoryId,
+            result.State switch
+            {
+                BackupOperationState.Complete => BackupProgressState.Complete,
+                BackupOperationState.Incomplete => BackupProgressState.Incomplete,
+                BackupOperationState.Cancelled => BackupProgressState.Cancelled,
+                _ => BackupProgressState.Failed
+            },
+            BackupProgressDirection.Download,
+            totalFiles,
+            filesDone,
+            totalBytes,
+            bytesDone);
     }
 
     public static BackupOperationResult ParseBackup(

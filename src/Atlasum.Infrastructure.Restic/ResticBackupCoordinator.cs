@@ -195,6 +195,12 @@ public sealed class ResticBackupCoordinator
         BackupTriggerContext trigger,
         DateTimeOffset now)
     {
+        if (trigger.JobId is Guid requestedJobId &&
+            requestedJobId != job.JobId)
+        {
+            return "Trigger targets another job.";
+        }
+
         if (status.State == BackupJobState.Running)
         {
             return "A backup is already running.";
