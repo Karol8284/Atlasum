@@ -16,18 +16,28 @@ public sealed class ResticBackupRuntimeTests
             new BackupTriggerPolicy(
                 RunOnStartup: true,
                 RunOnShutdown: true,
-                RunOnDeviceConnection: true),
+                RunOnDeviceConnection: true,
+                AllowedNetworkNames: ["HomeNetwork"],
+                AllowedDeviceIds: ["backup-disk"]),
             ["*.tmp"]);
         var coordinator = new ResticBackupCoordinator(engine, [job]);
         var runtime = new ResticBackupRuntime(
             coordinator,
-            schedulePollInterval: TimeSpan.FromHours(1));
+            schedulePollInterval: TimeSpan.FromHours(1),
+            contextFactory: kind => new BackupTriggerContext(
+                kind,
+                IsMeteredNetwork: false,
+                NetworkName: "HomeNetwork",
+                ConnectedDeviceIds: ["backup-disk"]));
         using var cancellation = new CancellationTokenSource();
 
         var run = runtime.RunAsync(cancellation.Token);
         await engine.WaitForBackupCountAsync(1);
         await runtime.EnqueueAsync(
-            new BackupTriggerContext(BackupTriggerKind.DeviceConnected),
+            new BackupTriggerContext(
+                BackupTriggerKind.DeviceConnected,
+                NetworkName: "HomeNetwork",
+                ConnectedDeviceIds: ["backup-disk"]),
             cancellation.Token);
         await engine.WaitForBackupCountAsync(2);
         cancellation.Cancel();

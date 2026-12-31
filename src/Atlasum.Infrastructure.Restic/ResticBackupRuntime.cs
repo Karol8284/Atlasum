@@ -8,6 +8,7 @@ public sealed class ResticBackupRuntime
     private readonly ResticBackupCoordinator _coordinator;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _schedulePollInterval;
+    private readonly Func<BackupTriggerKind, BackupTriggerContext> _contextFactory;
     private readonly Channel<BackupTriggerContext> _triggers = Channel.CreateBounded<BackupTriggerContext>(
         new BoundedChannelOptions(64)
         {
@@ -20,11 +21,13 @@ public sealed class ResticBackupRuntime
     public ResticBackupRuntime(
         ResticBackupCoordinator coordinator,
         TimeProvider? timeProvider = null,
-        TimeSpan? schedulePollInterval = null)
+        TimeSpan? schedulePollInterval = null,
+        Func<BackupTriggerKind, BackupTriggerContext>? contextFactory = null)
     {
         _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
         _timeProvider = timeProvider ?? TimeProvider.System;
         _schedulePollInterval = schedulePollInterval ?? TimeSpan.FromMinutes(1);
+        _contextFactory = contextFactory ?? (kind => new BackupTriggerContext(kind));
         if (_schedulePollInterval <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(schedulePollInterval));
@@ -49,7 +52,7 @@ public sealed class ResticBackupRuntime
         try
         {
             await _coordinator.HandleTriggerAsync(
-                new BackupTriggerContext(BackupTriggerKind.Startup),
+                _contextFactory(BackupTriggerKind.Startup),
                 stoppingToken);
             using var timer = new PeriodicTimer(
                 _schedulePollInterval,
@@ -64,7 +67,7 @@ public sealed class ResticBackupRuntime
                     if (await scheduleTick)
                     {
                         await _coordinator.HandleTriggerAsync(
-                            new BackupTriggerContext(BackupTriggerKind.ScheduleTick),
+                            _contextFactory(BackupTriggerKind.ScheduleTick),
                             stoppingToken);
                     }
 
@@ -89,7 +92,7 @@ public sealed class ResticBackupRuntime
         finally
         {
             await _coordinator.HandleTriggerAsync(
-                new BackupTriggerContext(BackupTriggerKind.Shutdown),
+                _contextFactory(BackupTriggerKind.Shutdown),
                 CancellationToken.None);
             Interlocked.Exchange(ref _isRunning, 0);
         }

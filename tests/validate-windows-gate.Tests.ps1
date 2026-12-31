@@ -7,6 +7,21 @@ if ($parseErrors.Count -ne 0) {
     throw "Windows gate contains PowerShell syntax errors: $parseErrors"
 }
 
+foreach ($scriptPath in @(
+    (Join-Path $PSScriptRoot "../scripts/install-windows-backup-worker.ps1"),
+    (Join-Path $PSScriptRoot "../scripts/uninstall-windows-backup-worker.ps1")
+)) {
+    $scriptTokens = $null
+    $scriptErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile(
+        $scriptPath,
+        [ref]$scriptTokens,
+        [ref]$scriptErrors)
+    if ($scriptErrors.Count -ne 0) {
+        throw "PowerShell syntax error in '$scriptPath': $scriptErrors"
+    }
+}
+
 foreach ($name in @("Invoke-GateStep", "Invoke-NativeDotnet")) {
     $definition = $gateAst.Find({
         param($node)

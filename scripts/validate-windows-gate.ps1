@@ -177,6 +177,16 @@ if ($workloads -match "(?m)^maui-windows\s") {
     }
 }
 
+Invoke-GateStep -Name "Windows backup worker Release build" -CountWarnings -Command {
+    Invoke-Dotnet -Arguments @(
+        "build",
+        "src/Atlasum.BackupWorker/Atlasum.BackupWorker.csproj",
+        "-c",
+        $Configuration,
+        "--nologo"
+    )
+}
+
 Invoke-GateStep "Vault NuGet pack" {
     Invoke-Dotnet -Arguments @(
         "pack",

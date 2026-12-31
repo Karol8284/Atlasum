@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Atlasum.Application/Atlasum.Application.csproj" />
+    <Project Path="src/Atlasum.BackupWorker/Atlasum.BackupWorker.csproj" />
     <Project Path="src/Atlasum.Console/Atlasum.Console.csproj" />
     <Project Path="src/Atlasum.Core/Atlasum.Core.csproj" />
     <Project Path="src/Atlasum.Infrastructure/Atlasum.Infrastructure.csproj" />
