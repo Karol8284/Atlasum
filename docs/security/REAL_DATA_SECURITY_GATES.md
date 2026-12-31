@@ -31,6 +31,8 @@ Bramka jest otwarta tylko z dowodem: datą, komendą lub scenariuszem i wynikiem
 | **G6. Powierzchnia lokalna** | host odrzuca obcy nagłówek `Host`, brak jawnych kopii i systemowego backupu na Androidzie | test HTTP i kontrola scalonego manifestu | **Go — 2026-12-30**; `ae5a9da`; CI `52864453650`: Web host tests, Android Debug i merged manifest PASS |
 | **G7. Odzyskanie bez Atlasum** | istnieje niezależne narzędzie i instrukcja | druga osoba odtwarza dane według wydruku | **No-Go** dla `.vault`; **Go** dla Cryptomatora i restic |
 
+Procedura dla dokumentów klasy A: [CRYPTOMATOR_CLASS_A_PROCEDURE.md](CRYPTOMATOR_CLASS_A_PROCEDURE.md).
+
 ### Które bramki dotyczą czego
 
 | Droga | Wymagane bramki | Komentarz |
