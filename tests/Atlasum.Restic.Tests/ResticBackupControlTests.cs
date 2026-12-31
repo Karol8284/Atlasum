@@ -47,7 +47,10 @@ public sealed class ResticBackupControlTests
                 cancellation.Token);
             await engine.WaitForBackupAsync();
 
-            snapshot = await client.GetSnapshotAsync(cancellation.Token);
+            snapshot = await WaitForSnapshotStateAsync(
+                client,
+                BackupJobState.Complete,
+                cancellation.Token);
             Assert.Equal(BackupJobState.Complete, Assert.Single(snapshot.Jobs).State);
 
             await client.UpdateTriggerPolicyAsync(
@@ -68,6 +71,27 @@ public sealed class ResticBackupControlTests
             await runtimeTask;
             await hostTask;
         }
+    }
+
+    private static async Task<BackupWorkerSnapshot> WaitForSnapshotStateAsync(
+        ResticBackupControlClient client,
+        BackupJobState expected,
+        CancellationToken cancellationToken)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            var snapshot = await client.GetSnapshotAsync(cancellationToken);
+            if (Assert.Single(snapshot.Jobs).State == expected)
+            {
+                return snapshot;
+            }
+
+            await Task.Delay(10, cancellationToken);
+        }
+
+        throw new TimeoutException(
+            $"Backup job did not reach state {expected}.");
     }
 
     private sealed class ControlEngine : IBackupEngine, IBackupProgressSource
