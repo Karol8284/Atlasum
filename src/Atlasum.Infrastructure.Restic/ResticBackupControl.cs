@@ -173,6 +173,11 @@ public sealed class ResticBackupControlHost
 
                 _coordinator.UpdateTriggerPolicy(jobId, request.Policy);
                 return new BackupControlResponse();
+            case BackupControlAction.Verify when request.JobId is Guid jobId:
+                return new BackupControlResponse(
+                    Verification: await _coordinator.VerifyJobLatestAsync(
+                        jobId,
+                        cancellationToken));
             default:
                 throw new ArgumentException("The backup control request is invalid.");
         }
@@ -245,6 +250,20 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
                 Policy: policy),
             cancellationToken);
 
+    public async Task<BackupVerificationResult> VerifyLatestAsync(
+        Guid jobId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await SendAsync(
+            new BackupControlRequest(
+                BackupControlAction.Verify,
+                jobId),
+            cancellationToken);
+        return response.Verification
+            ?? throw new IOException(
+                "The backup worker returned no verification result.");
+    }
+
     private async Task<BackupControlResponse> SendAsync(
         BackupControlRequest request,
         CancellationToken cancellationToken)
@@ -304,7 +323,8 @@ internal enum BackupControlAction
     Trigger,
     Pause,
     Resume,
-    UpdatePolicy
+    UpdatePolicy,
+    Verify
 }
 
 internal sealed record BackupControlRequest(
@@ -317,4 +337,5 @@ internal sealed record BackupControlRequest(
 
 internal sealed record BackupControlResponse(
     BackupWorkerSnapshot? Snapshot = null,
-    string? Error = null);
+    string? Error = null,
+    BackupVerificationResult? Verification = null);

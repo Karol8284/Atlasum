@@ -23,9 +23,11 @@ var passwordSource = new WindowsCredentialManagerResticPasswordSource();
 var engine = new ResticBackupEngine(
     configuration.ToResticOptions(),
     passwordSource);
+var verificationService = new ResticBackupVerificationService(engine);
 var coordinator = new ResticBackupCoordinator(
     engine,
-    configuration.Jobs);
+    configuration.Jobs,
+    verificationService: verificationService);
 var triggerName = GetArgument(args, "--trigger");
 if (triggerName is not null)
 {
