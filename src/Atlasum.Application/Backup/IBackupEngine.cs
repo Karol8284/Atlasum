@@ -15,6 +15,12 @@ public interface IBackupEngine
         BackupRetentionPolicy policy,
         CancellationToken cancellationToken = default);
 
+    Task<BackupOperationResult> ApplyRetentionAsync(
+        string repositoryId,
+        BackupRetentionPolicy policy,
+        IReadOnlyList<string> approvedSnapshotIdsToRemove,
+        CancellationToken cancellationToken = default);
+
     Task<BackupOperationResult> BackupAsync(
         BackupRequest request,
         CancellationToken cancellationToken = default);

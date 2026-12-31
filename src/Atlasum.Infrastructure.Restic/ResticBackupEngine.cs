@@ -58,30 +58,9 @@ public sealed class ResticBackupEngine : IBackupEngine
     {
         ValidateIdentifier(repositoryId);
         ArgumentNullException.ThrowIfNull(policy);
-        var arguments = new List<string>
-        {
-            "--repo",
-            ResolveRepository(repositoryId),
-            "--json",
-            "forget",
-            "--dry-run"
-        };
-        AddRetentionArgument(arguments, "--keep-last", policy.KeepLast);
-        AddRetentionArgument(arguments, "--keep-hourly", policy.KeepHourly);
-        AddRetentionArgument(arguments, "--keep-daily", policy.KeepDaily);
-        AddRetentionArgument(arguments, "--keep-weekly", policy.KeepWeekly);
-        AddRetentionArgument(arguments, "--keep-monthly", policy.KeepMonthly);
-        AddRetentionArgument(arguments, "--keep-yearly", policy.KeepYearly);
-        if (arguments[^1] == "--dry-run")
-        {
-            throw new ArgumentException(
-                "At least one retention period must be configured.",
-                nameof(policy));
-        }
-
         var processResult = await RunAsync(
             repositoryId,
-            arguments,
+            CreateRetentionArguments(repositoryId, policy, dryRun: true),
             cancellationToken);
         if (processResult.FailureReason is { } failureReason)
         {
@@ -105,6 +84,43 @@ public sealed class ResticBackupEngine : IBackupEngine
         }
 
         return ResticJsonParser.ParseRetentionPlan(processResult.StandardOutput);
+    }
+
+    public async Task<BackupOperationResult> ApplyRetentionAsync(
+        string repositoryId,
+        BackupRetentionPolicy policy,
+        IReadOnlyList<string> approvedSnapshotIdsToRemove,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(approvedSnapshotIdsToRemove);
+        var currentPlan = await PreviewRetentionAsync(
+            repositoryId,
+            policy,
+            cancellationToken);
+        var currentRemovalIds = currentPlan.SnapshotsToRemove
+            .ToHashSet(StringComparer.Ordinal);
+        var approvedRemovalIds = approvedSnapshotIdsToRemove
+            .ToHashSet(StringComparer.Ordinal);
+        if (!currentRemovalIds.SetEquals(approvedRemovalIds))
+        {
+            throw new InvalidOperationException(
+                "The reviewed retention plan no longer matches the repository.");
+        }
+
+        if (currentRemovalIds.Count == 0)
+        {
+            return new BackupOperationResult(BackupOperationState.Complete);
+        }
+
+        var arguments = CreateRetentionArguments(
+            repositoryId,
+            policy,
+            dryRun: false);
+        var processResult = await RunAsync(
+            repositoryId,
+            arguments,
+            cancellationToken);
+        return ParseRepositoryOperation(processResult);
     }
 
     public async Task<BackupOperationResult> BackupAsync(
@@ -349,6 +365,40 @@ public sealed class ResticBackupEngine : IBackupEngine
 
         arguments.Add(option);
         arguments.Add(count.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    private List<string> CreateRetentionArguments(
+        string repositoryId,
+        BackupRetentionPolicy policy,
+        bool dryRun)
+    {
+        var arguments = new List<string>
+        {
+            "--repo",
+            ResolveRepository(repositoryId),
+            "--json",
+            "forget"
+        };
+        if (dryRun)
+        {
+            arguments.Add("--dry-run");
+        }
+
+        AddRetentionArgument(arguments, "--keep-last", policy.KeepLast);
+        AddRetentionArgument(arguments, "--keep-hourly", policy.KeepHourly);
+        AddRetentionArgument(arguments, "--keep-daily", policy.KeepDaily);
+        AddRetentionArgument(arguments, "--keep-weekly", policy.KeepWeekly);
+        AddRetentionArgument(arguments, "--keep-monthly", policy.KeepMonthly);
+        AddRetentionArgument(arguments, "--keep-yearly", policy.KeepYearly);
+        if (arguments.Count == 4 ||
+            (dryRun && arguments.Count == 5))
+        {
+            throw new ArgumentException(
+                "At least one retention period must be configured.",
+                nameof(policy));
+        }
+
+        return arguments;
     }
 
     private string ResolveRepository(string repositoryId)

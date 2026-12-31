@@ -69,6 +69,48 @@ public sealed class ResticBackupEngineTests
     }
 
     [ResticFact]
+    public async Task ApplyRetention_ShouldRequireExactReviewedPlan()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        var sourceFile = Path.Combine(source, "synthetic.txt");
+        var engine = fixture.CreateEngine();
+
+        File.WriteAllText(sourceFile, "first");
+        await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        File.WriteAllText(sourceFile, "second");
+        await Task.Delay(10);
+        await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        var policy = new BackupRetentionPolicy(KeepLast: 1);
+        var plan = await engine.PreviewRetentionAsync(
+            "primary",
+            policy,
+            CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => engine.ApplyRetentionAsync(
+                "primary",
+                policy,
+                ["not-the-reviewed-snapshot"],
+                CancellationToken.None));
+        Assert.Equal(2, (await engine.ListSnapshotsAsync("primary")).Count);
+
+        var result = await engine.ApplyRetentionAsync(
+            "primary",
+            policy,
+            plan.SnapshotsToRemove,
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        Assert.Single(await engine.ListSnapshotsAsync("primary"));
+    }
+
+    [ResticFact]
     public async Task InitializeAndCheckRepository_ShouldComplete()
     {
         await using var fixture = await ResticFixture.CreateAsync(initialize: false);
