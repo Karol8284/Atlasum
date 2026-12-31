@@ -585,7 +585,7 @@ public sealed class ProjectBackupAndAutoSyncTests
         }
         finally
         {
-            Directory.Delete(tempRoot, recursive: true);
+            DeleteTestDirectory(tempRoot);
         }
     }
 
@@ -959,6 +959,30 @@ public sealed class ProjectBackupAndAutoSyncTests
         var path = Path.Combine(Path.GetTempPath(), "Atlasum.ProjectBackupTests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    private static void DeleteTestDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+
+        foreach (var directory in Directory.EnumerateDirectories(
+                     path,
+                     "*",
+                     SearchOption.AllDirectories)
+                 .Reverse())
+        {
+            File.SetAttributes(directory, FileAttributes.Normal);
+        }
+
+        Directory.Delete(path, recursive: true);
     }
 
     private sealed class MutableTimeProvider(DateTimeOffset utcNow) : TimeProvider
