@@ -64,3 +64,4 @@ finally {
 }
 
 Write-Host "Windows gate error handling tests passed."
+$global:LASTEXITCODE = 0
