@@ -63,4 +63,5 @@ finally {
     Remove-Item -LiteralPath $logsRoot -Recurse -Force
 }
 
+$global:LASTEXITCODE = 0
 Write-Host "Windows gate error handling tests passed."
