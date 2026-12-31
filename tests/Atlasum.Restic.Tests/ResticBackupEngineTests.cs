@@ -11,6 +11,32 @@ public sealed class ResticBackupEngineTests
     private const string Password = "Atlasum-Restic-Synthetic-Password-2026!";
     private const string WrongPassword = "Atlasum-Restic-Wrong-Password-2026!";
 
+    [WindowsFact]
+    public async Task WindowsCredentialSource_ShouldStoreReadAndDeleteSyntheticPassword()
+    {
+        var repositoryId = $"test-{Guid.NewGuid():N}";
+        var source = new WindowsCredentialManagerResticPasswordSource();
+        try
+        {
+            source.SetPassword(repositoryId, Password);
+
+            var password = await source.GetPasswordAsync(
+                repositoryId,
+                CancellationToken.None);
+
+            Assert.Equal(Password, password);
+        }
+        finally
+        {
+            WindowsCredentialManagerResticPasswordSource.DeletePassword(repositoryId);
+        }
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            async () => await source.GetPasswordAsync(
+                repositoryId,
+                CancellationToken.None));
+    }
+
     [Fact]
     public void Parser_ShouldIgnoreUnknownFieldsAndMessageTypes()
     {
@@ -38,6 +64,93 @@ public sealed class ResticBackupEngineTests
         Assert.Equal(BackupOperationState.Incomplete, result.State);
         Assert.Equal("partial123", result.SnapshotId);
         Assert.Equal(["documents/locked.docx"], result.Problems);
+    }
+
+    [ResticFact]
+    public async Task PreviewRetention_ShouldKeepLatestAndPlanOlderRemoval()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        var sourceFile = Path.Combine(source, "synthetic.txt");
+        var engine = fixture.CreateEngine();
+
+        File.WriteAllText(sourceFile, "first");
+        var first = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        File.WriteAllText(sourceFile, "second");
+        await Task.Delay(10);
+        var second = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        var plan = await engine.PreviewRetentionAsync(
+            "primary",
+            new BackupRetentionPolicy(KeepLast: 1),
+            CancellationToken.None);
+
+        Assert.Contains(second.SnapshotId, plan.SnapshotsToKeep);
+        Assert.Contains(first.SnapshotId, plan.SnapshotsToRemove);
+    }
+
+    [ResticFact]
+    public async Task ApplyRetention_ShouldRequireExactReviewedPlan()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        var sourceFile = Path.Combine(source, "synthetic.txt");
+        var engine = fixture.CreateEngine();
+
+        File.WriteAllText(sourceFile, "first");
+        await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        File.WriteAllText(sourceFile, "second");
+        await Task.Delay(10);
+        await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        var policy = new BackupRetentionPolicy(KeepLast: 1);
+        var plan = await engine.PreviewRetentionAsync(
+            "primary",
+            policy,
+            CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => engine.ApplyRetentionAsync(
+                "primary",
+                policy,
+                ["not-the-reviewed-snapshot"],
+                CancellationToken.None));
+        Assert.Equal(2, (await engine.ListSnapshotsAsync("primary")).Count);
+
+        var result = await engine.ApplyRetentionAsync(
+            "primary",
+            policy,
+            plan.SnapshotsToRemove,
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, result.State);
+        Assert.Single(await engine.ListSnapshotsAsync("primary"));
+    }
+
+    [ResticFact]
+    public async Task InitializeAndCheckRepository_ShouldComplete()
+    {
+        await using var fixture = await ResticFixture.CreateAsync(initialize: false);
+        var engine = fixture.CreateEngine();
+
+        var initialized = await engine.InitializeRepositoryAsync(
+            "primary",
+            CancellationToken.None);
+        var checkedRepository = await engine.CheckRepositoryAsync(
+            "primary",
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, initialized.State);
+        Assert.Equal(BackupOperationState.Complete, checkedRepository.State);
     }
 
     [ResticFact]
@@ -209,16 +322,20 @@ public sealed class ResticBackupEngineTests
         public string Root { get; }
         public string Repository { get; }
 
-        public static async Task<ResticFixture> CreateAsync()
+        public static async Task<ResticFixture> CreateAsync(bool initialize = true)
         {
             var root = Path.Combine(Path.GetTempPath(), "Atlasum.Restic.Tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
             var repository = Path.Combine(root, "repository");
             var fixture = new ResticFixture(root, repository);
             Directory.CreateDirectory(repository);
-            await RunResticAsync(
-                ["init", "--repo", repository],
-                Password);
+            if (initialize)
+            {
+                await RunResticAsync(
+                    ["init", "--repo", repository],
+                    Password);
+            }
+
             return fixture;
         }
 

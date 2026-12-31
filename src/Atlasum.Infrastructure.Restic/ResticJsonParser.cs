@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Atlasum.Application.Backup;
 
@@ -99,6 +100,33 @@ internal static class ResticJsonParser
             .ToArray();
     }
 
+    public static BackupRetentionPlan ParseRetentionPlan(IReadOnlyList<string> stdout)
+    {
+        var json = string.Join('\n', stdout);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            throw new InvalidDataException("restic forget returned no JSON payload.");
+        }
+
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException("restic forget returned a non-array JSON payload.");
+        }
+
+        var keep = new HashSet<string>(StringComparer.Ordinal);
+        var remove = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in document.RootElement.EnumerateArray())
+        {
+            AddSnapshotIds(group, "keep", keep);
+            AddSnapshotIds(group, "remove", remove);
+        }
+
+        return new BackupRetentionPlan(
+            keep.Order(StringComparer.Ordinal).ToArray(),
+            remove.Order(StringComparer.Ordinal).ToArray());
+    }
+
     private static string? ReadSnapshotId(IEnumerable<string> lines)
     {
         foreach (var line in lines)
@@ -191,7 +219,9 @@ internal static class ResticJsonParser
         };
     }
 
-    private static bool TryParseObject(string line, out JsonDocument? document)
+    private static bool TryParseObject(
+        string line,
+        [NotNullWhen(true)] out JsonDocument? document)
     {
         try
         {
@@ -233,5 +263,26 @@ internal static class ResticJsonParser
             .Where(item => item.ValueKind == JsonValueKind.String)
             .Select(item => item.GetString()!)
             .ToArray();
+    }
+
+    private static void AddSnapshotIds(
+        JsonElement group,
+        string propertyName,
+        HashSet<string> destination)
+    {
+        if (!group.TryGetProperty(propertyName, out var snapshots) ||
+            snapshots.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        foreach (var snapshot in snapshots.EnumerateArray())
+        {
+            var id = GetOptionalNullableString(snapshot, "id");
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                destination.Add(id);
+            }
+        }
     }
 }
