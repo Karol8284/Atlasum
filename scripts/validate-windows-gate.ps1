@@ -30,7 +30,9 @@ function Invoke-GateStep {
         StartedAtUtc = $startedAt.ToUniversalTime().ToString("o")
         Log = $logPath
     }
+    $previousErrorActionPreference = $ErrorActionPreference
     try {
+        $ErrorActionPreference = "Continue"
         & $Command *>&1 | Tee-Object -FilePath $logPath
         $result.Status = "PASS"
     }
@@ -38,6 +40,9 @@ function Invoke-GateStep {
         $_ | Out-String | Tee-Object -FilePath $logPath -Append
         $result.Status = "FAIL"
         $result.Error = $_.Exception.Message
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
     }
 
     if ($CountWarnings) {
