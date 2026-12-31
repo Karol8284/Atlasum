@@ -39,7 +39,6 @@ function Invoke-GateStep {
         $result.Status = "FAIL"
         $result.Error = $_.Exception.Message
     }
-
     if ($CountWarnings) {
         $warningSummary = Select-String -Path $logPath -Pattern '^\s*(\d+)\s+Warning\(s\)\s*$' |
             Select-Object -Last 1
@@ -54,15 +53,24 @@ function Invoke-GateStep {
     $results.Add([pscustomobject]$result)
 }
 
+function Invoke-NativeDotnet {
+    param([Parameter(Mandatory)][string[]]$Arguments)
+
+    $dotnet = Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $ErrorActionPreference = "Continue"
+    $global:LASTEXITCODE = $null
+    & $dotnet.Source @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet exited with code ${LASTEXITCODE}: $($Arguments -join ' ')"
+    }
+}
+
 function Invoke-Dotnet {
     param([Parameter(Mandatory)][string[]]$Arguments)
 
     Push-Location $repositoryRoot
     try {
-        & dotnet @Arguments
-        if ($LASTEXITCODE -ne 0) {
-            throw "dotnet exited with code ${LASTEXITCODE}: $($Arguments -join ' ')"
-        }
+        Invoke-NativeDotnet -Arguments $Arguments
     }
     finally {
         Pop-Location
@@ -202,10 +210,7 @@ if ((Get-ChildItem $packageRoot -Filter "Atlasum.Vault.*.nupkg").Count -eq 1 -an
             New-Item -ItemType Directory -Force -Path $consumerRoot, $consumerCacheRoot | Out-Null
             $env:NUGET_PACKAGES = $consumerCacheRoot
 
-            & dotnet new console --framework net10.0 --output $consumerProjectRoot --no-restore
-            if ($LASTEXITCODE -ne 0) {
-                throw "dotnet new exited with code ${LASTEXITCODE}"
-            }
+            Invoke-NativeDotnet -Arguments @("new", "console", "--framework", "net10.0", "--output", $consumerProjectRoot, "--no-restore")
 
             $escapedPackageRoot = [System.Security.SecurityElement]::Escape($packageRoot)
             $nugetConfig = @"
@@ -222,24 +227,9 @@ if ((Get-ChildItem $packageRoot -Filter "Atlasum.Vault.*.nupkg").Count -eq 1 -an
 
             Push-Location $consumerProjectRoot
             try {
-                & dotnet add package Atlasum.Vault `
-                    --version "4.0.0-technical-preview.1" `
-                    --no-restore
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Adding Atlasum.Vault package failed."
-                }
-
-                & dotnet add package Atlasum.SecureSync `
-                    --version "6.0.0-design-preview.1" `
-                    --no-restore
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Adding Atlasum.SecureSync package failed."
-                }
-
-                & dotnet restore
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Package consumer restore failed."
-                }
+                Invoke-NativeDotnet -Arguments @("add", "package", "Atlasum.Vault", "--version", "4.0.0-technical-preview.1", "--no-restore")
+                Invoke-NativeDotnet -Arguments @("add", "package", "Atlasum.SecureSync", "--version", "6.0.0-design-preview.1", "--no-restore")
+                Invoke-NativeDotnet -Arguments @("restore")
 
                 $program = @'
 using Atlasum.SecureSync;
@@ -293,10 +283,7 @@ finally
 '@
                 Set-Content -Path (Join-Path $consumerProjectRoot "Program.cs") -Value $program -Encoding utf8
 
-                & dotnet run --project $consumerProjectRoot -c Release --no-restore
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Package consumer smoke failed."
-                }
+                Invoke-NativeDotnet -Arguments @("run", "--project", $consumerProjectRoot, "-c", "Release", "--no-restore")
             }
             finally {
                 Pop-Location
