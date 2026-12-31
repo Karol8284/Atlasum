@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Atlasum.Application.Backup;
 
@@ -218,7 +219,9 @@ internal static class ResticJsonParser
         };
     }
 
-    private static bool TryParseObject(string line, out JsonDocument? document)
+    private static bool TryParseObject(
+        string line,
+        [NotNullWhen(true)] out JsonDocument? document)
     {
         try
         {
@@ -265,7 +268,7 @@ internal static class ResticJsonParser
     private static void AddSnapshotIds(
         JsonElement group,
         string propertyName,
-        ISet<string> destination)
+        HashSet<string> destination)
     {
         if (!group.TryGetProperty(propertyName, out var snapshots) ||
             snapshots.ValueKind != JsonValueKind.Array)

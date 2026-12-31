@@ -11,6 +11,32 @@ public sealed class ResticBackupEngineTests
     private const string Password = "Atlasum-Restic-Synthetic-Password-2026!";
     private const string WrongPassword = "Atlasum-Restic-Wrong-Password-2026!";
 
+    [WindowsFact]
+    public async Task WindowsCredentialSource_ShouldStoreReadAndDeleteSyntheticPassword()
+    {
+        var repositoryId = $"test-{Guid.NewGuid():N}";
+        var source = new WindowsCredentialManagerResticPasswordSource();
+        try
+        {
+            source.SetPassword(repositoryId, Password);
+
+            var password = await source.GetPasswordAsync(
+                repositoryId,
+                CancellationToken.None);
+
+            Assert.Equal(Password, password);
+        }
+        finally
+        {
+            WindowsCredentialManagerResticPasswordSource.DeletePassword(repositoryId);
+        }
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(
+            async () => await source.GetPasswordAsync(
+                repositoryId,
+                CancellationToken.None));
+    }
+
     [Fact]
     public void Parser_ShouldIgnoreUnknownFieldsAndMessageTypes()
     {

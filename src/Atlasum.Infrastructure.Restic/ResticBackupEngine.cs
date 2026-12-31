@@ -347,7 +347,7 @@ public sealed class ResticBackupEngine : IBackupEngine
     }
 
     private static void AddRetentionArgument(
-        ICollection<string> arguments,
+        List<string> arguments,
         string option,
         int? count)
     {

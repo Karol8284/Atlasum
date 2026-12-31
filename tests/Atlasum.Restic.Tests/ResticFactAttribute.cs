@@ -13,6 +13,18 @@ public class ResticFactAttribute : FactAttribute
 }
 
 [AttributeUsage(AttributeTargets.Method)]
+public sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "This test requires the Windows Credential Manager.";
+        }
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method)]
 public sealed class WindowsResticFactAttribute : ResticFactAttribute
 {
     public WindowsResticFactAttribute()
