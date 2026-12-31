@@ -1,0 +1,79 @@
+namespace Atlasum.Application.Backup;
+
+public enum BackupTriggerKind
+{
+    Manual,
+    Startup,
+    Shutdown,
+    ScheduleTick,
+    NetworkConnected,
+    DeviceConnected
+}
+
+public enum BackupJobState
+{
+    Idle,
+    Running,
+    Complete,
+    Paused,
+    Failed
+}
+
+public sealed record BackupTriggerPolicy(
+    bool RunOnStartup = false,
+    bool RunOnShutdown = false,
+    bool RunOnNetworkConnection = false,
+    bool RunOnDeviceConnection = false,
+    TimeSpan? Interval = null,
+    IReadOnlyList<TimeOnly>? DailyLocalTimes = null,
+    IReadOnlyList<string>? AllowedNetworkNames = null,
+    IReadOnlyList<string>? AllowedDeviceIds = null,
+    bool AllowMeteredNetwork = false)
+{
+    public IReadOnlyList<TimeOnly> DailyLocalTimes { get; init; } =
+        DailyLocalTimes ?? [];
+    public IReadOnlyList<string> AllowedNetworkNames { get; init; } =
+        AllowedNetworkNames ?? [];
+    public IReadOnlyList<string> AllowedDeviceIds { get; init; } =
+        AllowedDeviceIds ?? [];
+}
+
+public sealed record BackupJobDefinition(
+    Guid JobId,
+    string RepositoryId,
+    string SourcePath,
+    BackupTriggerPolicy Triggers,
+    IReadOnlyList<string>? ExclusionPatterns = null)
+{
+    public IReadOnlyList<string> ExclusionPatterns { get; init; } =
+        ExclusionPatterns ?? [];
+}
+
+public sealed record BackupTriggerContext(
+    BackupTriggerKind Kind,
+    bool IsNetworkConnected = true,
+    bool IsMeteredNetwork = false,
+    string? NetworkName = null,
+    IReadOnlyList<string>? ConnectedDeviceIds = null)
+{
+    public IReadOnlyList<string> ConnectedDeviceIds { get; init; } =
+        ConnectedDeviceIds ?? [];
+}
+
+public sealed record BackupJobStatus(
+    Guid JobId,
+    BackupJobState State,
+    BackupTriggerKind? LastTrigger = null,
+    DateTimeOffset? LastStartedAtUtc = null,
+    DateTimeOffset? LastCompletedAtUtc = null,
+    DateTimeOffset? PausedUntilUtc = null,
+    string? PauseReason = null,
+    string? LastError = null,
+    string? LastSnapshotId = null);
+
+public sealed record BackupCoordinatorResult(
+    Guid JobId,
+    bool Started,
+    BackupJobState State,
+    string? Reason = null,
+    BackupOperationResult? OperationResult = null);
