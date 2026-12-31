@@ -21,6 +21,13 @@ public sealed class ResticBackupConfigurationTests
                     "jobId": "11111111-2222-3333-4444-555555555555",
                     "repositoryId": "projects",
                     "sourcePath": "/synthetic/source",
+                    "displayName": "Projekty",
+                    "protectionSetId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                    "classification": "B",
+                    "sourceMedium": "InternalDisk",
+                    "repositoryMedium": "RemovableDisk",
+                    "isRepositoryOffsite": false,
+                    "repositoryDisplayLocation": "Dysk USB",
                     "triggers": {
                       "runOnStartup": true,
                       "runOnShutdown": true,
@@ -47,6 +54,8 @@ public sealed class ResticBackupConfigurationTests
                 job.Triggers.Interval);
             Assert.Equal(["Home"], job.Triggers.AllowedNetworkNames);
             Assert.Equal(["nas-bluetooth"], job.Triggers.AllowedDeviceIds);
+            Assert.Equal(Atlasum.Application.Backup.BackupDataClassification.B, job.Classification);
+            Assert.Equal(Atlasum.Application.Backup.BackupStorageMedium.RemovableDisk, job.RepositoryMedium);
         }
         finally
         {

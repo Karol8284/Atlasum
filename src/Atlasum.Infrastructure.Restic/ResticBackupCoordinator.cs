@@ -59,7 +59,13 @@ public sealed class ResticBackupCoordinator
                 job.JobId,
                 job.DisplayName ?? job.JobId.ToString(),
                 job.RepositoryId,
-                job.Triggers))
+                job.Triggers,
+                job.ProtectionSetId,
+                job.Classification,
+                job.SourceMedium,
+                job.RepositoryMedium,
+                job.IsRepositoryOffsite,
+                job.RepositoryDisplayLocation))
             .ToArray();
 
     public void UpdateTriggerPolicy(

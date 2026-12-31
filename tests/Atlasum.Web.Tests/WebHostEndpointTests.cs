@@ -198,6 +198,7 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         var decodedHtml = WebUtility.HtmlDecode(html);
         Assert.Contains("WYSYŁANIE ZMIAN", decodedHtml, StringComparison.Ordinal);
         Assert.Contains("changed-file.txt", decodedHtml, StringComparison.Ordinal);
+        Assert.Contains("STAN OCHRONY 3-2-1", decodedHtml, StringComparison.Ordinal);
         Assert.Contains("Reguły synchronizacji", decodedHtml, StringComparison.Ordinal);
         Assert.Contains("HomeNetwork", decodedHtml, StringComparison.Ordinal);
     }

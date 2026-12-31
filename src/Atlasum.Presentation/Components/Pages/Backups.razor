@@ -27,6 +27,60 @@
 
     @if (_snapshot is not null)
     {
+        var protectionAssessments = BackupProtectionAssessmentService.Assess(
+            _snapshot.Policies,
+            _snapshot.Jobs);
+        <section class="surface-panel">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">STAN OCHRONY 3-2-1</p>
+                    <h2>Zestawy danych</h2>
+                </div>
+                <span class="item-count">@protectionAssessments.Count</span>
+            </div>
+            @if (protectionAssessments.Count == 0)
+            {
+                <p class="empty-copy">Brak opisanych zestawów ochrony. Skonfiguruj klasę i media w hostowym workerze.</p>
+            }
+            else
+            {
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Zestaw</th>
+                            <th>Klasa</th>
+                            <th>Kopie</th>
+                            <th>Media</th>
+                            <th>Offsite</th>
+                            <th>Próbne odtworzenie</th>
+                            <th>Stan</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var assessment in protectionAssessments)
+                        {
+                            <tr>
+                                <td>
+                                    <strong>@assessment.DisplayName</strong><br />
+                                    <small>@string.Join(", ", assessment.Locations)</small>
+                                </td>
+                                <td>@assessment.Classification</td>
+                                <td>@assessment.CopyCount / 3</td>
+                                <td>@assessment.MediumCount / 2</td>
+                                <td>@(assessment.HasOffsiteCopy ? "PASS" : "NOT READY")</td>
+                                <td>@(assessment.AllCopiesVerified ? "PASS" : "NOT RUN / FAIL")<br />@FormatTime(assessment.LastVerificationAtUtc)</td>
+                                <td>
+                                    <span class="status @(assessment.IsProtected ? "status--ready" : "status--warning")">
+                                        @(assessment.IsProtected ? "PROTECTED" : "NOT READY")
+                                    </span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </section>
+
         <section class="surface-panel">
             <div class="section-heading">
                 <div>
