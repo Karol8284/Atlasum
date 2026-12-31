@@ -502,6 +502,16 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
                 BackupTriggerPolicy policy,
                 CancellationToken cancellationToken = default) =>
                 Task.CompletedTask;
+
+            public Task<BackupVerificationResult> VerifyLatestAsync(
+                Guid jobId,
+                CancellationToken cancellationToken = default) =>
+                Task.FromResult(new BackupVerificationResult(
+                    true,
+                    "synthetic-snapshot",
+                    1,
+                    32,
+                    []));
         }
     }
 }

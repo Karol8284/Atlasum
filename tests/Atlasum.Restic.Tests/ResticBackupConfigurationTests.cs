@@ -114,7 +114,8 @@ public sealed class ResticBackupConfigurationTests
                 RunOnStartup: true,
                 DailyLocalTimes: [new TimeOnly(23, 30)],
                 AllowedNetworkNames: ["HomeNetwork"],
-                AllowedDeviceIds: ["backup-disk"]);
+                AllowedDeviceIds: ["backup-disk"],
+                VerificationInterval: TimeSpan.FromDays(7));
 
             await ResticBackupConfiguration.SaveTriggerPolicyAsync(
                 path,
@@ -129,6 +130,9 @@ public sealed class ResticBackupConfigurationTests
                 job.Triggers.DailyLocalTimes);
             Assert.Equal(["HomeNetwork"], job.Triggers.AllowedNetworkNames);
             Assert.Equal(["backup-disk"], job.Triggers.AllowedDeviceIds);
+            Assert.Equal(
+                TimeSpan.FromDays(7),
+                job.Triggers.VerificationInterval);
             Assert.Equal("/synthetic/repository", updated.Repositories["projects"]);
             Assert.Equal("/synthetic/source", job.SourcePath);
         }

@@ -84,7 +84,7 @@ public sealed class ResticBackupControlHost
                     detectEncodingFromByteOrderMarks: false,
                     bufferSize: 4096,
                     leaveOpen: true);
-                await using var writer = new StreamWriter(
+                var writer = new StreamWriter(
                     pipe,
                     new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                     bufferSize: 4096,
@@ -173,6 +173,11 @@ public sealed class ResticBackupControlHost
 
                 _coordinator.UpdateTriggerPolicy(jobId, request.Policy);
                 return new BackupControlResponse();
+            case BackupControlAction.Verify when request.JobId is Guid jobId:
+                return new BackupControlResponse(
+                    Verification: await _coordinator.VerifyJobLatestAsync(
+                        jobId,
+                        cancellationToken));
             default:
                 throw new ArgumentException("The backup control request is invalid.");
         }
@@ -245,6 +250,20 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
                 Policy: policy),
             cancellationToken);
 
+    public async Task<BackupVerificationResult> VerifyLatestAsync(
+        Guid jobId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await SendAsync(
+            new BackupControlRequest(
+                BackupControlAction.Verify,
+                jobId),
+            cancellationToken);
+        return response.Verification
+            ?? throw new IOException(
+                "The backup worker returned no verification result.");
+    }
+
     private async Task<BackupControlResponse> SendAsync(
         BackupControlRequest request,
         CancellationToken cancellationToken)
@@ -273,28 +292,41 @@ public sealed class ResticBackupControlClient : IBackupWorkerControl
             AutoFlush = true,
             NewLine = "\n"
         };
-        await writer.WriteLineAsync(
-            JsonSerializer.Serialize(request, s_jsonOptions).AsMemory(),
-            timeout.Token);
-        var responseLine = await reader.ReadLineAsync(timeout.Token);
-        if (string.IsNullOrWhiteSpace(responseLine))
+        try
         {
-            throw new IOException("The backup worker closed the control connection.");
-        }
+            await writer.WriteLineAsync(
+                JsonSerializer.Serialize(request, s_jsonOptions).AsMemory(),
+                timeout.Token);
+            var responseLine = await reader.ReadLineAsync(timeout.Token);
+            if (string.IsNullOrWhiteSpace(responseLine))
+            {
+                throw new IOException("The backup worker closed the control connection.");
+            }
 
-        var response = JsonSerializer.Deserialize<BackupControlResponse>(
-            responseLine,
-            s_jsonOptions)
-            ?? throw new InvalidDataException(
-                "The backup worker returned an empty control response.");
-        await writer.WriteLineAsync("ack".AsMemory(), timeout.Token);
-        await writer.FlushAsync(timeout.Token);
-        if (!string.IsNullOrWhiteSpace(response.Error))
+            var response = JsonSerializer.Deserialize<BackupControlResponse>(
+                responseLine,
+                s_jsonOptions)
+                ?? throw new InvalidDataException(
+                    "The backup worker returned an empty control response.");
+            await writer.WriteLineAsync("ack".AsMemory(), timeout.Token);
+            await writer.FlushAsync(timeout.Token);
+            if (!string.IsNullOrWhiteSpace(response.Error))
+            {
+                throw new InvalidOperationException(response.Error);
+            }
+
+            return response;
+        }
+        finally
         {
-            throw new InvalidOperationException(response.Error);
+            try
+            {
+                await writer.DisposeAsync();
+            }
+            catch (IOException)
+            {
+            }
         }
-
-        return response;
     }
 }
 
@@ -304,7 +336,8 @@ internal enum BackupControlAction
     Trigger,
     Pause,
     Resume,
-    UpdatePolicy
+    UpdatePolicy,
+    Verify
 }
 
 internal sealed record BackupControlRequest(
@@ -317,4 +350,5 @@ internal sealed record BackupControlRequest(
 
 internal sealed record BackupControlResponse(
     BackupWorkerSnapshot? Snapshot = null,
-    string? Error = null);
+    string? Error = null,
+    BackupVerificationResult? Verification = null);

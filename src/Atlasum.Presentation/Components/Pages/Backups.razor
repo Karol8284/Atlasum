@@ -59,6 +59,26 @@
                                 <div><dt>Start</dt><dd>@FormatTime(job.LastStartedAtUtc)</dd></div>
                                 <div><dt>Koniec</dt><dd>@FormatTime(job.LastCompletedAtUtc)</dd></div>
                                 <div><dt>Snapshot</dt><dd><code>@(job.LastSnapshotId ?? "—")</code></dd></div>
+                                <div>
+                                    <dt>Próbne odtworzenie</dt>
+                                    <dd>
+                                        @if (job.LastVerificationSucceeded is { } verified)
+                                        {
+                                            <span class="status @(verified ? "status--ready" : "status--warning")">
+                                                @(verified ? "PASS" : "FAIL")
+                                            </span>
+                                            <small>@FormatTime(job.LastVerificationAtUtc)</small>
+                                        }
+                                        else
+                                        {
+                                            <span>NOT RUN</span>
+                                        }
+                                    </dd>
+                                </div>
+                                @if (job.LastVerificationErrors.Count > 0)
+                                {
+                                    <div><dt>Problemy</dt><dd>@string.Join("; ", job.LastVerificationErrors)</dd></div>
+                                }
                                 @if (job.PauseReason is not null)
                                 {
                                     <div><dt>Pauza</dt><dd>@job.PauseReason @FormatPause(job.PausedUntilUtc)</dd></div>
@@ -71,6 +91,9 @@
                             <div class="action-row">
                                 <button class="refresh-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => RunNowAsync(job.JobId)">
                                     Uruchom teraz
+                                </button>
+                                <button class="report-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => VerifyAsync(job.JobId)">
+                                    Próbne odtworzenie
                                 </button>
                                 @if (job.State == BackupJobState.Paused)
                                 {
@@ -116,6 +139,10 @@
                                     <label>
                                         Interwał w godzinach (0 = wyłączony)
                                         <input type="number" min="0" step="0.5" @bind="editor.IntervalHours" />
+                                    </label>
+                                    <label>
+                                        Próbne odtworzenie co ile dni (0 = ręcznie)
+                                        <input type="number" min="0" step="1" @bind="editor.VerificationDays" />
                                     </label>
                                     <label>
                                         Godziny lokalne (HH:mm, przecinki)
@@ -254,6 +281,16 @@
     private Task ResumeAsync(Guid jobId) =>
         RunControlAsync(() => WorkerControl.ResumeAsync(jobId));
 
+    private Task VerifyAsync(Guid jobId) =>
+        RunControlAsync(async () =>
+        {
+            var result = await WorkerControl.VerifyLatestAsync(jobId);
+            _error = result.IsProtected
+                ? null
+                : string.Join("; ", result.Errors);
+            await RefreshAsync();
+        });
+
     private BackupWorkerJobPolicy? GetPolicy(Guid jobId) =>
         _snapshot?.Policies.FirstOrDefault(policy => policy.JobId == jobId);
 
@@ -335,6 +372,7 @@
         public bool RunOnDeviceConnection { get; set; }
         public bool AllowMeteredNetwork { get; set; }
         public double IntervalHours { get; set; }
+        public double VerificationDays { get; set; }
         public string DailyTimes { get; set; } = string.Empty;
         public string NetworkNames { get; set; } = string.Empty;
         public string DeviceIds { get; set; } = string.Empty;
@@ -349,6 +387,7 @@
                 RunOnDeviceConnection = policy.Triggers.RunOnDeviceConnection,
                 AllowMeteredNetwork = policy.Triggers.AllowMeteredNetwork,
                 IntervalHours = policy.Triggers.Interval?.TotalHours ?? 0,
+                VerificationDays = policy.Triggers.VerificationInterval?.TotalDays ?? 0,
                 DailyTimes = string.Join(
                     ", ",
                     policy.Triggers.DailyLocalTimes.Select(time => time.ToString("HH:mm"))),
@@ -368,6 +407,10 @@
             {
                 throw new ArgumentException("Interwał nie może być ujemny.");
             }
+            if (VerificationDays < 0)
+            {
+                throw new ArgumentException("Interwał weryfikacji nie może być ujemny.");
+            }
 
             return new BackupTriggerPolicy(
                 RunOnStartup,
@@ -378,7 +421,10 @@
                 times,
                 SplitList(NetworkNames),
                 SplitList(DeviceIds),
-                AllowMeteredNetwork);
+                AllowMeteredNetwork,
+                VerificationDays > 0
+                    ? TimeSpan.FromDays(VerificationDays)
+                    : null);
         }
 
         private static string[] SplitList(string value) =>

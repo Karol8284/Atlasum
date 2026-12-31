@@ -255,6 +255,58 @@ public sealed class ResticBackupEngineTests
         Assert.Equal(0, RunGitExitCode(restore, "fsck", "--full"));
     }
 
+    [ResticFact]
+    public async Task VerifyLatest_ShouldCheckHashesAndGitIntegrity()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        File.WriteAllText(Path.Combine(source, "synthetic.txt"), "original");
+        RunGit(source, "init");
+        RunGit(source, "config", "user.name", "Atlasum Restic Verify");
+        RunGit(source, "config", "user.email", "verify@example.invalid");
+        RunGit(source, "add", ".");
+        RunGit(
+            source,
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Atlasum Restic Verify",
+            "-c",
+            "user.email=verify@example.invalid",
+            "commit",
+            "-m",
+            "synthetic verify");
+        var engine = fixture.CreateEngine();
+        var backup = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        var verificationRoot = Path.Combine(fixture.Root, "Verification");
+        var verifier = new ResticBackupVerificationService(
+            engine,
+            verificationRoot);
+
+        var protectedResult = await verifier.VerifyLatestAsync(
+            "primary",
+            source,
+            CancellationToken.None);
+        Assert.True(protectedResult.IsProtected);
+        Assert.Equal(backup.SnapshotId, protectedResult.SnapshotId);
+        Assert.Empty(protectedResult.Errors);
+        Assert.True(protectedResult.VerifiedFileCount > 0);
+
+        File.WriteAllText(Path.Combine(source, "synthetic.txt"), "changed");
+        var unprotectedResult = await verifier.VerifyLatestAsync(
+            "primary",
+            source,
+            CancellationToken.None);
+        Assert.False(unprotectedResult.IsProtected);
+        Assert.Contains(
+            unprotectedResult.Errors,
+            error => error.Contains("SHA-256 mismatch", StringComparison.Ordinal));
+        Assert.Empty(Directory.GetFileSystemEntries(verificationRoot));
+    }
+
     [WindowsResticFact]
     public async Task Backup_ShouldReportIncompleteAndNameFile_WhenFileIsLocked()
     {

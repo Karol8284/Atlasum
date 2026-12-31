@@ -28,7 +28,8 @@ public sealed record BackupTriggerPolicy(
     IReadOnlyList<TimeOnly>? DailyLocalTimes = null,
     IReadOnlyList<string>? AllowedNetworkNames = null,
     IReadOnlyList<string>? AllowedDeviceIds = null,
-    bool AllowMeteredNetwork = false)
+    bool AllowMeteredNetwork = false,
+    TimeSpan? VerificationInterval = null)
 {
     public IReadOnlyList<TimeOnly> DailyLocalTimes { get; init; } =
         DailyLocalTimes ?? [];
@@ -71,7 +72,14 @@ public sealed record BackupJobStatus(
     DateTimeOffset? PausedUntilUtc = null,
     string? PauseReason = null,
     string? LastError = null,
-    string? LastSnapshotId = null);
+    string? LastSnapshotId = null,
+    DateTimeOffset? LastVerificationAtUtc = null,
+    bool? LastVerificationSucceeded = null,
+    IReadOnlyList<string>? LastVerificationErrors = null)
+{
+    public IReadOnlyList<string> LastVerificationErrors { get; init; } =
+        LastVerificationErrors ?? [];
+}
 
 public sealed record BackupCoordinatorResult(
     Guid JobId,
@@ -111,6 +119,10 @@ public interface IBackupWorkerControl
         CancellationToken cancellationToken = default);
 
     Task ResumeAsync(
+        Guid jobId,
+        CancellationToken cancellationToken = default);
+
+    Task<BackupVerificationResult> VerifyLatestAsync(
         Guid jobId,
         CancellationToken cancellationToken = default);
 

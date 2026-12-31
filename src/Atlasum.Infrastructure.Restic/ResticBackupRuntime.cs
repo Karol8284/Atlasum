@@ -69,6 +69,7 @@ public sealed class ResticBackupRuntime
                         await _coordinator.HandleTriggerAsync(
                             _contextFactory(BackupTriggerKind.ScheduleTick),
                             stoppingToken);
+                        await _coordinator.RunDueVerificationsAsync(stoppingToken);
                     }
 
                     scheduleTick = timer.WaitForNextTickAsync(stoppingToken).AsTask();
