@@ -24,6 +24,7 @@
     <ProjectReference Include="..\Atlasum.Application\Atlasum.Application.csproj" />
     <ProjectReference Include="..\Atlasum.Core\Atlasum.Core.csproj" />
     <ProjectReference Include="..\Atlasum.Infrastructure\Atlasum.Infrastructure.csproj" />
+    <ProjectReference Include="..\Atlasum.Infrastructure.Restic\Atlasum.Infrastructure.Restic.csproj" />
     <ProjectReference Include="..\Atlasum.Infrastructure.Vault\Atlasum.Infrastructure.Vault.csproj" />
     <ProjectReference Include="..\Atlasum.Presentation\Atlasum.Presentation.csproj" />
   </ItemGroup>

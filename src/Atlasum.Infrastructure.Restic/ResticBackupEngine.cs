@@ -137,7 +137,8 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
         PublishProgress(new BackupProgress(
             operationId,
             request.RepositoryId,
-            BackupProgressState.Running));
+            BackupProgressState.Running,
+            BackupProgressDirection.Upload));
         var repositoryPath = ResolveRepository(request.RepositoryId);
         var arguments = new List<string>
         {
@@ -228,6 +229,12 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
         ArgumentException.ThrowIfNullOrWhiteSpace(request.SourceSubdirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.DestinationPath);
 
+        var operationId = Guid.NewGuid();
+        PublishProgress(new BackupProgress(
+            operationId,
+            request.RepositoryId,
+            BackupProgressState.Running,
+            BackupProgressDirection.Download));
         var selector = $"{request.SnapshotId}:{request.SourceSubdirectory}";
         var processResult = await RunAsync(
             request.RepositoryId,
@@ -240,7 +247,11 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
                 "--target",
                 Path.GetFullPath(request.DestinationPath)
             ],
-            cancellationToken);
+            cancellationToken,
+            line => PublishRestoreProgress(
+                operationId,
+                request.RepositoryId,
+                line));
         if (processResult.FailureReason is { } failureReason)
         {
             return new BackupOperationResult(
@@ -248,9 +259,15 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
                 FailureReason: failureReason);
         }
 
-        return ResticJsonParser.ParseRestore(
+        var result = ResticJsonParser.ParseRestore(
             processResult.StandardError,
             processResult.ExitCode);
+        PublishProgress(ResticJsonParser.ParseRestoreSummary(
+            operationId,
+            request.RepositoryId,
+            result,
+            processResult.StandardOutput));
+        return result;
     }
 
     private async Task<ResticProcessResult> RunAsync(
@@ -453,6 +470,21 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
         string line)
     {
         if (ResticJsonParser.TryParseBackupRunningProgress(
+                operationId,
+                repositoryId,
+                line,
+                out var progress))
+        {
+            PublishProgress(progress);
+        }
+    }
+
+    private void PublishRestoreProgress(
+        Guid operationId,
+        string repositoryId,
+        string line)
+    {
+        if (ResticJsonParser.TryParseRestoreRunningProgress(
                 operationId,
                 repositoryId,
                 line,

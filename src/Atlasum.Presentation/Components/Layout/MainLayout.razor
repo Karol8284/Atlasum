@@ -24,6 +24,10 @@
             {
                 <a class="@NavClass("/vaults")" aria-current="@AriaCurrent("/vaults")" href="/vaults">Sejfy</a>
             }
+            @if (Services.GetService(typeof(IBackupWorkerControl)) is not null)
+            {
+                <a class="@NavClass("/backups")" aria-current="@AriaCurrent("/backups")" href="/backups">Kopie w tle</a>
+            }
             <span class="host-state">LOCAL</span>
         </nav>
     </header>

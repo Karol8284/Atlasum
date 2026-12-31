@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Atlasum.Application.Backup;
 using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Web.DependencyInjection;
@@ -177,6 +178,26 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.DoesNotContain("/vault/media/", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BackupsPage_ShouldRenderWorkerControlsAndTransferProgress()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/backups");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Kopie w tle", html, StringComparison.Ordinal);
+        Assert.Contains("Uruchom teraz", html, StringComparison.Ordinal);
+        Assert.Contains("Wstrzymaj", html, StringComparison.Ordinal);
+        var decodedHtml = WebUtility.HtmlDecode(html);
+        Assert.Contains("WYSYŁANIE ZMIAN", decodedHtml, StringComparison.Ordinal);
+        Assert.Contains("changed-file.txt", decodedHtml, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -393,6 +414,8 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
                 services.RemoveAll<IVaultHostCapability>();
                 services.AddSingleton(_ => new LocalVaultCatalogService(vaultDirectory));
                 services.AddSingleton<IVaultHostCapability>(sp => sp.GetRequiredService<LocalVaultCatalogService>());
+                services.RemoveAll<IBackupWorkerControl>();
+                services.AddSingleton<IBackupWorkerControl, SyntheticBackupWorkerControl>();
             });
         }
 
@@ -402,6 +425,64 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
             if (Directory.Exists(_tempDirectory))
             {
                 Directory.Delete(_tempDirectory, recursive: true);
+            }
+        }
+
+        private sealed class SyntheticBackupWorkerControl : IBackupWorkerControl
+        {
+            private BackupJobStatus _status = new(
+                Guid.Parse("11111111-2222-3333-4444-555555555555"),
+                BackupJobState.Running,
+                BackupTriggerKind.Manual,
+                DateTimeOffset.UtcNow,
+                LastSnapshotId: "synthetic-snapshot");
+
+            public Task<BackupWorkerSnapshot> GetSnapshotAsync(
+                CancellationToken cancellationToken = default) =>
+                Task.FromResult(new BackupWorkerSnapshot(
+                    [_status],
+                    [
+                        new BackupProgress(
+                            Guid.NewGuid(),
+                            "projects",
+                            BackupProgressState.Running,
+                            BackupProgressDirection.Upload,
+                            10,
+                            4,
+                            1024,
+                            512,
+                            ["changed-file.txt"])
+                    ]));
+
+            public Task TriggerAsync(
+                BackupTriggerContext trigger,
+                CancellationToken cancellationToken = default) =>
+                Task.CompletedTask;
+
+            public Task PauseAsync(
+                Guid jobId,
+                string reason,
+                TimeSpan? duration = null,
+                CancellationToken cancellationToken = default)
+            {
+                _status = _status with
+                {
+                    State = BackupJobState.Paused,
+                    PauseReason = reason
+                };
+                return Task.CompletedTask;
+            }
+
+            public Task ResumeAsync(
+                Guid jobId,
+                CancellationToken cancellationToken = default)
+            {
+                _status = _status with
+                {
+                    State = BackupJobState.Idle,
+                    PauseReason = null
+                };
+                return Task.CompletedTask;
             }
         }
     }

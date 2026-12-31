@@ -48,10 +48,17 @@ public enum BackupProgressState
     Cancelled
 }
 
+public enum BackupProgressDirection
+{
+    Upload,
+    Download
+}
+
 public sealed record BackupProgress(
     Guid OperationId,
     string RepositoryId,
     BackupProgressState State,
+    BackupProgressDirection Direction,
     long TotalFiles = 0,
     long FilesDone = 0,
     long TotalBytes = 0,

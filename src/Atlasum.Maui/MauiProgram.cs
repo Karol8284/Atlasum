@@ -1,3 +1,4 @@
+using Atlasum.Application.Backup;
 using Atlasum.Application.Dashboard;
 using Atlasum.Application.Scanning;
 using Atlasum.Core.Analysis;
@@ -10,6 +11,7 @@ using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Infrastructure.Restic;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Storage;
 
@@ -34,6 +36,7 @@ public static class MauiProgram
         builder
             .UseMauiApp<App>();
         builder.Services.AddMauiBlazorWebView();
+        builder.Services.AddSingleton<IBackupWorkerControl, ResticBackupControlClient>();
         builder.Services.AddSingleton<LocalVaultCatalogService>();
         builder.Services.AddSingleton<IVaultHostCapability>(services =>
             services.GetRequiredService<LocalVaultCatalogService>());
