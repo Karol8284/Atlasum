@@ -259,8 +259,14 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 command.ExecuteNonQuery();
             }
 
+            SqliteDatabaseInitializer.Invalidate(databasePath);
             _ = new SqliteStorageVolumeRepository(databasePath);
-            Assert.True(new SqliteDatabaseMaintenanceService(databasePath).Verify(databasePath).IsValid);
+            var verification =
+                new SqliteDatabaseMaintenanceService(databasePath)
+                    .Verify(databasePath);
+            Assert.True(
+                verification.IsValid,
+                string.Join("; ", verification.Errors));
         }
         finally
         {
