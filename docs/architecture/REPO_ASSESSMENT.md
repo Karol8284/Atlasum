@@ -35,7 +35,7 @@ Do czasu przejścia faz F0 i F1 dane wrażliwe powinny leżeć w Cryptomatorze, 
 | --- | --- | --- | --- |
 | `Atlasum.Core` | **KEEP** | czyste reguły bez zależności, dobre porty | kontrakty zapytań strumieniowych zamiast całej sesji |
 | `Atlasum.Application` | **REFACTOR** | 11 serwisów ładuje całą sesję (F-19) | przepisać analizy na zapytania w SQLite |
-| `Atlasum.Infrastructure` | **REFACTOR** | wolny start i pełne kopie skanów (F-18, F-20, F-24) | schemat v2, migracje, szybki skaner |
+| `Atlasum.Infrastructure` | **REFACTOR** | wolny start i pełne kopie skanów (F-18, F-20, F-24) | migracja i wspólny pass schematu już wdrożone; szybki skaner pozostaje |
 | `Atlasum.Presentation` | **REFACTOR** | `Dashboard.razor` ma 2102 linie | podzielić na strony i komponenty według zadań |
 | `Atlasum.Web` | **KEEP** | mały composition root, testy HTTP | filtrowanie hosta, katalog sejfów w konfiguracji |
 | `Atlasum.Maui` | **REFACTOR** | praca na wątku UI, model plików na Androidzie | operacje w tle, dostęp do plików przez strumienie |

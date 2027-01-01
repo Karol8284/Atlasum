@@ -19,14 +19,7 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
         SqliteProviderBootstrap.EnsureInitialized();
 
         var fullDatabasePath = Path.GetFullPath(databasePath);
-        var databaseDirectory = Path.GetDirectoryName(fullDatabasePath);
-
-        if (!string.IsNullOrWhiteSpace(databaseDirectory))
-        {
-            Directory.CreateDirectory(databaseDirectory);
-        }
-
-        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+        SqliteDatabaseInitializer.Ensure(fullDatabasePath);
 
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -35,8 +28,6 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
             ForeignKeys = true,
             Pooling = false
         }.ToString();
-
-        InitializeSchema();
     }
 
     /// <inheritdoc />
@@ -371,60 +362,6 @@ public sealed class SqliteCatalogRepository : ICatalogRepository, ICatalogViewRe
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         return connection;
-    }
-
-    private void InitializeSchema()
-    {
-        using var connection = OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            PRAGMA foreign_keys = ON;
-
-            CREATE TABLE IF NOT EXISTS catalog_entries (
-                item_path TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
-                category_path TEXT NULL,
-                note TEXT NULL,
-                updated_at_utc TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS catalog_tags (
-                item_path TEXT NOT NULL COLLATE NOCASE,
-                tag TEXT NOT NULL COLLATE NOCASE,
-                PRIMARY KEY (item_path, tag),
-                FOREIGN KEY (item_path) REFERENCES catalog_entries(item_path) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS catalog_relations (
-                source_item_path TEXT NOT NULL COLLATE NOCASE,
-                target_item_path TEXT NOT NULL COLLATE NOCASE,
-                relation_type TEXT NOT NULL COLLATE NOCASE,
-                PRIMARY KEY (source_item_path, target_item_path, relation_type),
-                FOREIGN KEY (source_item_path) REFERENCES catalog_entries(item_path) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS ix_catalog_entries_category
-                ON catalog_entries (category_path COLLATE NOCASE);
-            CREATE INDEX IF NOT EXISTS ix_catalog_tags_tag
-                ON catalog_tags (tag COLLATE NOCASE);
-
-            CREATE TABLE IF NOT EXISTS catalog_saved_views (
-                id TEXT NOT NULL PRIMARY KEY,
-                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                text_query TEXT NULL,
-                category_path TEXT NULL,
-                tag TEXT NULL,
-                relation_type TEXT NULL,
-                updated_at_utc TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS ix_catalog_saved_views_updated_at
-                ON catalog_saved_views (updated_at_utc DESC);
-            """;
-        command.ExecuteNonQuery();
-        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
-        transaction.Commit();
     }
 
     private static string EscapeLike(string value)

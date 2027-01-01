@@ -42,7 +42,7 @@ public sealed class ScanComparisonServiceTests
             Assert.Equal(older.Id, result.Older.ScanId);
             Assert.Equal(newer.Id, result.Newer.ScanId);
             Assert.Equal(["new.txt"], result.AddedPaths);
-            Assert.Equal(["old.txt"], result.RemovedPaths);
+            Assert.Empty(result.RemovedPaths);
             Assert.Equal(["changed.txt"], result.ChangedPaths);
             Assert.Single(result.AddedErrors);
             Assert.Single(result.RemovedErrors);

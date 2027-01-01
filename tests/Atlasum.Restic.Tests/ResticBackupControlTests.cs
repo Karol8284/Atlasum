@@ -15,7 +15,17 @@ public sealed class ResticBackupControlTests
             "primary",
             "/synthetic/source",
             new BackupTriggerPolicy());
-        var coordinator = new ResticBackupCoordinator(engine, [job]);
+        var historyDirectory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(historyDirectory);
+        var history = new ResticBackupStatusHistory(
+            Path.Combine(historyDirectory, "status-history.jsonl"));
+        var coordinator = new ResticBackupCoordinator(
+            engine,
+            [job],
+            statusHistory: history);
         var runtime = new ResticBackupRuntime(
             coordinator,
             schedulePollInterval: TimeSpan.FromHours(1));
@@ -52,6 +62,11 @@ public sealed class ResticBackupControlTests
                 BackupJobState.Complete,
                 cancellation.Token);
             Assert.Equal(BackupJobState.Complete, Assert.Single(snapshot.Jobs).State);
+            Assert.Contains(
+                snapshot.StatusHistory,
+                entry =>
+                    entry.Status.JobId == job.JobId &&
+                    entry.Status.State == BackupJobState.Complete);
 
             await client.UpdateTriggerPolicyAsync(
                 job.JobId,
@@ -70,6 +85,7 @@ public sealed class ResticBackupControlTests
             cancellation.Cancel();
             await runtimeTask;
             await hostTask;
+            Directory.Delete(historyDirectory, recursive: true);
         }
     }
 

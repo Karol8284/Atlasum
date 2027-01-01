@@ -20,13 +20,7 @@ public sealed class SqliteScanProfileRepository : IScanProfileRepository
         SqliteProviderBootstrap.EnsureInitialized();
 
         var fullDatabasePath = Path.GetFullPath(databasePath);
-        var databaseDirectory = Path.GetDirectoryName(fullDatabasePath);
-        if (!string.IsNullOrWhiteSpace(databaseDirectory))
-        {
-            Directory.CreateDirectory(databaseDirectory);
-        }
-
-        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+        SqliteDatabaseInitializer.Ensure(fullDatabasePath);
 
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -35,8 +29,6 @@ public sealed class SqliteScanProfileRepository : IScanProfileRepository
             ForeignKeys = true,
             Pooling = false
         }.ToString();
-
-        InitializeSchema();
     }
 
     /// <inheritdoc />
@@ -135,28 +127,4 @@ public sealed class SqliteScanProfileRepository : IScanProfileRepository
         return connection;
     }
 
-    private void InitializeSchema()
-    {
-        using var connection = OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            PRAGMA foreign_keys = ON;
-
-            CREATE TABLE IF NOT EXISTS scan_profiles (
-                id TEXT NOT NULL PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                root_path TEXT NOT NULL,
-                include_hidden_and_system_files INTEGER NOT NULL,
-                follow_reparse_points INTEGER NOT NULL,
-                maximum_depth INTEGER NULL,
-                excluded_directory_paths_json TEXT NOT NULL,
-                updated_at_utc TEXT NOT NULL
-            );
-            """;
-        command.ExecuteNonQuery();
-        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
-        transaction.Commit();
-    }
 }

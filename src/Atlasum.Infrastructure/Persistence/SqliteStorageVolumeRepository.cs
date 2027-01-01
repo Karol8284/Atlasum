@@ -12,20 +12,13 @@ public sealed class SqliteStorageVolumeRepository : IStorageVolumeRepository
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         SqliteProviderBootstrap.EnsureInitialized();
         var fullPath = Path.GetFullPath(databasePath);
-        var directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrWhiteSpace(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        SqliteSchemaMetadata.ValidateExistingDatabase(fullPath);
+        SqliteDatabaseInitializer.Ensure(fullPath);
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = fullPath,
             Mode = SqliteOpenMode.ReadWriteCreate,
             Pooling = false
         }.ToString();
-        InitializeSchema();
     }
 
     public long Register(
@@ -109,30 +102,6 @@ public sealed class SqliteStorageVolumeRepository : IStorageVolumeRepository
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         return connection;
-    }
-
-    private void InitializeSchema()
-    {
-        using var connection = OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            CREATE TABLE IF NOT EXISTS storage_volumes (
-                id INTEGER NOT NULL PRIMARY KEY,
-                volume_identity TEXT NOT NULL UNIQUE COLLATE NOCASE,
-                serial_number TEXT NULL,
-                total_bytes INTEGER NOT NULL,
-                display_name TEXT NOT NULL,
-                first_seen_at_utc TEXT NOT NULL,
-                last_seen_at_utc TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS ix_storage_volumes_last_seen
-                ON storage_volumes (last_seen_at_utc DESC);
-            """;
-        command.ExecuteNonQuery();
-        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
-        transaction.Commit();
     }
 
     private static string SelectSql() => """

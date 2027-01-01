@@ -24,10 +24,13 @@ var engine = new ResticBackupEngine(
     configuration.ToResticOptions(),
     passwordSource);
 var verificationService = new ResticBackupVerificationService(engine);
+var statusHistory = new ResticBackupStatusHistory(
+    configPath + ".status-history.jsonl");
 var coordinator = new ResticBackupCoordinator(
     engine,
     configuration.Jobs,
-    verificationService: verificationService);
+    verificationService: verificationService,
+    statusHistory: statusHistory);
 var triggerName = GetArgument(args, "--trigger");
 if (triggerName is not null)
 {
