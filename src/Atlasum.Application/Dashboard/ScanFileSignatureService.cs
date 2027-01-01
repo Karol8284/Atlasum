@@ -1,4 +1,5 @@
 using Atlasum.Core.Content;
+using Atlasum.Core.Inventory;
 using Atlasum.Core.Persistence;
 
 namespace Atlasum.Application.Dashboard;
@@ -12,6 +13,7 @@ public sealed class ScanFileSignatureService
     private const int DefaultFindingLimit = 10;
 
     private readonly IScanSessionRepository _scanSessionRepository;
+    private readonly IScanFileQueryRepository? _fileQueryRepository;
 
     /// <summary>
     /// Creates the file-signature report use case over the completed scan-session port.
@@ -19,6 +21,7 @@ public sealed class ScanFileSignatureService
     public ScanFileSignatureService(IScanSessionRepository scanSessionRepository)
     {
         _scanSessionRepository = scanSessionRepository ?? throw new ArgumentNullException(nameof(scanSessionRepository));
+        _fileQueryRepository = scanSessionRepository as IScanFileQueryRepository;
     }
 
     /// <summary>
@@ -40,20 +43,45 @@ public sealed class ScanFileSignatureService
             throw new ArgumentOutOfRangeException(nameof(findingLimit), "The number of findings to show must be greater than zero.");
         }
 
-        var session = _scanSessionRepository.Get(scanId)
-            ?? throw new InvalidOperationException($"Completed scan was not found: {scanId:D}");
-        var selectedFiles = session.Files
-            .OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
-            .Take(fileLimit)
-            .ToArray();
-        var findings = new FileSignatureAnalyzer().Analyze(session.RootPath, selectedFiles);
+        string rootPath;
+        IReadOnlyList<FileRecord> selectedFiles;
+        long totalFileCount;
+        if (_fileQueryRepository is not null)
+        {
+            var summary = _fileQueryRepository.GetSummary(scanId)
+                ?? throw new InvalidOperationException(
+                    $"Completed scan was not found: {scanId:D}");
+            rootPath = summary.RootPath;
+            var page = _fileQueryRepository.ListFiles(
+                scanId,
+                skip: 0,
+                take: fileLimit);
+            selectedFiles = page.Files;
+            totalFileCount = page.TotalCount;
+        }
+        else
+        {
+            var session = _scanSessionRepository.Get(scanId)
+                ?? throw new InvalidOperationException(
+                    $"Completed scan was not found: {scanId:D}");
+            rootPath = session.RootPath;
+            totalFileCount = session.Files.Count;
+            selectedFiles = session.Files
+                .OrderBy(file => file.RelativePath, StringComparer.OrdinalIgnoreCase)
+                .Take(fileLimit)
+                .ToArray();
+        }
+
+        var findings = new FileSignatureAnalyzer().Analyze(
+            rootPath,
+            selectedFiles);
         var mismatches = findings.Where(finding => finding.HasExtensionMismatch).ToArray();
         var errors = findings.Where(finding => finding.Error is not null).ToArray();
 
         return new ScanFileSignatureReport(
-            session.Id,
-            selectedFiles.Length,
-            session.Files.Count > selectedFiles.Length,
+            scanId,
+            selectedFiles.Count,
+            totalFileCount > selectedFiles.Count,
             findings.Count(finding => finding.DetectedContentType is not null),
             mismatches.Take(findingLimit).Select(finding => new FileSignatureMismatch(
                 finding.RelativePath,

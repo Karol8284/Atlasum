@@ -49,6 +49,39 @@ public sealed class ScanCatalogAnnotationServiceTests
         }
     }
 
+    [Fact]
+    public void CatalogOperations_UseFileQueryWithoutLoadingSession()
+    {
+        var rootPath = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Tests",
+            Guid.NewGuid().ToString("N"));
+        var databasePath = Path.Combine(rootPath, "atlasum.db");
+        Directory.CreateDirectory(rootPath);
+        try
+        {
+            var scanId = Guid.NewGuid();
+            var service = new ScanCatalogAnnotationService(
+                new PagedOnlyRepository(
+                    scanId,
+                    rootPath,
+                    CreateFile("family/photo.jpg")),
+                new PersonalCatalogService(
+                    new SqliteCatalogRepository(databasePath)));
+
+            var annotation = service.SetCategory(
+                scanId,
+                "family/photo.jpg",
+                "Family");
+
+            Assert.Equal("Family", annotation.CategoryPath);
+        }
+        finally
+        {
+            Directory.Delete(rootPath, recursive: true);
+        }
+    }
+
     private static FileRecord CreateFile(string relativePath)
     {
         return new FileRecord(
@@ -71,5 +104,44 @@ public sealed class ScanCatalogAnnotationServiceTests
         public ScanSession? GetLatest() => throw new NotSupportedException();
 
         public IReadOnlyList<ScanSessionSummary> ListRecent(int take) => throw new NotSupportedException();
+    }
+
+    private sealed class PagedOnlyRepository(
+        Guid scanId,
+        string rootPath,
+        FileRecord file)
+        : IScanSessionRepository, IScanFileQueryRepository
+    {
+        public void Save(ScanSession session) => throw new NotSupportedException();
+        public ScanSession? Get(Guid requestedId) =>
+            throw new InvalidOperationException(
+                "Paged annotation operations must not load the full session.");
+        public ScanSession? GetLatest() => throw new NotSupportedException();
+        public IReadOnlyList<ScanSessionSummary> ListRecent(int take) =>
+            throw new NotSupportedException();
+
+        public ScanSessionSummary? GetSummary(Guid requestedId) =>
+            requestedId == scanId
+                ? new ScanSessionSummary(
+                    scanId,
+                    rootPath,
+                    DateTime.UnixEpoch,
+                    DateTime.UnixEpoch,
+                    1,
+                    file.SizeBytes,
+                    0)
+                : null;
+
+        public ScanFilePage ListFiles(Guid requestedId, int skip, int take) =>
+            new([file], 1);
+
+        public FileRecord? GetFile(Guid requestedId, string relativePath) =>
+            requestedId == scanId &&
+            string.Equals(
+                file.RelativePath,
+                relativePath,
+                StringComparison.OrdinalIgnoreCase)
+                ? file
+                : null;
     }
 }

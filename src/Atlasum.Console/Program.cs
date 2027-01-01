@@ -5,6 +5,7 @@ using Atlasum.Core.Operations;
 using Atlasum.Core.ScanProfiles;
 using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Infrastructure.Scanning;
 
 try
 {
@@ -29,8 +30,15 @@ try
 
 	var fileSystem = new LocalWorkspaceFileSystem();
 	var scanSessionRepository = new SqliteScanSessionRepository(databasePath);
+	var storageVolumeRepository = new SqliteStorageVolumeRepository(databasePath);
+	var storageVolumeRegistration = new StorageVolumeRegistrationService(
+		new LocalStorageVolumeIdentityProvider(),
+		storageVolumeRepository);
 	var application = new ConsoleApplication(
-		new ScanWorkspaceService(new LocalFileSystemScanner(), scanSessionRepository),
+		new ScanWorkspaceService(
+			new LocalFileSystemScanner(),
+			scanSessionRepository,
+			storageVolumeRegistration: storageVolumeRegistration),
 		new ScanSessionRecoveryService(scanSessionRepository),
 		scanSessionRepository,
 		new PersonalCatalogService(new SqliteCatalogRepository(databasePath)),

@@ -67,7 +67,21 @@ public sealed class SqliteDatabaseMaintenanceService
         try
         {
             using var connection = OpenConnection(fullDatabasePath, SqliteOpenMode.ReadOnly);
-            var errors = VerifySchema(connection, requireIdentity: true, requireComplete: true);
+            var schemaVersion = ReadPragmaInteger(connection, "user_version");
+            var errors = VerifySchema(
+                connection,
+                requireIdentity: true,
+                requireComplete: true,
+                expectedSchemaVersion: schemaVersion);
+            if (schemaVersion is not (
+                    SqliteSchemaMetadata.LegacySchemaVersion or
+                    SqliteSchemaMetadata.PreviousSchemaVersion or
+                    SqliteSchemaMetadata.SchemaVersion))
+            {
+                errors.Add(
+                    $"The Atlasum database schema version {schemaVersion} is not supported.");
+            }
+
             return new SqliteDatabaseVerificationResult(errors.Count == 0, errors);
         }
         catch (Exception exception) when (exception is SqliteException or IOException or UnauthorizedAccessException)
@@ -80,9 +94,12 @@ public sealed class SqliteDatabaseMaintenanceService
         SqliteConnection connection,
         bool requireIdentity,
         bool requireComplete,
-        bool checkContent = true)
+        bool checkContent = true,
+        int? expectedSchemaVersion = null)
     {
         var errors = checkContent ? ReadIntegrityErrors(connection) : [];
+        var schemaVersionToValidate =
+            expectedSchemaVersion ?? SqliteSchemaMetadata.SchemaVersion;
         if (requireIdentity)
         {
             if (ReadPragmaInteger(connection, "application_id") != SqliteSchemaMetadata.ApplicationId)
@@ -90,9 +107,11 @@ public sealed class SqliteDatabaseMaintenanceService
                 errors.Add("The database is not an Atlasum database.");
             }
 
-            if (ReadPragmaInteger(connection, "user_version") != SqliteSchemaMetadata.SchemaVersion)
+            var schemaVersion =
+                expectedSchemaVersion ?? SqliteSchemaMetadata.SchemaVersion;
+            if (ReadPragmaInteger(connection, "user_version") != schemaVersion)
             {
-                errors.Add($"The Atlasum database schema version must be {SqliteSchemaMetadata.SchemaVersion}.");
+                errors.Add($"The Atlasum database schema version must be {schemaVersion}.");
             }
         }
 
@@ -100,6 +119,12 @@ public sealed class SqliteDatabaseMaintenanceService
 
         foreach (var (tableName, requiredColumns) in SqliteSchemaMetadata.RequiredTableColumns)
         {
+            if (schemaVersionToValidate < SqliteSchemaMetadata.PreviousSchemaVersion &&
+                tableName is "schema_migrations" or "storage_volumes")
+            {
+                continue;
+            }
+
             if (!existingTableNames.Contains(tableName))
             {
                 if (requireComplete)
@@ -113,6 +138,20 @@ public sealed class SqliteDatabaseMaintenanceService
             var existingColumns = ReadColumnNames(connection, tableName);
             foreach (var requiredColumn in requiredColumns)
             {
+                if (schemaVersionToValidate < SqliteSchemaMetadata.PreviousSchemaVersion &&
+                    tableName == "scan_sessions" &&
+                    requiredColumn == "storage_volume_id")
+                {
+                    continue;
+                }
+
+                if (schemaVersionToValidate < SqliteSchemaMetadata.SchemaVersion &&
+                    ((tableName == "scan_sessions" && requiredColumn == "base_scan_id") ||
+                     (tableName == "scan_files" && requiredColumn == "is_deleted")))
+                {
+                    continue;
+                }
+
                 if (!existingColumns.Contains(requiredColumn))
                 {
                     errors.Add($"The required Atlasum column is missing: {tableName}.{requiredColumn}");
@@ -120,7 +159,10 @@ public sealed class SqliteDatabaseMaintenanceService
             }
         }
 
-        errors.AddRange(ReadSchemaDefinitionErrors(connection, existingTableNames));
+        errors.AddRange(ReadSchemaDefinitionErrors(
+            connection,
+            existingTableNames,
+            expectedSchemaVersion));
         if (checkContent)
         {
             errors.AddRange(ReadForeignKeyErrors(connection));
@@ -155,6 +197,7 @@ public sealed class SqliteDatabaseMaintenanceService
         {
             RestoreDatabaseWithExclusiveLock(fullBackupPath, _databasePath);
             EnsureVerificationPassed(_databasePath);
+            SqliteDatabaseInitializer.Invalidate(_databasePath);
             return;
         }
 
@@ -164,6 +207,7 @@ public sealed class SqliteDatabaseMaintenanceService
             CopyDatabase(fullBackupPath, temporaryPath);
             EnsureVerificationPassed(temporaryPath);
             File.Replace(temporaryPath, _databasePath, destinationBackupFileName: null);
+            SqliteDatabaseInitializer.Invalidate(_databasePath);
         }
         finally
         {
@@ -208,6 +252,43 @@ public sealed class SqliteDatabaseMaintenanceService
         using var source = OpenConnection(sourcePath, SqliteOpenMode.ReadOnly);
         using var destination = OpenConnection(destinationPath, SqliteOpenMode.ReadWriteCreate);
         source.BackupDatabase(destination);
+    }
+
+    internal static string CreateMigrationBackup(
+        string databasePath,
+        int sourceSchemaVersion)
+    {
+        var fullPath = Path.GetFullPath(databasePath);
+        var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff");
+        var outputPath =
+            $"{fullPath}.before-schema-{sourceSchemaVersion}-{timestamp}.db";
+        EnsureSourceExists(fullPath);
+        var temporaryPath = CreateTemporaryPath(outputPath);
+        try
+        {
+            CopyDatabase(fullPath, temporaryPath);
+            using (var connection = OpenConnection(temporaryPath, SqliteOpenMode.ReadOnly))
+            {
+                var errors = VerifySchema(
+                    connection,
+                    requireIdentity: true,
+                    requireComplete: true,
+                    checkContent: true,
+                    expectedSchemaVersion: sourceSchemaVersion);
+                if (errors.Count > 0)
+                {
+                    throw new InvalidDataException(
+                        $"The pre-migration database backup is invalid: {string.Join("; ", errors)}");
+                }
+            }
+
+            File.Move(temporaryPath, outputPath);
+            return outputPath;
+        }
+        finally
+        {
+            DeleteIfExists(temporaryPath);
+        }
     }
 
     private static SqliteConnection OpenConnection(string databasePath, SqliteOpenMode mode)
@@ -280,8 +361,11 @@ public sealed class SqliteDatabaseMaintenanceService
 
     private static IEnumerable<string> ReadSchemaDefinitionErrors(
         SqliteConnection connection,
-        HashSet<string> existingTableNames)
+        HashSet<string> existingTableNames,
+        int? expectedSchemaVersion)
     {
+        var schemaVersionToValidate =
+            expectedSchemaVersion ?? SqliteSchemaMetadata.SchemaVersion;
         var expectedDefinitions = new Dictionary<string, IReadOnlyList<ExpectedColumn>>
         {
             ["scan_sessions"] =
@@ -290,7 +374,9 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("root_path", "TEXT", true),
                 new("started_at_utc", "TEXT", true),
                 new("completed_at_utc", "TEXT", true),
-                new("is_completed", "INTEGER", true)
+                new("is_completed", "INTEGER", true),
+                new("storage_volume_id", "INTEGER", false),
+                new("base_scan_id", "TEXT", false)
             ],
             ["scan_files"] =
             [
@@ -302,7 +388,8 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("created_time_utc", "TEXT", true),
                 new("last_write_time_utc", "TEXT", true),
                 new("last_access_time_utc", "TEXT", true),
-                new("attributes", "INTEGER", true)
+                new("attributes", "INTEGER", true),
+                new("is_deleted", "INTEGER", true)
             ],
             ["scan_errors"] =
             [
@@ -374,6 +461,24 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("maximum_depth", "INTEGER", false),
                 new("excluded_directory_paths_json", "TEXT", true),
                 new("updated_at_utc", "TEXT", true)
+            ],
+            ["schema_migrations"] =
+            [
+                new("id", "INTEGER", true, 1),
+                new("from_version", "INTEGER", true),
+                new("to_version", "INTEGER", true),
+                new("applied_at_utc", "TEXT", true),
+                new("backup_path", "TEXT", false)
+            ],
+            ["storage_volumes"] =
+            [
+                new("id", "INTEGER", true, 1),
+                new("volume_identity", "TEXT", true),
+                new("serial_number", "TEXT", false),
+                new("total_bytes", "INTEGER", true),
+                new("display_name", "TEXT", true),
+                new("first_seen_at_utc", "TEXT", true),
+                new("last_seen_at_utc", "TEXT", true)
             ]
         };
 
@@ -387,6 +492,20 @@ public sealed class SqliteDatabaseMaintenanceService
             var actualColumns = ReadColumnDefinitions(connection, tableName);
             foreach (var expected in expectedColumns)
             {
+                if (schemaVersionToValidate < SqliteSchemaMetadata.PreviousSchemaVersion &&
+                    tableName == "scan_sessions" &&
+                    expected.Name == "storage_volume_id")
+                {
+                    continue;
+                }
+
+                if (schemaVersionToValidate < SqliteSchemaMetadata.SchemaVersion &&
+                    ((tableName == "scan_sessions" && expected.Name == "base_scan_id") ||
+                     (tableName == "scan_files" && expected.Name == "is_deleted")))
+                {
+                    continue;
+                }
+
                 if (!actualColumns.TryGetValue(expected.Name, out var actual)
                     || !string.Equals(actual.Type, expected.Type, StringComparison.OrdinalIgnoreCase)
                     || actual.PrimaryKeyPosition != expected.PrimaryKeyPosition
@@ -493,7 +612,8 @@ public sealed class SqliteDatabaseMaintenanceService
         var requiredUniqueColumns = new Dictionary<string, string[]>
         {
             ["catalog_saved_views"] = ["name"],
-            ["scan_profiles"] = ["name"]
+            ["scan_profiles"] = ["name"],
+            ["storage_volumes"] = ["volume_identity"]
         };
 
         foreach (var (tableName, columns) in requiredUniqueColumns)

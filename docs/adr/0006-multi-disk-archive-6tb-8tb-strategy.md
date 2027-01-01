@@ -42,6 +42,13 @@ Zaczynamy bez łączenia. Potrzebę poolingu ocenimy po uporządkowaniu danych, 
 
 Katalog zapisuje dysk pod trwałym identyfikatorem: identyfikator woluminu z systemu, numer seryjny, rozmiar i nazwa nadana przez użytkownika. Ścieżki plików są względne wobec dysku. Dysk odłączony pozostaje widoczny i przeszukiwalny.
 
+Stan implementacji F2: schemat 2 zapisuje `storage_volumes` oraz opcjonalne
+powiązanie `scan_sessions.storage_volume_id`. Host Windows rozpoznaje wolumin
+przez numer seryjny `GetVolumeInformation`; Linux, Android i przypadki bez
+stabilnego identyfikatora pozostawiają powiązanie jako `NULL`, zamiast
+wynajdywać nietrwały identyfikator. Dalszy etap doda parsery specyficzne dla
+tych platform i rozstrzyganie kolizji dysków sklonowanych.
+
 ### 3. Schemat SQLite w wersji 2
 
 - klucze całkowite zamiast GUID w każdym wierszu, czas jako liczba,
@@ -55,9 +62,38 @@ Katalog zapisuje dysk pod trwałym identyfikatorem: identyfikator woluminu z sys
 - Przy starcie sprawdzana jest tylko tożsamość i wersja bazy, raz dla wszystkich repozytoriów. Pełna kontrola integralności działa na żądanie i przed kopią bazy.
 - Analizy są zapytaniami SQL z limitem i stronicowaniem. Żaden serwis nie ładuje całego skanu.
 
+Stan implementacji F2: wszystkie repozytoria używają wspólnego initializera,
+który wykonuje migrację, DDL i kontrolę schematu raz na ścieżkę procesu.
+Przywrócenie bazy unieważnia ten cache przed kolejnym użyciem. Pełne
+`integrity_check` nadal działa tylko w operacji maintenance.
+
+Pierwsze użycia paginacji obejmują analizę sygnatur plików i adnotacje
+katalogu: podgląd korzysta z lekkiego `ScanSessionSummary`, stałego LIMIT/OFFSET
+oraz punktowego wyszukania ścieżki, bez materiałizacji pełnej sesji.
+
 ### 5. Skan przyrostowy
 
 Kolejny skan porównuje rozmiar i datę, a zapisuje tylko różnice. Skaner czyta metadane jednym przebiegiem `FileSystemEnumerable`, co w pomiarze było ok. 5 razy szybsze. Dziennik USN i odczyt MFT to późniejsze optymalizacje, bo wymagają uprawnień administratora.
+
+Stan implementacji F2: schemat 3 przechowuje `base_scan_id` i łańcuch delt
+`scan_files`: kolejne sesje zapisują tylko dodane lub zmienione pliki oraz
+tombstony usunięć. Odczyty odtwarzają pełny stan sesji z ostatniej zmiany dla
+każdej ścieżki; pierwsza sesja pozostaje pełnym punktem bazowym. Migracja z
+wersji 2 jest transakcyjna i tworzy kopię przed zmianą. `LocalFileSystemScanner`
+odczytuje atrybuty, rozmiar i czasy z `FileSystemEnumerable`, bez osobnego
+odpytania systemu o każdy plik. Sesja z błędem odczytu nie publikuje tombstone’ów:
+brak wpisu przy niepełnym skanie zachowuje poprzedni stan zamiast interpretować
+nieznany obszar jako usunięcie.
+Przy nakładających się skanach baza delty jest wybierana w transakcji
+zakończenia, z najnowszej ukończonej sesji dla tego samego katalogu i woluminu.
+Wybór pomija sesje mające ukończonego następcę, aby jednakowe lub odwrócone
+czasy zakończenia nie cofały bazy w istniejącym łańcuchu.
+Przy wielu historycznych gałęziach końcówki są porządkowane według maksymalnego
+czasu w swoim łańcuchu, następnie jego długości. Rozszerzenie wybranej gałęzi
+zachowuje lub zwiększa ten czas i zwiększa długość, więc nie oddaje pierwszeństwa
+starszej gałęzi nawet po cofnięciu zegara.
+Pełny skan nadal usuwa brakujące pliki; skan z błędami zachowuje również stan
+opublikowany przez skan zakończony w międzyczasie.
 
 ### 6. Duplikaty w trzech etapach
 

@@ -37,6 +37,13 @@ atlasum [--database <active-db>] database restore <backup-db> --confirm
 Przed odzyskaniem należy zamknąć wszystkie hosty Atlasum używające aktywnej bazy. Przywracanie:
 
 - odrzuca brakujący, uszkodzony, obcy albo niezgodny wersją plik SQLite,
+- przy otwarciu bazy schematu 1 tworzy kopię `*.before-schema-1-*.db`, wykonuje
+  migrację do schematu 2 w transakcji i zapisuje dowód migracji w
+  `schema_migrations`,
+- równoległe hosty są serializowane przez `.schema-migration.lock`, aby powstała
+  dokładnie jedna kopia i jedna migracja,
+- przed weryfikacją i kopią migracja rezerwuje zapis SQLite do końca transakcji;
+  kopia jest weryfikowana w pliku tymczasowym i publikowana bez nadpisywania,
 - wymaga pełnego minimalnego schematu Atlasum,
 - dla poprawnej bazy używa natywnego mechanizmu SQLite backup, który respektuje zapis i sidecary SQLite,
 - przy fizycznie uszkodzonej bazie najpierw tworzy i weryfikuje tymczasową kopię oraz wymaga braku sidecarów `-wal`, `-shm` i `-journal`,

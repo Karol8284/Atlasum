@@ -11,6 +11,35 @@ namespace Atlasum.IntegrationTests;
 public sealed class SqliteDatabaseMaintenanceServiceTests
 {
     [Fact]
+    public void RepositoryInitialization_InitializesCaseDistinctDatabasePathsSeparatelyOnCaseSensitiveFileSystem()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var upperDatabasePath = Path.Combine(databaseDirectory, "Atlasum.db");
+        var lowerDatabasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var caseProbePath = Path.Combine(databaseDirectory, "CaseProbe");
+        var lowerCaseProbePath = Path.Combine(databaseDirectory, "caseprobe");
+
+        try
+        {
+            File.WriteAllText(caseProbePath, string.Empty);
+            if (File.Exists(lowerCaseProbePath))
+            {
+                return;
+            }
+
+            _ = new SqliteCatalogRepository(upperDatabasePath);
+            _ = new SqliteCatalogRepository(lowerDatabasePath);
+
+            Assert.True(new SqliteDatabaseMaintenanceService(upperDatabasePath).Verify(upperDatabasePath).IsValid);
+            Assert.True(new SqliteDatabaseMaintenanceService(lowerDatabasePath).Verify(lowerDatabasePath).IsValid);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void BackupAndRestore_RestoreCatalogSnapshotWithoutOverwritingBackup()
     {
         var databaseDirectory = CreateTemporaryDirectory();
@@ -188,10 +217,12 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
     {
         var databaseDirectory = CreateTemporaryDirectory();
         var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var seedPath = Path.Combine(databaseDirectory, "seed.db");
 
         try
         {
-            InitializeCompleteSchema(databasePath);
+            InitializeCompleteSchema(seedPath);
+            File.Copy(seedPath, databasePath);
             using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
             {
                 connection.Open();
@@ -199,7 +230,13 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 command.CommandText = """
                     PRAGMA application_id = 0;
                     PRAGMA user_version = 0;
+                    DROP INDEX ix_scan_sessions_base;
+                    ALTER TABLE scan_files DROP COLUMN is_deleted;
+                    ALTER TABLE scan_sessions DROP COLUMN base_scan_id;
                     ALTER TABLE scan_sessions DROP COLUMN is_completed;
+                    ALTER TABLE scan_sessions DROP COLUMN storage_volume_id;
+                    DROP TABLE storage_volumes;
+                    DROP TABLE schema_migrations;
                     """;
                 command.ExecuteNonQuery();
             }
@@ -209,6 +246,264 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
 
             var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
             Assert.True(maintenance.Verify(databasePath).IsValid);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Schema1Migration_CreatesBackupAndPreservesCatalogData()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var seedPath = Path.Combine(databaseDirectory, "seed.db");
+        var itemPath = Path.Combine(databaseDirectory, "archive", "photo.jpg");
+
+        try
+        {
+            InitializeCompleteSchema(seedPath);
+            var originalCatalog = new SqliteCatalogRepository(seedPath);
+            originalCatalog.Save(new CatalogEntry(
+                itemPath,
+                "Photos/Trips",
+                "Preserved across schema migration",
+                ["favorite"],
+                [],
+                DateTime.Parse("2026-01-01T00:00:00Z",
+                    null,
+                    System.Globalization.DateTimeStyles.RoundtripKind)));
+
+            File.Copy(seedPath, databasePath);
+            DowngradeToSchema1(databasePath);
+
+            var migratedCatalog = new SqliteCatalogRepository(databasePath);
+            var migrated = migratedCatalog.Get(itemPath);
+
+            Assert.NotNull(migrated);
+            Assert.Equal("Photos/Trips", migrated.CategoryPath);
+            Assert.Equal("Preserved across schema migration", migrated.Note);
+            Assert.Contains("favorite", migrated.Tags);
+            Assert.True(
+                new SqliteDatabaseMaintenanceService(databasePath)
+                    .Verify(databasePath)
+                    .IsValid);
+
+            var backupPath = Assert.Single(
+                Directory.EnumerateFiles(
+                    databaseDirectory,
+                    "atlasum.db.before-schema-1-*.db"));
+            using (var backupConnection = new SqliteConnection(
+                       $"Data Source={backupPath};Mode=ReadOnly;Pooling=False"))
+            {
+                backupConnection.Open();
+                using var versionCommand = backupConnection.CreateCommand();
+                versionCommand.CommandText = "PRAGMA user_version;";
+                Assert.Equal(1L, (long)versionCommand.ExecuteScalar()!);
+                versionCommand.CommandText =
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'storage_volumes';";
+                Assert.Equal(0L, (long)versionCommand.ExecuteScalar()!);
+            }
+            Assert.True(
+                new SqliteDatabaseMaintenanceService(databasePath)
+                    .Verify(backupPath)
+                    .IsValid);
+            Assert.Empty(Directory.EnumerateFiles(databaseDirectory, "*.tmp"));
+
+            using (var connection = new SqliteConnection(
+                       $"Data Source={databasePath};Mode=ReadOnly;Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    SELECT from_version, to_version, backup_path
+                    FROM schema_migrations
+                    WHERE id = 2;
+                    """;
+                using var reader = command.ExecuteReader();
+                Assert.True(reader.Read());
+                Assert.Equal(1, reader.GetInt32(0));
+                Assert.Equal(2, reader.GetInt32(1));
+                Assert.Equal(backupPath, reader.GetString(2));
+                reader.Close();
+
+                command.CommandText =
+                    "SELECT COUNT(*) FROM storage_volumes;";
+                Assert.Equal(0L, (long)command.ExecuteScalar()!);
+                command.CommandText =
+                    "SELECT COUNT(*) FROM pragma_table_info('scan_sessions') WHERE name = 'storage_volume_id';";
+                Assert.Equal(1L, (long)command.ExecuteScalar()!);
+            }
+
+            new SqliteDatabaseMaintenanceService(databasePath).Restore(backupPath);
+            var restoredAfterRollback = new SqliteCatalogRepository(databasePath).Get(itemPath);
+            Assert.NotNull(restoredAfterRollback);
+            Assert.Equal(
+                "Preserved across schema migration",
+                restoredAfterRollback.Note);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Schema2Migration_CreatesBackupAndAddsDeltaColumns()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var seedPath = Path.Combine(databaseDirectory, "seed.db");
+
+        try
+        {
+            InitializeCompleteSchema(seedPath);
+            File.Copy(seedPath, databasePath);
+            using (var connection = new SqliteConnection(
+                       $"Data Source={databasePath};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    DROP INDEX ix_scan_sessions_base;
+                    ALTER TABLE scan_files DROP COLUMN is_deleted;
+                    ALTER TABLE scan_sessions DROP COLUMN base_scan_id;
+                    DELETE FROM schema_migrations WHERE id = 3;
+                    PRAGMA user_version = 2;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            _ = new SqliteScanSessionRepository(databasePath);
+
+            Assert.True(
+                new SqliteDatabaseMaintenanceService(databasePath)
+                    .Verify(databasePath)
+                    .IsValid);
+            var backupPath = Assert.Single(
+                Directory.EnumerateFiles(
+                    databaseDirectory,
+                    "atlasum.db.before-schema-2-*.db"));
+
+            using var verificationConnection = new SqliteConnection(
+                $"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            verificationConnection.Open();
+            using var verificationCommand = verificationConnection.CreateCommand();
+            verificationCommand.CommandText =
+                "SELECT COUNT(*) FROM pragma_table_info('scan_sessions') WHERE name = 'base_scan_id';";
+            Assert.Equal(1L, (long)verificationCommand.ExecuteScalar()!);
+            verificationCommand.CommandText =
+                "SELECT COUNT(*) FROM pragma_table_info('scan_files') WHERE name = 'is_deleted';";
+            Assert.Equal(1L, (long)verificationCommand.ExecuteScalar()!);
+            verificationCommand.CommandText =
+                "SELECT from_version, to_version, backup_path FROM schema_migrations WHERE id = 3;";
+            using var reader = verificationCommand.ExecuteReader();
+            Assert.True(reader.Read());
+            Assert.Equal(2, reader.GetInt32(0));
+            Assert.Equal(3, reader.GetInt32(1));
+            Assert.Equal(backupPath, reader.GetString(2));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("DELETE")]
+    [InlineData("WAL")]
+    public async Task Schema1Migration_WaitsForExistingWriterBeforeCreatingBackup(string journalMode)
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var seedPath = Path.Combine(databaseDirectory, "seed.db");
+        var itemPath = Path.Combine(databaseDirectory, "photo.jpg");
+
+        try
+        {
+            InitializeCompleteSchema(seedPath);
+            var catalog = new SqliteCatalogRepository(seedPath);
+            catalog.Save(new CatalogEntry(itemPath, "Photos", "Before", [], [], DateTime.UtcNow));
+            File.Copy(seedPath, databasePath);
+            DowngradeToSchema1(databasePath);
+            using (var setup = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                setup.Open();
+                using var command = setup.CreateCommand();
+                command.CommandText = $"""
+                    PRAGMA journal_mode = {journalMode};
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            using var writer = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+            writer.Open();
+            using var transaction = writer.BeginTransaction();
+            using (var command = writer.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "UPDATE catalog_entries SET note = 'Committed before migration' WHERE item_path = $path;";
+                command.Parameters.AddWithValue("$path", itemPath);
+                command.ExecuteNonQuery();
+            }
+
+            File.Delete(databasePath + ".schema-migration.lock");
+            var migration = Task.Run(() => new SqliteScanSessionRepository(databasePath));
+            var migrationStarted = SpinWait.SpinUntil(
+                () => File.Exists(databasePath + ".schema-migration.lock"),
+                TimeSpan.FromSeconds(5));
+            await Task.Delay(750);
+            var backupBeforeCommit = Directory.EnumerateFiles(
+                databaseDirectory, "atlasum.db.before-schema-1-*.db").Any();
+            transaction.Commit();
+            await migration;
+
+            Assert.True(migrationStarted);
+            Assert.False(backupBeforeCommit);
+            var backupPath = Assert.Single(Directory.EnumerateFiles(
+                databaseDirectory, "atlasum.db.before-schema-1-*.db"));
+            using var backup = new SqliteConnection($"Data Source={backupPath};Mode=ReadOnly;Pooling=False");
+            backup.Open();
+            using var query = backup.CreateCommand();
+            query.CommandText = "SELECT note FROM catalog_entries WHERE item_path = $path;";
+            query.Parameters.AddWithValue("$path", itemPath);
+            Assert.Equal("Committed before migration", query.ExecuteScalar());
+            Assert.Empty(Directory.EnumerateFiles(databaseDirectory, "*.tmp"));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Schema1Migration_IsSerializedAcrossRepositoryHosts()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var seedPath = Path.Combine(databaseDirectory, "seed.db");
+
+        try
+        {
+            InitializeCompleteSchema(seedPath);
+            File.Copy(seedPath, databasePath);
+            DowngradeToSchema1(databasePath);
+
+            await Task.WhenAll(
+                Task.Run(() => new SqliteCatalogRepository(databasePath)),
+                Task.Run(() => new SqliteScanSessionRepository(databasePath)),
+                Task.Run(() => new SqliteOperationPlanRepository(databasePath)),
+                Task.Run(() => new SqliteScanProfileRepository(databasePath)));
+
+            Assert.Single(
+                Directory.EnumerateFiles(
+                    databaseDirectory,
+                    "atlasum.db.before-schema-1-*.db"));
+            Assert.True(
+                new SqliteDatabaseMaintenanceService(databasePath)
+                    .Verify(databasePath)
+                    .IsValid);
         }
         finally
         {
@@ -411,6 +706,24 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
         _ = new SqliteCatalogRepository(databasePath);
         _ = new SqliteOperationPlanRepository(databasePath);
         _ = new SqliteScanProfileRepository(databasePath);
+    }
+
+    private static void DowngradeToSchema1(string databasePath)
+    {
+        using var connection = new SqliteConnection(
+            $"Data Source={databasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            DROP TABLE schema_migrations;
+            DROP TABLE storage_volumes;
+            DROP INDEX ix_scan_sessions_base;
+            ALTER TABLE scan_files DROP COLUMN is_deleted;
+            ALTER TABLE scan_sessions DROP COLUMN base_scan_id;
+            ALTER TABLE scan_sessions DROP COLUMN storage_volume_id;
+            PRAGMA user_version = 1;
+            """;
+        command.ExecuteNonQuery();
     }
 
     private static string CreateTemporaryDirectory()

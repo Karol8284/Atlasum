@@ -8,7 +8,10 @@ public interface IIncrementalScanSessionRepository : IScanSessionRepository
     /// <summary>
     /// Starts an incomplete session that remains unavailable to reports until it is completed.
     /// </summary>
-    IIncrementalScanSessionWriter Begin(string rootPath, DateTime startedAtUtc);
+    IIncrementalScanSessionWriter Begin(
+        string rootPath,
+        DateTime startedAtUtc,
+        long? storageVolumeId = null);
 
     /// <summary>
     /// Lists incomplete sessions so a host can present an explicit recovery decision.

@@ -1,4 +1,5 @@
 using Atlasum.Core.Catalog;
+using Atlasum.Core.Inventory;
 using Atlasum.Core.Persistence;
 
 namespace Atlasum.Application.Dashboard;
@@ -9,6 +10,7 @@ namespace Atlasum.Application.Dashboard;
 public sealed class ScanCatalogAnnotationService
 {
     private readonly IScanSessionRepository _scanSessionRepository;
+    private readonly IScanFileQueryRepository? _fileQueryRepository;
     private readonly PersonalCatalogService _personalCatalogService;
 
     /// <summary>
@@ -19,6 +21,7 @@ public sealed class ScanCatalogAnnotationService
         PersonalCatalogService personalCatalogService)
     {
         _scanSessionRepository = scanSessionRepository ?? throw new ArgumentNullException(nameof(scanSessionRepository));
+        _fileQueryRepository = scanSessionRepository as IScanFileQueryRepository;
         _personalCatalogService = personalCatalogService ?? throw new ArgumentNullException(nameof(personalCatalogService));
     }
 
@@ -108,17 +111,36 @@ public sealed class ScanCatalogAnnotationService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
 
-        var session = _scanSessionRepository.Get(scanId)
-            ?? throw new InvalidOperationException($"Completed scan was not found: {scanId:D}");
-        var scannedFile = session.Files.FirstOrDefault(file =>
-            string.Equals(file.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase));
+        string rootPath;
+        FileRecord? scannedFile;
+        if (_fileQueryRepository is not null)
+        {
+            var summary = _fileQueryRepository.GetSummary(scanId)
+                ?? throw new InvalidOperationException(
+                    $"Completed scan was not found: {scanId:D}");
+            rootPath = Path.GetFullPath(summary.RootPath);
+            scannedFile = _fileQueryRepository.GetFile(
+                scanId,
+                relativePath);
+        }
+        else
+        {
+            var session = _scanSessionRepository.Get(scanId)
+                ?? throw new InvalidOperationException(
+                    $"Completed scan was not found: {scanId:D}");
+            rootPath = Path.GetFullPath(session.RootPath);
+            scannedFile = session.Files.FirstOrDefault(file =>
+                string.Equals(
+                    file.RelativePath,
+                    relativePath,
+                    StringComparison.OrdinalIgnoreCase));
+        }
 
         if (scannedFile is null)
         {
             throw new InvalidOperationException("The requested path is not part of the selected completed scan.");
         }
 
-        var rootPath = Path.GetFullPath(session.RootPath);
         var itemPath = Path.GetFullPath(Path.Combine(rootPath, scannedFile.RelativePath));
         var pathFromRoot = Path.GetRelativePath(rootPath, itemPath);
 
@@ -135,6 +157,14 @@ public sealed class ScanCatalogAnnotationService
 
     private string GetRootPath(Guid scanId)
     {
+        if (_fileQueryRepository is not null)
+        {
+            var summary = _fileQueryRepository.GetSummary(scanId)
+                ?? throw new InvalidOperationException(
+                    $"Completed scan was not found: {scanId:D}");
+            return Path.GetFullPath(summary.RootPath);
+        }
+
         var session = _scanSessionRepository.Get(scanId)
             ?? throw new InvalidOperationException($"Completed scan was not found: {scanId:D}");
         return Path.GetFullPath(session.RootPath);

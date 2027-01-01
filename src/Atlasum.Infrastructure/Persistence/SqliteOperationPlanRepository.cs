@@ -19,14 +19,7 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
         SqliteProviderBootstrap.EnsureInitialized();
 
         var fullDatabasePath = Path.GetFullPath(databasePath);
-        var databaseDirectory = Path.GetDirectoryName(fullDatabasePath);
-
-        if (!string.IsNullOrWhiteSpace(databaseDirectory))
-        {
-            Directory.CreateDirectory(databaseDirectory);
-        }
-
-        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+        SqliteDatabaseInitializer.Ensure(fullDatabasePath);
 
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -35,8 +28,6 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
             ForeignKeys = true,
             Pooling = false
         }.ToString();
-
-        InitializeSchema();
     }
 
     /// <inheritdoc />
@@ -228,47 +219,4 @@ public sealed class SqliteOperationPlanRepository : IOperationPlanRepository
         return connection;
     }
 
-    private void InitializeSchema()
-    {
-        using var connection = OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            PRAGMA foreign_keys = ON;
-
-            CREATE TABLE IF NOT EXISTS operation_plans (
-                id TEXT NOT NULL PRIMARY KEY,
-                operation_type INTEGER NOT NULL,
-                scope_root_path TEXT NOT NULL,
-                source_path TEXT NULL,
-                destination_path TEXT NULL,
-                expected_source_exists INTEGER NULL,
-                expected_source_is_directory INTEGER NULL,
-                expected_source_size_bytes INTEGER NULL,
-                expected_source_last_write_time_utc TEXT NULL,
-                expected_source_attributes INTEGER NULL,
-                reason TEXT NULL,
-                created_at_utc TEXT NOT NULL,
-                status INTEGER NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS operation_journal (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                plan_id TEXT NOT NULL,
-                occurred_at_utc TEXT NOT NULL,
-                event_type TEXT NOT NULL,
-                message TEXT NOT NULL,
-                FOREIGN KEY (plan_id) REFERENCES operation_plans(id) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS ix_operation_plans_created_at
-                ON operation_plans (created_at_utc DESC);
-            CREATE INDEX IF NOT EXISTS ix_operation_journal_plan_id
-                ON operation_journal (plan_id, id);
-            """;
-        command.ExecuteNonQuery();
-        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
-        transaction.Commit();
-    }
 }

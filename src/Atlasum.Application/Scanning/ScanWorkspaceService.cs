@@ -14,6 +14,7 @@ public sealed class ScanWorkspaceService
 
     private readonly IFileScanner _fileScanner;
     private readonly IScanSessionRepository _scanSessionRepository;
+    private readonly StorageVolumeRegistrationService? _storageVolumeRegistration;
     private readonly TimeProvider _timeProvider;
 
     /// <summary>
@@ -22,11 +23,13 @@ public sealed class ScanWorkspaceService
     public ScanWorkspaceService(
         IFileScanner fileScanner,
         IScanSessionRepository scanSessionRepository,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        StorageVolumeRegistrationService? storageVolumeRegistration = null)
     {
         _fileScanner = fileScanner ?? throw new ArgumentNullException(nameof(fileScanner));
         _scanSessionRepository = scanSessionRepository ?? throw new ArgumentNullException(nameof(scanSessionRepository));
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _storageVolumeRegistration = storageVolumeRegistration;
     }
 
     /// <summary>
@@ -45,11 +48,12 @@ public sealed class ScanWorkspaceService
         var startedAtUtc = UtcNow();
         var reportBuilder = new ScanReportBuilder(rootPath);
         var metrics = new ScanMetrics(startedAtUtc);
+        var storageVolumeId = _storageVolumeRegistration?.RegisterRoot(rootPath);
         ReportProgress(metrics, progress);
 
         var scanId = _scanSessionRepository is IIncrementalScanSessionRepository incrementalRepository
-            ? PersistIncrementally(incrementalRepository, rootPath, scanOptions, reportBuilder, metrics, progress, cancellationToken)
-            : PersistInMemory(rootPath, scanOptions, reportBuilder, metrics, progress, cancellationToken);
+            ? PersistIncrementally(incrementalRepository, rootPath, scanOptions, reportBuilder, metrics, storageVolumeId, progress, cancellationToken)
+            : PersistInMemory(rootPath, scanOptions, reportBuilder, metrics, storageVolumeId, progress, cancellationToken);
 
         var completedAtUtc = UtcNow();
         ReportProgress(metrics, progress);
@@ -68,10 +72,14 @@ public sealed class ScanWorkspaceService
         ScanOptions scanOptions,
         ScanReportBuilder reportBuilder,
         ScanMetrics metrics,
+        long? storageVolumeId,
         IProgress<ScanWorkspaceProgress>? progress,
         CancellationToken cancellationToken)
     {
-        using var writer = repository.Begin(rootPath, metrics.StartedAtUtc);
+        using var writer = repository.Begin(
+            rootPath,
+            metrics.StartedAtUtc,
+            storageVolumeId);
         var files = new List<FileRecord>(PersistenceBatchSize);
         var errors = new List<ScanError>(PersistenceBatchSize);
 
@@ -107,6 +115,7 @@ public sealed class ScanWorkspaceService
         ScanOptions scanOptions,
         ScanReportBuilder reportBuilder,
         ScanMetrics metrics,
+        long? storageVolumeId,
         IProgress<ScanWorkspaceProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -129,7 +138,13 @@ public sealed class ScanWorkspaceService
         }
 
         var completedAtUtc = UtcNow();
-        var session = ScanSession.Create(rootPath, metrics.StartedAtUtc, completedAtUtc, files, errors);
+        var session = ScanSession.Create(
+            rootPath,
+            metrics.StartedAtUtc,
+            completedAtUtc,
+            files,
+            errors,
+            storageVolumeId);
         _scanSessionRepository.Save(session);
         return session.Id;
     }

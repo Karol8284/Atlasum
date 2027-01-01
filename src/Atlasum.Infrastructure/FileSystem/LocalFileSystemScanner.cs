@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Enumeration;
 using System.Security;
 using Atlasum.Core.Inventory;
 
@@ -71,28 +72,35 @@ public sealed class LocalFileSystemScanner : IFileScanner
 
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    if (!TryGetAttributes(entry!, out var attributes, out var attributeError))
+                    if (entry!.Error is not null)
                     {
-                        yield return new ScanFailed(attributeError!);
+                        yield return new ScanFailed(entry.Error);
                         continue;
                     }
 
-                    if ((attributes & FileAttributes.Directory) != 0)
+                    if (entry!.IsDirectory)
                     {
-                        if (excludedDirectories.Contains(Path.GetFullPath(entry!)))
+                        if (excludedDirectories.Contains(entry.FullPath))
                         {
                             continue;
                         }
 
                         if (options.MaximumDepth is not int maximumDepth || directoryWorkItem.Depth < maximumDepth)
                         {
-                            pendingDirectories.Push(new DirectoryWorkItem(entry!, directoryWorkItem.Depth + 1));
+                            pendingDirectories.Push(
+                                new DirectoryWorkItem(
+                                    entry.FullPath,
+                                    directoryWorkItem.Depth + 1));
                         }
 
                         continue;
                     }
 
-                    if (!TryCreateFileRecord(fullRootPath, entry!, attributes, out var file, out var fileError))
+                    if (!TryCreateFileRecord(
+                            fullRootPath,
+                            entry,
+                            out var file,
+                            out var fileError))
                     {
                         yield return new ScanFailed(fileError!);
                         continue;
@@ -135,12 +143,15 @@ public sealed class LocalFileSystemScanner : IFileScanner
     private static bool TryOpenEntries(
         string directory,
         EnumerationOptions options,
-        out IEnumerator<string> entries,
+        out IEnumerator<LocalFileSystemEntry> entries,
         out ScanError? error)
     {
         try
         {
-            entries = Directory.EnumerateFileSystemEntries(directory, "*", options).GetEnumerator();
+            entries = new FileSystemEnumerable<LocalFileSystemEntry>(
+                directory,
+                (ref FileSystemEntry entry) => CreateEntry(directory, ref entry),
+                options).GetEnumerator();
             error = null;
             return true;
         }
@@ -153,8 +164,8 @@ public sealed class LocalFileSystemScanner : IFileScanner
     }
 
     private static DirectoryEnumerationStatus TryMoveNext(
-        IEnumerator<string> entries,
-        out string? entry,
+        IEnumerator<LocalFileSystemEntry> entries,
+        out LocalFileSystemEntry? entry,
         out ScanError? error)
     {
         try
@@ -178,51 +189,70 @@ public sealed class LocalFileSystemScanner : IFileScanner
         }
     }
 
-    private static bool TryGetAttributes(
-        string path,
-        out FileAttributes attributes,
-        out ScanError? error)
+    private static LocalFileSystemEntry CreateEntry(
+        string directory,
+        ref FileSystemEntry entry)
     {
         try
         {
-            attributes = File.GetAttributes(path);
-            error = null;
-            return true;
+            return new LocalFileSystemEntry(
+                entry.ToFullPath(),
+                entry.IsDirectory,
+                entry.Attributes,
+                entry.Length,
+                entry.CreationTimeUtc,
+                entry.LastWriteTimeUtc,
+                entry.LastAccessTimeUtc,
+                null);
         }
         catch (Exception exception) when (IsFileSystemException(exception))
         {
-            attributes = default;
-            error = CreateError(path, exception);
-            return false;
+            var path = directory;
+            try
+            {
+                path = Path.Combine(directory, entry.FileName.ToString());
+            }
+            catch (Exception pathException) when (IsFileSystemException(pathException))
+            {
+                // The containing directory is still useful diagnostic context.
+            }
+
+            return new LocalFileSystemEntry(
+                path,
+                false,
+                default,
+                0,
+                default,
+                default,
+                default,
+                CreateError(path, exception));
         }
     }
 
     private static bool TryCreateFileRecord(
         string rootPath,
-        string path,
-        FileAttributes attributes,
+        LocalFileSystemEntry entry,
         out FileRecord? file,
         out ScanError? error)
     {
         try
         {
-            var fileInfo = new FileInfo(path);
             file = new FileRecord(
-                Path.GetRelativePath(rootPath, path),
-                fileInfo.Name,
-                fileInfo.Extension,
-                fileInfo.Length,
-                fileInfo.CreationTimeUtc,
-                fileInfo.LastWriteTimeUtc,
-                fileInfo.LastAccessTimeUtc,
-                attributes);
+                Path.GetRelativePath(rootPath, entry.FullPath),
+                Path.GetFileName(entry.FullPath),
+                Path.GetExtension(entry.FullPath),
+                entry.Length,
+                entry.CreationTimeUtc.UtcDateTime,
+                entry.LastWriteTimeUtc.UtcDateTime,
+                entry.LastAccessTimeUtc.UtcDateTime,
+                entry.Attributes);
             error = null;
             return true;
         }
         catch (Exception exception) when (IsFileSystemException(exception))
         {
             file = null;
-            error = CreateError(path, exception);
+            error = CreateError(entry.FullPath, exception);
             return false;
         }
     }
@@ -245,4 +275,14 @@ public sealed class LocalFileSystemScanner : IFileScanner
     }
 
     private sealed record DirectoryWorkItem(string Path, int Depth);
+
+    private sealed record LocalFileSystemEntry(
+        string FullPath,
+        bool IsDirectory,
+        FileAttributes Attributes,
+        long Length,
+        DateTimeOffset CreationTimeUtc,
+        DateTimeOffset LastWriteTimeUtc,
+        DateTimeOffset LastAccessTimeUtc,
+        ScanError? Error);
 }
