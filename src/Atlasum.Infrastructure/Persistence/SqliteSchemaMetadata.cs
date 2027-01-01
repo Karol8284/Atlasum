@@ -530,24 +530,8 @@ internal static class SqliteSchemaMetadata
             return true;
         }
 
-        var repositoryTableGroups = new[]
-        {
-            new[] { "scan_sessions", "scan_files", "scan_errors" },
-            new[]
-            {
-                "catalog_entries", "catalog_tags", "catalog_relations", "catalog_saved_views"
-            },
-            new[] { "operation_plans", "operation_journal" },
-            new[] { "scan_profiles" }
-        };
-        var isComposedFromCompleteRepositoryGroups = tableNames.All(KnownTableNames.Contains)
-            && repositoryTableGroups.All(group =>
-            {
-                var presentCount = tableNames.Count(group.Contains);
-                return presentCount is 0 || presentCount == group.Length;
-            });
-
-        if (!isComposedFromCompleteRepositoryGroups)
+        var coreTableNames = new[] { "scan_sessions", "scan_files", "scan_errors" };
+        if (!coreTableNames.All(tableNames.Contains))
         {
             return false;
         }

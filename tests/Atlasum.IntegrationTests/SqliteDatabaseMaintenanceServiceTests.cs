@@ -213,6 +213,68 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
     }
 
     [Fact]
+    public void FreshDatabase_VolumeRepositoryCanInitializeBeforeOtherRepositories()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+
+        try
+        {
+            var volumes = new SqliteStorageVolumeRepository(databasePath);
+            var volumeId = volumes.Register(
+                new Atlasum.Core.Storage.StorageVolumeIdentity("test-volume", "serial", 100, "Archive"),
+                DateTime.UnixEpoch);
+            InitializeCompleteSchema(databasePath);
+
+            Assert.Equal(volumeId, volumes.GetByIdentity("test-volume")!.Id);
+            Assert.True(new SqliteDatabaseMaintenanceService(databasePath).Verify(databasePath).IsValid);
+            _ = new SqliteScanSessionRepository(databasePath);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LegacyMigration_AcceptsCompletionColumnWithoutVolumeColumn()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            using (var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    PRAGMA application_id = 0;
+                    PRAGMA user_version = 0;
+                    ALTER TABLE scan_sessions DROP COLUMN storage_volume_id;
+                    DROP TABLE storage_volumes;
+                    DROP TABLE schema_migrations;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            SqliteDatabaseInitializer.Invalidate(databasePath);
+            _ = new SqliteStorageVolumeRepository(databasePath);
+            var verification =
+                new SqliteDatabaseMaintenanceService(databasePath)
+                    .Verify(databasePath);
+            Assert.True(
+                verification.IsValid,
+                string.Join("; ", verification.Errors));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void LegacyMigration_DoesNotDependOnRepositoryInitializationOrder()
     {
         var databaseDirectory = CreateTemporaryDirectory();
