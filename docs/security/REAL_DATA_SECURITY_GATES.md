@@ -31,6 +31,10 @@ Bramka jest otwarta tylko z dowodem: datą, komendą lub scenariuszem i wynikiem
 | **G6. Powierzchnia lokalna** | host odrzuca obcy nagłówek `Host`, brak jawnych kopii i systemowego backupu na Androidzie | test HTTP i kontrola scalonego manifestu | **Go — 2026-12-30**; `ae5a9da`; CI `52864453650`: Web host tests, Android Debug i merged manifest PASS |
 | **G7. Odzyskanie bez Atlasum** | istnieje niezależne narzędzie i instrukcja | druga osoba odtwarza dane według wydruku | **No-Go** dla `.vault`; **Go** dla Cryptomatora i restic |
 
+F1 ma wspólny runbook dla G1/G2/G7: [F1_GATE_RUNBOOK.md](F1_GATE_RUNBOOK.md).
+Syntetyczne testy restic nie otwierają G1 ani G2. Stan tych bramek zmienia
+tylko ręczny dowód z datą, platformą i wynikiem opisanym w runbooku.
+
 Procedura dla dokumentów klasy A: [CRYPTOMATOR_CLASS_A_PROCEDURE.md](CRYPTOMATOR_CLASS_A_PROCEDURE.md).
 
 ### Które bramki dotyczą czego

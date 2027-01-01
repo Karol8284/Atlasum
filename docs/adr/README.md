@@ -12,6 +12,7 @@ This directory stores short, immutable records for significant architectural or 
 | [0004](0004-sync-architecture-cloud-first-and-p2p.md) | Cloud as ciphertext storage first, Syncthing for P2P | Proposed |
 | [0005](0005-plugin-and-external-app-ipc-contract.md) | Local IPC broker with per-client capabilities; MCP as a thin adapter | Proposed |
 | [0006](0006-multi-disk-archive-6tb-8tb-strategy.md) | No own pooling; SQLite schema v2; staged hashing; batch plans | Proposed |
+| [0007](0007-host-managed-storage-location-ux.md) | Host-owned location registry, safe deletion semantics and platform folder pickers | Proposed |
 
 A `Proposed` record becomes binding only after the owner changes its status to `Accepted`.
 

@@ -287,6 +287,72 @@ internal static class ResticJsonParser
             remove.Order(StringComparer.Ordinal).ToArray());
     }
 
+    public static ResticBackupChangeSummary ParseBackupChangeSummary(
+        IReadOnlyList<string> stdout)
+    {
+        foreach (var line in stdout)
+        {
+            if (!TryParseObject(line, out var document))
+            {
+                continue;
+            }
+
+            using (document)
+            {
+                if (GetOptionalString(document.RootElement, "message_type") != "summary")
+                {
+                    continue;
+                }
+
+                return new ResticBackupChangeSummary(
+                    GetInt64(document.RootElement, "files_new"),
+                    GetInt64(document.RootElement, "files_changed"),
+                    GetInt64(document.RootElement, "files_unmodified"),
+                    GetInt64(document.RootElement, "total_files_processed"));
+            }
+        }
+
+        throw new InvalidDataException(
+            "restic backup returned no JSON summary for mass-change detection.");
+    }
+
+    public static ResticDiffStatistics ParseDiffStatistics(
+        IReadOnlyList<string> stdout)
+    {
+        foreach (var line in stdout)
+        {
+            if (!TryParseObject(line, out var document))
+            {
+                continue;
+            }
+
+            using (document)
+            {
+                if (GetOptionalString(document.RootElement, "message_type") != "statistics")
+                {
+                    continue;
+                }
+
+                var changedFiles = GetInt64(document.RootElement, "changed_files");
+                var addedFiles = GetInt64(
+                    document.RootElement,
+                    "added",
+                    "files");
+                var removedFiles = GetInt64(
+                    document.RootElement,
+                    "removed",
+                    "files");
+                return new ResticDiffStatistics(
+                    changedFiles,
+                    addedFiles,
+                    removedFiles);
+            }
+        }
+
+        throw new InvalidDataException(
+            "restic diff returned no JSON statistics for mass-change detection.");
+    }
+
     private static string? ReadSnapshotId(IEnumerable<string> lines)
     {
         foreach (var line in lines)
@@ -432,6 +498,15 @@ internal static class ResticJsonParser
             ? number
             : 0;
 
+    private static long GetInt64(
+        JsonElement element,
+        string parentName,
+        string childName) =>
+        element.TryGetProperty(parentName, out var parent) &&
+        parent.ValueKind == JsonValueKind.Object
+            ? GetInt64(parent, childName)
+            : 0;
+
     private static void AddSnapshotIds(
         JsonElement group,
         string propertyName,
@@ -453,3 +528,14 @@ internal static class ResticJsonParser
         }
     }
 }
+
+internal sealed record ResticBackupChangeSummary(
+    long FilesNew,
+    long FilesChanged,
+    long FilesUnmodified,
+    long TotalFilesProcessed);
+
+internal sealed record ResticDiffStatistics(
+    long ChangedFiles,
+    long AddedFiles,
+    long RemovedFiles);

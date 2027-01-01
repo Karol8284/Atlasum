@@ -198,6 +198,78 @@ public sealed class ResticBackupEngineTests
     }
 
     [ResticFact]
+    public async Task Backup_ShouldHoldRetention_WhenMoreThanThirtyPercentOfFilesChange()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        for (var index = 0; index < 10; index++)
+        {
+            File.WriteAllText(
+                Path.Combine(source, $"file-{index}.txt"),
+                $"baseline-{index}");
+        }
+
+        var engine = fixture.CreateEngine();
+        var first = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        Assert.Equal(BackupOperationState.Complete, first.State);
+
+        for (var index = 0; index < 4; index++)
+        {
+            File.Delete(Path.Combine(source, $"file-{index}.txt"));
+        }
+
+        var second = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, second.State);
+        Assert.Contains(
+            second.Problems,
+            problem => problem.Contains(
+                "Mass-change safeguard held retention",
+                StringComparison.Ordinal));
+    }
+
+    [ResticFact]
+    public async Task Backup_ShouldNotHoldRetention_WhenExactlyThirtyPercentOfFilesChange()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        for (var index = 0; index < 10; index++)
+        {
+            File.WriteAllText(
+                Path.Combine(source, $"file-{index}.txt"),
+                $"baseline-{index}");
+        }
+
+        var engine = fixture.CreateEngine();
+        var first = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        Assert.Equal(BackupOperationState.Complete, first.State);
+
+        for (var index = 0; index < 3; index++)
+        {
+            File.Delete(Path.Combine(source, $"file-{index}.txt"));
+        }
+
+        var second = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+
+        Assert.Equal(BackupOperationState.Complete, second.State);
+        Assert.DoesNotContain(
+            second.Problems,
+            problem => problem.Contains(
+                "Mass-change safeguard",
+                StringComparison.Ordinal));
+    }
+
+    [ResticFact]
     public async Task InitializeAndCheckRepository_ShouldComplete()
     {
         await using var fixture = await ResticFixture.CreateAsync(initialize: false);
@@ -307,6 +379,41 @@ public sealed class ResticBackupEngineTests
         Assert.Empty(Directory.GetFileSystemEntries(verificationRoot));
     }
 
+    [ResticFact]
+    public async Task VerifyLatest_ShouldDetectMissingAndUnexpectedFiles()
+    {
+        await using var fixture = await ResticFixture.CreateAsync();
+        var source = Path.Combine(fixture.Root, "Source");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(Path.Combine(source, "empty-directory"));
+        File.WriteAllText(Path.Combine(source, "snapshotted.txt"), "snapshotted");
+
+        var engine = fixture.CreateEngine();
+        var backup = await engine.BackupAsync(
+            new BackupRequest("primary", source),
+            CancellationToken.None);
+        Assert.Equal(BackupOperationState.Complete, backup.State);
+
+        File.Delete(Path.Combine(source, "snapshotted.txt"));
+        File.WriteAllText(Path.Combine(source, "unexpected.txt"), "changed after snapshot");
+
+        var verifier = new ResticBackupVerificationService(
+            engine,
+            Path.Combine(fixture.Root, "Verification"));
+        var result = await verifier.VerifyLatestAsync(
+            "primary",
+            source,
+            CancellationToken.None);
+
+        Assert.False(result.IsProtected);
+        Assert.Contains(
+            result.Errors,
+            error => error.Contains("Source file absent in restore: unexpected.txt", StringComparison.Ordinal));
+        Assert.Contains(
+            result.Errors,
+            error => error.Contains("Unexpected file in restore: snapshotted.txt", StringComparison.Ordinal));
+    }
+
     [WindowsResticFact]
     public async Task Backup_ShouldReportIncompleteAndNameFile_WhenFileIsLocked()
     {
@@ -353,6 +460,12 @@ public sealed class ResticBackupEngineTests
         var source = Path.Combine(fixture.Root, "Source");
         Directory.CreateDirectory(source);
         File.WriteAllText(Path.Combine(source, "synthetic.txt"), "data from another computer");
+        RunGit(source, "init", "-b", "main");
+        RunGit(source, "config", "user.name", "Atlasum Restic Restore Test");
+        RunGit(source, "config", "user.email", "restic-restore-test@example.invalid");
+        RunGit(source, "add", ".");
+        RunGit(source, "commit", "-m", "synthetic clean-profile restore");
+        RunGit(source, "branch", "feature/bin");
         var backup = await fixture.CreateEngine().BackupAsync(
             new BackupRequest("primary", source),
             CancellationToken.None);
@@ -368,6 +481,10 @@ public sealed class ResticBackupEngineTests
 
         Assert.Equal(BackupOperationState.Complete, result.State);
         AssertTreesEqual(source, restore);
+        Assert.Equal(0, RunGitExitCode(restore, "fsck", "--full"));
+        Assert.Equal(
+            RunGit(source, "rev-parse", "HEAD"),
+            RunGit(restore, "rev-parse", "HEAD"));
     }
 
     private static void AssertTreesEqual(string expectedRoot, string actualRoot)
@@ -399,19 +516,31 @@ public sealed class ResticBackupEngineTests
         }
     }
 
-    private static void RunGit(string workingDirectory, params string[] arguments)
+    private static string RunGit(string workingDirectory, params string[] arguments)
     {
-        var exitCode = RunGitExitCode(workingDirectory, arguments);
-        Assert.Equal(0, exitCode);
+        var result = RunGitProcess(workingDirectory, arguments);
+        Assert.True(
+            result.ExitCode == 0,
+            $"git {string.Join(' ', arguments)} failed: {result.StandardError}");
+        return result.StandardOutput.TrimEnd();
     }
 
     private static int RunGitExitCode(string workingDirectory, params string[] arguments)
+    {
+        return RunGitProcess(workingDirectory, arguments).ExitCode;
+    }
+
+    private static (int ExitCode, string StandardOutput, string StandardError) RunGitProcess(
+        string workingDirectory,
+        params string[] arguments)
     {
         var startInfo = new ProcessStartInfo("git")
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
-            RedirectStandardError = true
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
         };
         startInfo.ArgumentList.Add("-c");
         startInfo.ArgumentList.Add("commit.gpgsign=false");
@@ -420,8 +549,13 @@ public sealed class ResticBackupEngineTests
             startInfo.ArgumentList.Add(argument);
         }
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Git did not start.");
+        var standardOutput = process.StandardOutput.ReadToEndAsync();
+        var standardError = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
-        return process.ExitCode;
+        return (
+            process.ExitCode,
+            standardOutput.GetAwaiter().GetResult(),
+            standardError.GetAwaiter().GetResult());
     }
 
     private sealed class ResticFixture : IAsyncDisposable

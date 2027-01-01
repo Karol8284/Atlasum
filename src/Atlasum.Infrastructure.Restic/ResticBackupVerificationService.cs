@@ -7,6 +7,11 @@ namespace Atlasum.Infrastructure.Restic;
 
 public sealed class ResticBackupVerificationService : IResticBackupVerificationService
 {
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
     private readonly IBackupEngine _engine;
     private readonly string _verificationRoot;
 
@@ -77,22 +82,63 @@ public sealed class ResticBackupVerificationService : IResticBackupVerificationS
             }
 
             var errors = new List<string>();
+            var sourceFiles = EnumerateRelativeFiles(
+                sourceFullPath,
+                "Source",
+                errors,
+                cancellationToken);
+            var restoredFiles = EnumerateRelativeFiles(
+                restoreRoot,
+                "Restore",
+                errors,
+                cancellationToken);
+            var sourceDirectories = EnumerateRelativeDirectories(
+                sourceFullPath,
+                "Source",
+                errors,
+                cancellationToken);
+            var restoredDirectories = EnumerateRelativeDirectories(
+                restoreRoot,
+                "Restore",
+                errors,
+                cancellationToken);
+
+            foreach (var relativePath in sourceFiles.Keys.Except(
+                         restoredFiles.Keys,
+                         PathComparer))
+            {
+                errors.Add($"Source file absent in restore: {relativePath}");
+            }
+
+            foreach (var relativePath in restoredFiles.Keys.Except(
+                         sourceFiles.Keys,
+                         PathComparer))
+            {
+                errors.Add($"Unexpected file in restore: {relativePath}");
+            }
+
+            foreach (var relativePath in sourceDirectories.Except(
+                         restoredDirectories,
+                         PathComparer))
+            {
+                errors.Add($"Missing directory in restore: {relativePath}");
+            }
+
+            foreach (var relativePath in restoredDirectories.Except(
+                         sourceDirectories,
+                         PathComparer))
+            {
+                errors.Add($"Unexpected directory in restore: {relativePath}");
+            }
+
             var fileCount = 0;
             long byteCount = 0;
-            foreach (var restoredFile in Directory.EnumerateFiles(
-                         restoreRoot,
-                         "*",
-                         SearchOption.AllDirectories))
+            foreach (var relativePath in sourceFiles.Keys.Intersect(
+                         restoredFiles.Keys,
+                         PathComparer))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var relativePath = Path.GetRelativePath(restoreRoot, restoredFile);
-                var sourceFile = Path.Combine(sourceFullPath, relativePath);
-                if (!File.Exists(sourceFile))
-                {
-                    errors.Add($"Source file is missing: {relativePath}");
-                    continue;
-                }
-
+                var sourceFile = sourceFiles[relativePath];
+                var restoredFile = restoredFiles[relativePath];
                 var restoredHash = await HashFileAsync(
                     restoredFile,
                     cancellationToken);
@@ -149,6 +195,75 @@ public sealed class ResticBackupVerificationService : IResticBackupVerificationS
             128 * 1024,
             FileOptions.SequentialScan | FileOptions.Asynchronous);
         return await SHA256.HashDataAsync(stream, cancellationToken);
+    }
+
+    private static Dictionary<string, string> EnumerateRelativeFiles(
+        string rootPath,
+        string sideName,
+        ICollection<string> errors,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<string, string>(PathComparer);
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = true,
+            ReturnSpecialDirectories = false
+        };
+
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(rootPath, "*", options))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var relativePath = Path.GetRelativePath(rootPath, path);
+                result[relativePath] = path;
+            }
+        }
+        catch (Exception exception) when (
+            exception is IOException
+            or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            errors.Add($"{sideName} file enumeration failed: {exception.Message}");
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<string> EnumerateRelativeDirectories(
+        string rootPath,
+        string sideName,
+        ICollection<string> errors,
+        CancellationToken cancellationToken)
+    {
+        var result = new List<string>();
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            IgnoreInaccessible = false,
+            RecurseSubdirectories = true,
+            ReturnSpecialDirectories = false
+        };
+
+        try
+        {
+            foreach (var path in Directory.EnumerateDirectories(rootPath, "*", options))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                result.Add(Path.GetRelativePath(rootPath, path));
+            }
+        }
+        catch (Exception exception) when (
+            exception is IOException
+            or UnauthorizedAccessException
+            or System.Security.SecurityException)
+        {
+            errors.Add($"{sideName} directory enumeration failed: {exception.Message}");
+        }
+
+        return result;
     }
 
     private static async Task<string?> VerifyGitAsync(

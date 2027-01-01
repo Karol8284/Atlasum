@@ -72,7 +72,7 @@ flowchart LR
 1. `Atlasum.Infrastructure.Restic`: utworzenie repozytorium, kopia, lista, odtworzenie, kontrola, retencja. Szkielet powstaje w zadaniu 12.
 2. Hasło repozytorium w magazynie Windows, po stronie hosta.
 3. Kopia w tle według harmonogramu, bez otwartego okna i bez otwartego sejfu.
-4. Widok stanu ochrony dla każdej klasy danych: ile kopii, gdzie, kiedy ostatnio odtworzono próbnie.
+4. Widok stanu ochrony dla każdej klasy danych: ile kopii, gdzie, kiedy ostatnio odtworzono próbnie; model lokalizacji i UX hosta według [ADR 0007](../adr/0007-host-managed-storage-location-ux.md).
 5. Automatyczne próbne odtworzenie co tydzień.
 6. Druga kopia, której laptop nie może usunąć: dysk odłączany albo repozytorium przyjmujące tylko dopisywanie.
 7. Procedura dla dokumentów klasy A w Cryptomatorze.
@@ -138,6 +138,7 @@ Przed pierwszym usunięciem czegokolwiek ze starych dysków klasy A i B muszą m
 - wyszukiwarka wszystkich dysków,
 - galeria: oś czasu, miniatury, EXIF, praca w tle z postępem i anulowaniem,
 - otwieranie i zamykanie sejfu dokumentów przez Cryptomator CLI,
+- hostowy rejestr lokalizacji, natywne pickery folderów i jawny stan `memory-only` albo montowania zgodnie z [ADR 0007](../adr/0007-host-managed-storage-location-ux.md),
 - pomiar wariantów dysku z [ADR 0002](../adr/0002-virtual-encrypted-drive-and-ide-workflow.md),
 - test uruchomieniowy MAUI na Windows.
 
