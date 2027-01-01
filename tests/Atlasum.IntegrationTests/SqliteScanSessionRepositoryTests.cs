@@ -71,6 +71,34 @@ public sealed class SqliteScanSessionRepositoryTests
             var selected = repository.GetFile(session.Id, "A-FIRST.TXT");
             Assert.NotNull(selected);
             Assert.Equal("a-first.txt", selected.RelativePath);
+
+            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+            connection.Open();
+            using var planCommand = connection.CreateCommand();
+            planCommand.CommandText = """
+                EXPLAIN QUERY PLAN
+                SELECT relative_path, name, extension, size_bytes,
+                       created_time_utc, last_write_time_utc,
+                       last_access_time_utc, attributes
+                FROM scan_files
+                WHERE scan_id = $scanId
+                ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY
+                LIMIT 1 OFFSET 1;
+                """;
+            planCommand.Parameters.AddWithValue("$scanId", session.Id.ToString("D"));
+            using var planReader = planCommand.ExecuteReader();
+            var plan = new List<string>();
+            while (planReader.Read())
+            {
+                plan.Add(planReader.GetString(3));
+            }
+
+            Assert.Contains(plan, detail => detail.Contains(
+                "ix_scan_files_relative_path_order",
+                StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, detail => detail.Contains(
+                "USE TEMP B-TREE FOR ORDER BY",
+                StringComparison.Ordinal));
         }
         finally
         {
