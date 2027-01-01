@@ -41,6 +41,44 @@ public sealed class SqliteScanSessionRepositoryTests
     }
 
     [Fact]
+    public void File_queries_return_summary_and_stable_page_without_loading_session()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var session = ScanSession.Create(
+                Path.GetTempPath(),
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [
+                    new FileRecord("z-last.txt", "z-last.txt", ".txt", 30, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal),
+                    new FileRecord("a-first.txt", "a-first.txt", ".txt", 10, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal),
+                    new FileRecord("m-middle.txt", "m-middle.txt", ".txt", 20, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal)
+                ],
+                []);
+            repository.Save(session);
+
+            var summary = repository.GetSummary(session.Id);
+            Assert.NotNull(summary);
+            Assert.Equal(3, summary.FileCount);
+            Assert.Equal(60, summary.TotalSizeBytes);
+
+            var page = repository.ListFiles(session.Id, skip: 1, take: 1);
+            Assert.Equal(3, page.TotalCount);
+            Assert.Equal("m-middle.txt", Assert.Single(page.Files).RelativePath);
+
+            var selected = repository.GetFile(session.Id, "A-FIRST.TXT");
+            Assert.NotNull(selected);
+            Assert.Equal("a-first.txt", selected.RelativePath);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void IncrementalWriter_AppendThenComplete_PublishesSessionWithoutRetainingAnIncompleteOne()
     {
         var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");

@@ -7,7 +7,9 @@ namespace Atlasum.Infrastructure.Persistence;
 /// <summary>
 /// Stores inventory sessions in a local SQLite database.
 /// </summary>
-public sealed class SqliteScanSessionRepository : IIncrementalScanSessionRepository
+public sealed class SqliteScanSessionRepository :
+    IIncrementalScanSessionRepository,
+    IScanFileQueryRepository
 {
     private readonly string _connectionString;
 
@@ -140,6 +142,27 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
     }
 
     /// <inheritdoc />
+    public ScanSessionSummary? GetSummary(Guid scanId)
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT sessions.id,
+                   sessions.root_path,
+                   sessions.started_at_utc,
+                   sessions.completed_at_utc,
+                   (SELECT COUNT(*) FROM scan_files WHERE scan_id = sessions.id),
+                   (SELECT COALESCE(SUM(size_bytes), 0) FROM scan_files WHERE scan_id = sessions.id),
+                   (SELECT COUNT(*) FROM scan_errors WHERE scan_id = sessions.id)
+            FROM scan_sessions AS sessions
+            WHERE sessions.id = $id AND sessions.is_completed = 1;
+            """;
+        command.Parameters.AddWithValue("$id", scanId.ToString("D"));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadSummary(reader) : null;
+    }
+
+    /// <inheritdoc />
     public ScanSession? GetLatest()
     {
         using var connection = OpenConnection();
@@ -189,17 +212,66 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
 
         while (reader.Read())
         {
-            summaries.Add(new ScanSessionSummary(
-                Guid.Parse(reader.GetString(0)),
-                reader.GetString(1),
-                DateTime.Parse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                DateTime.Parse(reader.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                reader.GetInt64(4),
-                reader.GetInt64(5),
-                reader.GetInt64(6)));
+            summaries.Add(ReadSummary(reader));
         }
 
         return summaries;
+    }
+
+    public ScanFilePage ListFiles(Guid scanId, int skip, int take)
+    {
+        if (skip < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(skip));
+        }
+        if (take <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(take));
+        }
+
+        using var connection = OpenConnection();
+        var totalCount = GetCompletedFileCount(connection, scanId);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT relative_path, name, extension, size_bytes,
+                   created_time_utc, last_write_time_utc,
+                   last_access_time_utc, attributes
+            FROM scan_files
+            WHERE scan_id = $scanId
+            ORDER BY relative_path COLLATE NOCASE
+            LIMIT $take OFFSET $skip;
+            """;
+        command.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+        command.Parameters.AddWithValue("$skip", skip);
+        command.Parameters.AddWithValue("$take", take);
+        using var reader = command.ExecuteReader();
+        var files = new List<FileRecord>();
+        while (reader.Read())
+        {
+            files.Add(ReadFile(reader));
+        }
+
+        return new ScanFilePage(files, totalCount);
+    }
+
+    public FileRecord? GetFile(Guid scanId, string relativePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT relative_path, name, extension, size_bytes,
+                   created_time_utc, last_write_time_utc,
+                   last_access_time_utc, attributes
+            FROM scan_files
+            WHERE scan_id = $scanId
+              AND relative_path = $relativePath COLLATE NOCASE
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+        command.Parameters.AddWithValue("$relativePath", relativePath);
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadFile(reader) : null;
     }
 
     private ScanSession? GetById(SqliteConnection connection, Guid scanId)
@@ -251,18 +323,78 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
 
         while (reader.Read())
         {
-            files.Add(new FileRecord(
-                reader.GetString(0),
-                reader.GetString(1),
-                reader.GetString(2),
-                reader.GetInt64(3),
-                DateTime.Parse(reader.GetString(4), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                DateTime.Parse(reader.GetString(5), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                DateTime.Parse(reader.GetString(6), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                (FileAttributes)reader.GetInt32(7)));
+            files.Add(ReadFile(reader));
         }
 
         return files;
+    }
+
+    private static FileRecord ReadFile(SqliteDataReader reader) =>
+        new(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.GetInt64(3),
+            DateTime.Parse(reader.GetString(4), null, System.Globalization.DateTimeStyles.RoundtripKind),
+            DateTime.Parse(reader.GetString(5), null, System.Globalization.DateTimeStyles.RoundtripKind),
+            DateTime.Parse(reader.GetString(6), null, System.Globalization.DateTimeStyles.RoundtripKind),
+            (FileAttributes)reader.GetInt32(7));
+
+    private static ScanSessionSummary ReadSummary(SqliteDataReader reader) =>
+        new(
+            Guid.Parse(reader.GetString(0)),
+            reader.GetString(1),
+            DateTime.Parse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind),
+            DateTime.Parse(reader.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind),
+            reader.GetInt64(4),
+            reader.GetInt64(5),
+            reader.GetInt64(6));
+
+    private static ScanSessionSummary? GetSummary(
+        SqliteConnection connection,
+        Guid scanId)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT sessions.id,
+                   sessions.root_path,
+                   sessions.started_at_utc,
+                   sessions.completed_at_utc,
+                   (SELECT COUNT(*) FROM scan_files WHERE scan_id = sessions.id),
+                   (SELECT COALESCE(SUM(size_bytes), 0) FROM scan_files WHERE scan_id = sessions.id),
+                   (SELECT COUNT(*) FROM scan_errors WHERE scan_id = sessions.id)
+            FROM scan_sessions AS sessions
+            WHERE sessions.id = $id AND sessions.is_completed = 1;
+            """;
+        command.Parameters.AddWithValue("$id", scanId.ToString("D"));
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadSummary(reader) : null;
+    }
+
+    private static long GetCompletedFileCount(
+        SqliteConnection connection,
+        Guid scanId)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT CASE
+                WHEN EXISTS (
+                    SELECT 1
+                    FROM scan_sessions
+                    WHERE id = $id AND is_completed = 1)
+                THEN (
+                    SELECT COUNT(*)
+                    FROM scan_files
+                    WHERE scan_id = $id)
+                ELSE NULL
+            END;
+            """;
+        command.Parameters.AddWithValue("$id", scanId.ToString("D"));
+        var value = command.ExecuteScalar();
+        return value is null || value == DBNull.Value
+            ? throw new InvalidOperationException(
+                $"Completed scan was not found: {scanId:D}")
+            : Convert.ToInt64(value);
     }
 
     private static IReadOnlyList<ScanError> GetErrors(SqliteConnection connection, Guid scanId)

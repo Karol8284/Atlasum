@@ -67,6 +67,10 @@ który wykonuje migrację, DDL i kontrolę schematu raz na ścieżkę procesu.
 Przywrócenie bazy unieważnia ten cache przed kolejnym użyciem. Pełne
 `integrity_check` nadal działa tylko w operacji maintenance.
 
+Pierwsze użycia paginacji obejmują analizę sygnatur plików i adnotacje
+katalogu: podgląd korzysta z lekkiego `ScanSessionSummary`, stałego LIMIT/OFFSET
+oraz punktowego wyszukania ścieżki, bez materiałizacji pełnej sesji.
+
 ### 5. Skan przyrostowy
 
 Kolejny skan porównuje rozmiar i datę, a zapisuje tylko różnice. Skaner czyta metadane jednym przebiegiem `FileSystemEnumerable`, co w pomiarze było ok. 5 razy szybsze. Dziennik USN i odczyt MFT to późniejsze optymalizacje, bo wymagają uprawnień administratora.
