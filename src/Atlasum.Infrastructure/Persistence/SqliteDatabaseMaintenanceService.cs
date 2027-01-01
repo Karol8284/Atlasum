@@ -117,7 +117,7 @@ public sealed class SqliteDatabaseMaintenanceService
         foreach (var (tableName, requiredColumns) in SqliteSchemaMetadata.RequiredTableColumns)
         {
             if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
-                tableName == "schema_migrations")
+                tableName is "schema_migrations" or "storage_volumes")
             {
                 continue;
             }
@@ -135,6 +135,13 @@ public sealed class SqliteDatabaseMaintenanceService
             var existingColumns = ReadColumnNames(connection, tableName);
             foreach (var requiredColumn in requiredColumns)
             {
+                if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
+                    tableName == "scan_sessions" &&
+                    requiredColumn == "storage_volume_id")
+                {
+                    continue;
+                }
+
                 if (!existingColumns.Contains(requiredColumn))
                 {
                     errors.Add($"The required Atlasum column is missing: {tableName}.{requiredColumn}");
@@ -142,7 +149,10 @@ public sealed class SqliteDatabaseMaintenanceService
             }
         }
 
-        errors.AddRange(ReadSchemaDefinitionErrors(connection, existingTableNames));
+        errors.AddRange(ReadSchemaDefinitionErrors(
+            connection,
+            existingTableNames,
+            expectedSchemaVersion));
         if (checkContent)
         {
             errors.AddRange(ReadForeignKeyErrors(connection));
@@ -330,7 +340,8 @@ public sealed class SqliteDatabaseMaintenanceService
 
     private static IEnumerable<string> ReadSchemaDefinitionErrors(
         SqliteConnection connection,
-        HashSet<string> existingTableNames)
+        HashSet<string> existingTableNames,
+        int? expectedSchemaVersion)
     {
         var expectedDefinitions = new Dictionary<string, IReadOnlyList<ExpectedColumn>>
         {
@@ -340,7 +351,8 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("root_path", "TEXT", true),
                 new("started_at_utc", "TEXT", true),
                 new("completed_at_utc", "TEXT", true),
-                new("is_completed", "INTEGER", true)
+                new("is_completed", "INTEGER", true),
+                new("storage_volume_id", "INTEGER", false)
             ],
             ["scan_files"] =
             [
@@ -432,6 +444,16 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("to_version", "INTEGER", true),
                 new("applied_at_utc", "TEXT", true),
                 new("backup_path", "TEXT", false)
+            ],
+            ["storage_volumes"] =
+            [
+                new("id", "INTEGER", true, 1),
+                new("volume_identity", "TEXT", true),
+                new("serial_number", "TEXT", false),
+                new("total_bytes", "INTEGER", true),
+                new("display_name", "TEXT", true),
+                new("first_seen_at_utc", "TEXT", true),
+                new("last_seen_at_utc", "TEXT", true)
             ]
         };
 
@@ -445,6 +467,13 @@ public sealed class SqliteDatabaseMaintenanceService
             var actualColumns = ReadColumnDefinitions(connection, tableName);
             foreach (var expected in expectedColumns)
             {
+                if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
+                    tableName == "scan_sessions" &&
+                    expected.Name == "storage_volume_id")
+                {
+                    continue;
+                }
+
                 if (!actualColumns.TryGetValue(expected.Name, out var actual)
                     || !string.Equals(actual.Type, expected.Type, StringComparison.OrdinalIgnoreCase)
                     || actual.PrimaryKeyPosition != expected.PrimaryKeyPosition
@@ -551,7 +580,8 @@ public sealed class SqliteDatabaseMaintenanceService
         var requiredUniqueColumns = new Dictionary<string, string[]>
         {
             ["catalog_saved_views"] = ["name"],
-            ["scan_profiles"] = ["name"]
+            ["scan_profiles"] = ["name"],
+            ["storage_volumes"] = ["volume_identity"]
         };
 
         foreach (var (tableName, columns) in requiredUniqueColumns)

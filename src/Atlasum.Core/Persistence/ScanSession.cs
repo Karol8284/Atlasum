@@ -11,7 +11,8 @@ public sealed record ScanSession(
     DateTime StartedAtUtc,
     DateTime CompletedAtUtc,
     IReadOnlyList<FileRecord> Files,
-    IReadOnlyList<ScanError> Errors)
+    IReadOnlyList<ScanError> Errors,
+    long? StorageVolumeId = null)
 {
     /// <summary>
     /// Creates a new scan session after validating its identifying data.
@@ -21,7 +22,8 @@ public sealed record ScanSession(
         DateTime startedAtUtc,
         DateTime completedAtUtc,
         IReadOnlyList<FileRecord> files,
-        IReadOnlyList<ScanError> errors)
+        IReadOnlyList<ScanError> errors,
+        long? storageVolumeId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
         ArgumentNullException.ThrowIfNull(files);
@@ -40,6 +42,7 @@ public sealed record ScanSession(
             startedAtUtc.ToUniversalTime(),
             completedAtUtc.ToUniversalTime(),
             files.ToArray(),
-            errors.ToArray());
+            errors.ToArray(),
+            storageVolumeId);
     }
 }

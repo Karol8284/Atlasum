@@ -9,9 +9,11 @@ using Atlasum.Core.Inventory;
 using Atlasum.Core.Operations;
 using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
+using Atlasum.Core.Storage;
 using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.GoogleDrive;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Infrastructure.Scanning;
 using Atlasum.Infrastructure.Vault;
 
 namespace Atlasum.Web.DependencyInjection;
@@ -30,6 +32,12 @@ public static class AtlasumWebServiceCollectionExtensions
     {
         services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
         services.AddSingleton<IScanSessionRepository>(sp => sp.GetRequiredService<SqliteScanSessionRepository>());
+        services.AddSingleton<SqliteStorageVolumeRepository>(
+            _ => new SqliteStorageVolumeRepository(databasePath));
+        services.AddSingleton<IStorageVolumeRepository>(
+            sp => sp.GetRequiredService<SqliteStorageVolumeRepository>());
+        services.AddSingleton<IStorageVolumeIdentityProvider, LocalStorageVolumeIdentityProvider>();
+        services.AddSingleton<StorageVolumeRegistrationService>();
         services.AddSingleton<SqliteScanProfileRepository>(_ => new SqliteScanProfileRepository(databasePath));
         services.AddSingleton<IScanProfileRepository>(sp => sp.GetRequiredService<SqliteScanProfileRepository>());
         services.AddSingleton<SqliteCatalogRepository>(_ => new SqliteCatalogRepository(databasePath));

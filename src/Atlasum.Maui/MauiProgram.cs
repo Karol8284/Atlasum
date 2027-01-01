@@ -7,11 +7,13 @@ using Atlasum.Core.Inventory;
 using Atlasum.Core.Operations;
 using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
+using Atlasum.Core.Storage;
 using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
 using Atlasum.Infrastructure.Restic;
+using Atlasum.Infrastructure.Scanning;
 using Microsoft.Extensions.Logging;
 using Microsoft.Maui.Storage;
 
@@ -44,6 +46,12 @@ public static class MauiProgram
         builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
         builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>
             serviceProvider.GetRequiredService<SqliteScanSessionRepository>());
+        builder.Services.AddSingleton<SqliteStorageVolumeRepository>(
+            _ => new SqliteStorageVolumeRepository(databasePath));
+        builder.Services.AddSingleton<IStorageVolumeRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteStorageVolumeRepository>());
+        builder.Services.AddSingleton<IStorageVolumeIdentityProvider, LocalStorageVolumeIdentityProvider>();
+        builder.Services.AddSingleton<StorageVolumeRegistrationService>();
         builder.Services.AddSingleton<SqliteScanProfileRepository>(_ => new SqliteScanProfileRepository(databasePath));
         builder.Services.AddSingleton<IScanProfileRepository>(serviceProvider =>
             serviceProvider.GetRequiredService<SqliteScanProfileRepository>());

@@ -42,6 +42,13 @@ Zaczynamy bez łączenia. Potrzebę poolingu ocenimy po uporządkowaniu danych, 
 
 Katalog zapisuje dysk pod trwałym identyfikatorem: identyfikator woluminu z systemu, numer seryjny, rozmiar i nazwa nadana przez użytkownika. Ścieżki plików są względne wobec dysku. Dysk odłączony pozostaje widoczny i przeszukiwalny.
 
+Stan implementacji F2: schemat 2 zapisuje `storage_volumes` oraz opcjonalne
+powiązanie `scan_sessions.storage_volume_id`. Host Windows rozpoznaje wolumin
+przez numer seryjny `GetVolumeInformation`; Linux, Android i przypadki bez
+stabilnego identyfikatora pozostawiają powiązanie jako `NULL`, zamiast
+wynajdywać nietrwały identyfikator. Dalszy etap doda parsery specyficzne dla
+tych platform i rozstrzyganie kolizji dysków sklonowanych.
+
 ### 3. Schemat SQLite w wersji 2
 
 - klucze całkowite zamiast GUID w każdym wierszu, czas jako liczba,

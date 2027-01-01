@@ -13,7 +13,8 @@ internal static class SqliteSchemaMetadata
         {
             ["scan_sessions"] =
             [
-                "id", "root_path", "started_at_utc", "completed_at_utc", "is_completed"
+                "id", "root_path", "started_at_utc", "completed_at_utc", "is_completed",
+                "storage_volume_id"
             ],
             ["scan_files"] =
             [
@@ -44,6 +45,11 @@ internal static class SqliteSchemaMetadata
             ["schema_migrations"] =
             [
                 "id", "from_version", "to_version", "applied_at_utc", "backup_path"
+            ],
+            ["storage_volumes"] =
+            [
+                "id", "volume_identity", "serial_number", "total_bytes", "display_name",
+                "first_seen_at_utc", "last_seen_at_utc"
             ]
         };
 
@@ -59,7 +65,8 @@ internal static class SqliteSchemaMetadata
         "operation_plans",
         "operation_journal",
         "scan_profiles",
-        "schema_migrations"
+        "schema_migrations",
+        "storage_volumes"
     ];
 
     public static void ValidateExistingDatabase(string databasePath)
@@ -111,6 +118,7 @@ internal static class SqliteSchemaMetadata
     public static void StampWhenComplete(SqliteConnection connection, SqliteTransaction transaction)
     {
         EnsureSchemaMigrationsTable(connection, transaction);
+        EnsureStorageVolumeSchema(connection, transaction);
         if (!HasCompleteKnownTableSet(connection))
         {
             return;
@@ -183,7 +191,8 @@ internal static class SqliteSchemaMetadata
         var errors = SqliteDatabaseMaintenanceService.VerifySchema(
             connection,
             requireIdentity: false,
-            requireComplete: false);
+            requireComplete: false,
+            expectedSchemaVersion: PreviousSchemaVersion);
         if (needsCompletionColumn)
         {
             errors.RemoveAll(error =>
@@ -255,6 +264,7 @@ internal static class SqliteSchemaMetadata
         try
         {
             EnsureSchemaMigrationsTable(connection, transaction);
+            EnsureStorageVolumeSchema(connection, transaction);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
@@ -337,6 +347,51 @@ internal static class SqliteSchemaMetadata
         command.ExecuteNonQuery();
     }
 
+    private static void EnsureStorageVolumeSchema(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS storage_volumes (
+                id INTEGER NOT NULL PRIMARY KEY,
+                volume_identity TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                serial_number TEXT NULL,
+                total_bytes INTEGER NOT NULL,
+                display_name TEXT NOT NULL,
+                first_seen_at_utc TEXT NOT NULL,
+                last_seen_at_utc TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_storage_volumes_last_seen
+                ON storage_volumes (last_seen_at_utc DESC);
+            """;
+        command.ExecuteNonQuery();
+
+        if (ReadTableNames(connection).Contains("scan_sessions") &&
+            !ReadColumnNames(connection, "scan_sessions").Contains("storage_volume_id"))
+        {
+            command.CommandText =
+                "ALTER TABLE scan_sessions ADD COLUMN storage_volume_id INTEGER NULL;";
+            command.ExecuteNonQuery();
+        }
+    }
+
+    private static HashSet<string> ReadTableNames(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT name FROM sqlite_master WHERE type = 'table';";
+        using var reader = command.ExecuteReader();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (reader.Read())
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
+    }
+
     private static bool IsRecognizedLegacySchema(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
@@ -388,6 +443,7 @@ internal static class SqliteSchemaMetadata
             if (tableName == "scan_sessions")
             {
                 expectedColumns.Remove("is_completed");
+                expectedColumns.Remove("storage_volume_id");
             }
 
             if (!expectedColumns.SetEquals(actualColumns))

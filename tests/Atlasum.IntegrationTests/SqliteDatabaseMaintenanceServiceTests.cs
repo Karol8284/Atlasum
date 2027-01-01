@@ -200,6 +200,9 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                     PRAGMA application_id = 0;
                     PRAGMA user_version = 0;
                     ALTER TABLE scan_sessions DROP COLUMN is_completed;
+                    ALTER TABLE scan_sessions DROP COLUMN storage_volume_id;
+                    DROP TABLE storage_volumes;
+                    DROP TABLE schema_migrations;
                     """;
                 command.ExecuteNonQuery();
             }
@@ -244,6 +247,8 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 using var command = connection.CreateCommand();
                 command.CommandText = """
                     DROP TABLE schema_migrations;
+                    DROP TABLE storage_volumes;
+                    ALTER TABLE scan_sessions DROP COLUMN storage_volume_id;
                     PRAGMA user_version = 1;
                     """;
                 command.ExecuteNonQuery();
@@ -272,6 +277,9 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 using var versionCommand = backupConnection.CreateCommand();
                 versionCommand.CommandText = "PRAGMA user_version;";
                 Assert.Equal(1L, (long)versionCommand.ExecuteScalar()!);
+                versionCommand.CommandText =
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'storage_volumes';";
+                Assert.Equal(0L, (long)versionCommand.ExecuteScalar()!);
             }
             Assert.True(
                 new SqliteDatabaseMaintenanceService(databasePath)
@@ -293,6 +301,14 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 Assert.Equal(1, reader.GetInt32(0));
                 Assert.Equal(2, reader.GetInt32(1));
                 Assert.Equal(backupPath, reader.GetString(2));
+                reader.Close();
+
+                command.CommandText =
+                    "SELECT COUNT(*) FROM storage_volumes;";
+                Assert.Equal(0L, (long)command.ExecuteScalar()!);
+                command.CommandText =
+                    "SELECT COUNT(*) FROM pragma_table_info('scan_sessions') WHERE name = 'storage_volume_id';";
+                Assert.Equal(1L, (long)command.ExecuteScalar()!);
             }
 
             new SqliteDatabaseMaintenanceService(databasePath).Restore(backupPath);
@@ -324,6 +340,8 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 using var command = connection.CreateCommand();
                 command.CommandText = """
                     DROP TABLE schema_migrations;
+                    DROP TABLE storage_volumes;
+                    ALTER TABLE scan_sessions DROP COLUMN storage_volume_id;
                     PRAGMA user_version = 1;
                     """;
                 command.ExecuteNonQuery();

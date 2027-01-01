@@ -64,7 +64,10 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
     }
 
     /// <inheritdoc />
-    public IIncrementalScanSessionWriter Begin(string rootPath, DateTime startedAtUtc)
+    public IIncrementalScanSessionWriter Begin(
+        string rootPath,
+        DateTime startedAtUtc,
+        long? storageVolumeId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
 
@@ -74,7 +77,13 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
 
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction();
-        InsertIncompleteSession(connection, transaction, scanId, normalizedRootPath, normalizedStartedAtUtc);
+        InsertIncompleteSession(
+            connection,
+            transaction,
+            scanId,
+            normalizedRootPath,
+            normalizedStartedAtUtc,
+            storageVolumeId);
         transaction.Commit();
 
         return new IncrementalScanSessionWriter(_connectionString, scanId);
@@ -206,7 +215,7 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
     {
         using var sessionCommand = connection.CreateCommand();
         sessionCommand.CommandText = """
-            SELECT root_path, started_at_utc, completed_at_utc
+            SELECT root_path, started_at_utc, completed_at_utc, storage_volume_id
             FROM scan_sessions
             WHERE id = $id AND is_completed = 1;
             """;
@@ -222,6 +231,7 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         var rootPath = reader.GetString(0);
         var startedAtUtc = DateTime.Parse(reader.GetString(1), null, System.Globalization.DateTimeStyles.RoundtripKind);
         var completedAtUtc = DateTime.Parse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind);
+        var storageVolumeId = reader.IsDBNull(3) ? (long?)null : reader.GetInt64(3);
 
         return new ScanSession(
             scanId,
@@ -229,7 +239,8 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
             startedAtUtc,
             completedAtUtc,
             GetFiles(connection, scanId),
-            GetErrors(connection, scanId));
+            GetErrors(connection, scanId),
+            storageVolumeId);
     }
 
     private static IReadOnlyList<FileRecord> GetFiles(SqliteConnection connection, Guid scanId)
@@ -290,13 +301,20 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO scan_sessions (id, root_path, started_at_utc, completed_at_utc, is_completed)
-            VALUES ($id, $rootPath, $startedAtUtc, $completedAtUtc, 1);
+            INSERT INTO scan_sessions (
+                id, root_path, started_at_utc, completed_at_utc, is_completed,
+                storage_volume_id)
+            VALUES (
+                $id, $rootPath, $startedAtUtc, $completedAtUtc, 1,
+                $storageVolumeId);
             """;
         command.Parameters.AddWithValue("$id", session.Id.ToString("D"));
         command.Parameters.AddWithValue("$rootPath", session.RootPath);
         command.Parameters.AddWithValue("$startedAtUtc", session.StartedAtUtc.ToString("O"));
         command.Parameters.AddWithValue("$completedAtUtc", session.CompletedAtUtc.ToString("O"));
+        command.Parameters.AddWithValue(
+            "$storageVolumeId",
+            (object?)session.StorageVolumeId ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
@@ -305,18 +323,26 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         SqliteTransaction transaction,
         Guid scanId,
         string rootPath,
-        DateTime startedAtUtc)
+        DateTime startedAtUtc,
+        long? storageVolumeId)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO scan_sessions (id, root_path, started_at_utc, completed_at_utc, is_completed)
-            VALUES ($id, $rootPath, $startedAtUtc, $completedAtUtc, 0);
+            INSERT INTO scan_sessions (
+                id, root_path, started_at_utc, completed_at_utc, is_completed,
+                storage_volume_id)
+            VALUES (
+                $id, $rootPath, $startedAtUtc, $completedAtUtc, 0,
+                $storageVolumeId);
             """;
         command.Parameters.AddWithValue("$id", scanId.ToString("D"));
         command.Parameters.AddWithValue("$rootPath", rootPath);
         command.Parameters.AddWithValue("$startedAtUtc", startedAtUtc.ToString("O"));
         command.Parameters.AddWithValue("$completedAtUtc", startedAtUtc.ToString("O"));
+        command.Parameters.AddWithValue(
+            "$storageVolumeId",
+            (object?)storageVolumeId ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
@@ -380,7 +406,8 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
                 root_path TEXT NOT NULL,
                 started_at_utc TEXT NOT NULL,
                 completed_at_utc TEXT NOT NULL,
-                is_completed INTEGER NOT NULL DEFAULT 1
+                is_completed INTEGER NOT NULL DEFAULT 1,
+                storage_volume_id INTEGER NULL
             );
 
             CREATE TABLE IF NOT EXISTS scan_files (

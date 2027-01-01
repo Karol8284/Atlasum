@@ -1,5 +1,6 @@
 using Atlasum.Application.Scanning;
 using Atlasum.Core.Inventory;
+using Atlasum.Core.Storage;
 using Atlasum.Infrastructure.Persistence;
 
 namespace Atlasum.IntegrationTests;
@@ -40,10 +41,49 @@ public sealed class ScanWorkspaceServiceTests
             Assert.NotNull(session);
             Assert.Equal(2, session.Files.Count);
             Assert.Single(session.Errors);
+            Assert.Null(session.StorageVolumeId);
         }
         finally
         {
             Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Execute_registers_stable_storage_volume_on_session()
+    {
+        var directory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(directory, "atlasum.db");
+        var identity = new StorageVolumeIdentity(
+            "test-volume:archive",
+            "SERIAL",
+            8_000_000_000,
+            "Archive disk");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var volumeRepository = new SqliteStorageVolumeRepository(databasePath);
+            var registration = new StorageVolumeRegistrationService(
+                new StubStorageVolumeIdentityProvider(identity),
+                volumeRepository);
+            var service = new ScanWorkspaceService(
+                new StubFileScanner([]),
+                repository,
+                storageVolumeRegistration: registration);
+
+            var result = service.Execute(
+                new ScanWorkspaceRequest(Path.GetTempPath()));
+            var session = repository.Get(result.ScanId);
+
+            Assert.NotNull(session);
+            var volume = Assert.Single(volumeRepository.List());
+            Assert.Equal(volume.Id, session.StorageVolumeId);
+            Assert.Equal(identity.Identity, volume.Identity);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 
@@ -126,6 +166,19 @@ public sealed class ScanWorkspaceServiceTests
             }
 
             throw new OperationCanceledException(cancellationToken);
+        }
+    }
+
+    private sealed class StubStorageVolumeIdentityProvider(
+        StorageVolumeIdentity identity)
+        : IStorageVolumeIdentityProvider
+    {
+        public bool TryResolve(
+            string path,
+            out StorageVolumeIdentity? resolved)
+        {
+            resolved = identity;
+            return true;
         }
     }
 
