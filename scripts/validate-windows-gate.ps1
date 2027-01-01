@@ -171,7 +171,6 @@ if ($workloads -match "(?m)^maui-windows\s") {
             "net10.0-windows10.0.19041.0",
             "-c",
             $Configuration,
-            "-p:AtlasumMauiTargetFrameworks=net10.0-windows10.0.19041.0",
             "--nologo"
         )
     }
@@ -216,9 +215,11 @@ if ((Get-ChildItem $packageRoot -Filter "Atlasum.Vault.*.nupkg").Count -eq 1 -an
     (Get-ChildItem $packageRoot -Filter "Atlasum.SecureSync.*.nupkg").Count -eq 1) {
     Invoke-GateStep "Fresh package consumer" {
         $previousNugetPackages = $env:NUGET_PACKAGES
+        $previousRestoreLockedMode = $env:RestoreLockedMode
         try {
             New-Item -ItemType Directory -Force -Path $consumerRoot, $consumerCacheRoot | Out-Null
             $env:NUGET_PACKAGES = $consumerCacheRoot
+            $env:RestoreLockedMode = "false"
 
             Invoke-NativeDotnet -Arguments @("new", "console", "--framework", "net10.0", "--output", $consumerProjectRoot, "--no-restore")
 
@@ -305,6 +306,12 @@ finally
             }
             else {
                 $env:NUGET_PACKAGES = $previousNugetPackages
+            }
+            if ($null -eq $previousRestoreLockedMode) {
+                Remove-Item Env:RestoreLockedMode -ErrorAction SilentlyContinue
+            }
+            else {
+                $env:RestoreLockedMode = $previousRestoreLockedMode
             }
 
             if (Test-Path $consumerRoot) {
