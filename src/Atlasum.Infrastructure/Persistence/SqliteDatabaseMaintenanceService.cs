@@ -175,6 +175,11 @@ public sealed class SqliteDatabaseMaintenanceService
         EnsureVerificationPassed(fullBackupPath);
         EnsureDatabaseDirectoryExists(_databasePath);
 
+        SqliteDatabaseInitializer.Restore(_databasePath, () => RestoreVerifiedBackup(fullBackupPath));
+    }
+
+    private void RestoreVerifiedBackup(string fullBackupPath)
+    {
         var existingSidecar = FindExistingSidecar(_databasePath);
         if (existingSidecar is not null)
         {
@@ -187,7 +192,6 @@ public sealed class SqliteDatabaseMaintenanceService
         {
             RestoreDatabaseWithExclusiveLock(fullBackupPath, _databasePath);
             EnsureVerificationPassed(_databasePath);
-            SqliteDatabaseInitializer.Invalidate(_databasePath);
             return;
         }
 
@@ -197,7 +201,6 @@ public sealed class SqliteDatabaseMaintenanceService
             CopyDatabase(fullBackupPath, temporaryPath);
             EnsureVerificationPassed(temporaryPath);
             File.Replace(temporaryPath, _databasePath, destinationBackupFileName: null);
-            SqliteDatabaseInitializer.Invalidate(_databasePath);
         }
         finally
         {

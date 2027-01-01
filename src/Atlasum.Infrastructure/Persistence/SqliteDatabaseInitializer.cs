@@ -18,11 +18,6 @@ internal static class SqliteDatabaseInitializer
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         SqliteProviderBootstrap.EnsureInitialized();
         var fullPath = Path.GetFullPath(databasePath);
-        if (Initialized.ContainsKey(fullPath))
-        {
-            return;
-        }
-
         var pathLock = PathLocks.GetOrAdd(fullPath, _ => new object());
         lock (pathLock)
         {
@@ -58,14 +53,22 @@ internal static class SqliteDatabaseInitializer
         }
     }
 
-    public static void Invalidate(string databasePath)
+    public static void Restore(string databasePath, Action restore)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        ArgumentNullException.ThrowIfNull(restore);
         var fullPath = Path.GetFullPath(databasePath);
         var pathLock = PathLocks.GetOrAdd(fullPath, _ => new object());
         lock (pathLock)
         {
-            Initialized.TryRemove(fullPath, out _);
+            try
+            {
+                restore();
+            }
+            finally
+            {
+                Initialized.TryRemove(fullPath, out _);
+            }
         }
     }
 
