@@ -353,6 +353,74 @@ public sealed class SqliteScanSessionRepository :
         return reader.Read() ? ReadFile(reader) : null;
     }
 
+    public ScanMediaPage ListMediaFiles(
+        Guid scanId,
+        MediaKind kind,
+        int skip,
+        int take)
+    {
+        if (skip < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(skip));
+        }
+        if (take <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(take));
+        }
+
+        using var connection = OpenConnection();
+        var mediaPredicate = GetMediaPredicate(kind);
+        using var countCommand = connection.CreateCommand();
+        countCommand.CommandText = EffectiveFilesCte + $"""
+            SELECT COUNT(*)
+            FROM effective_files
+            WHERE {mediaPredicate};
+            """;
+        countCommand.Parameters.AddWithValue(
+            "$effectiveScanId",
+            scanId.ToString("D"));
+        var totalCount = Convert.ToInt64(countCommand.ExecuteScalar());
+
+        using var command = connection.CreateCommand();
+        command.CommandText = EffectiveFilesCte + $"""
+            SELECT relative_path, name, extension, size_bytes,
+                   created_time_utc, last_write_time_utc,
+                   last_access_time_utc, attributes
+            FROM effective_files
+            WHERE {mediaPredicate}
+            ORDER BY last_write_time_utc DESC, relative_path COLLATE NOCASE
+            LIMIT $take OFFSET $skip;
+            """;
+        command.Parameters.AddWithValue(
+            "$effectiveScanId",
+            scanId.ToString("D"));
+        command.Parameters.AddWithValue("$skip", skip);
+        command.Parameters.AddWithValue("$take", take);
+
+        var files = new List<FileRecord>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            files.Add(ReadFile(reader));
+        }
+
+        return new ScanMediaPage(files, totalCount);
+    }
+
+    private static string GetMediaPredicate(MediaKind kind)
+    {
+        return kind switch
+        {
+            MediaKind.Photo =>
+                "LOWER(extension) IN ('.jpg','.jpeg','.png','.gif','.webp','.bmp','.tiff','.tif','.heic','.avif')",
+            MediaKind.Video =>
+                "LOWER(extension) IN ('.mp4','.mov','.mkv','.avi','.webm','.m4v','.mpeg','.mpg','.3gp')",
+            MediaKind.All =>
+                "LOWER(extension) IN ('.jpg','.jpeg','.png','.gif','.webp','.bmp','.tiff','.tif','.heic','.avif','.mp4','.mov','.mkv','.avi','.webm','.m4v','.mpeg','.mpg','.3gp')",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
+    }
+
     private ScanSession? GetById(SqliteConnection connection, Guid scanId)
     {
         using var sessionCommand = connection.CreateCommand();

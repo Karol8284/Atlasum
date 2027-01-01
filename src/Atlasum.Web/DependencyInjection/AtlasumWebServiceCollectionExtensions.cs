@@ -32,6 +32,7 @@ public static class AtlasumWebServiceCollectionExtensions
     {
         services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
         services.AddSingleton<IScanSessionRepository>(sp => sp.GetRequiredService<SqliteScanSessionRepository>());
+        services.AddSingleton<IScanFileQueryRepository>(sp => sp.GetRequiredService<SqliteScanSessionRepository>());
         services.AddSingleton<SqliteStorageVolumeRepository>(
             _ => new SqliteStorageVolumeRepository(databasePath));
         services.AddSingleton<IStorageVolumeRepository>(
@@ -78,6 +79,7 @@ public static class AtlasumWebServiceCollectionExtensions
         services.AddScoped<ScanContentTimelineService>();
         services.AddScoped<ScanCatalogAnnotationService>();
         services.AddScoped<WorkspaceDashboardService>();
+        services.AddScoped<LocalMediaCatalogService>();
         return services;
     }
 

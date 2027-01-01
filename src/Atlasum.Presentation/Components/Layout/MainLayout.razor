@@ -17,6 +17,7 @@
         <nav class="topbar-nav" aria-label="Główna nawigacja">
             <a class="@NavClass("/")" aria-current="@AriaCurrent("/")" href="/">Dashboard</a>
             <a class="@NavClass("/catalog")" aria-current="@AriaCurrent("/catalog")" href="/catalog">Katalog</a>
+            <a class="@NavClass("/media")" aria-current="@AriaCurrent("/media")" href="/media">Multimedia</a>
             @if (Services.GetService(typeof(GoogleDriveWorkspaceService)) is not null)
             {
                 <a class="@NavClass("/drive")" aria-current="@AriaCurrent("/drive")" href="/drive">Google Drive</a>

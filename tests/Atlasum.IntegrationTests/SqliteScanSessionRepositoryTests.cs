@@ -510,6 +510,54 @@ public sealed class SqliteScanSessionRepositoryTests
     }
 
     [Fact]
+    public void ListMediaFiles_FiltersPhotosAndVideosByExtensionAndPaginates()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var session = ScanSession.Create(
+                Path.GetTempPath(),
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [
+                    CreateFile("photo.jpg", 10),
+                    CreateFile("movie.MP4", 20),
+                    CreateFile("notes.txt", 30),
+                    CreateFile("photo2.webp", 40)
+                ],
+                []);
+            repository.Save(session);
+
+            var photos = repository.ListMediaFiles(
+                session.Id,
+                MediaKind.Photo,
+                skip: 0,
+                take: 1);
+            var videos = repository.ListMediaFiles(
+                session.Id,
+                MediaKind.Video,
+                skip: 0,
+                take: 10);
+            var all = repository.ListMediaFiles(
+                session.Id,
+                MediaKind.All,
+                skip: 0,
+                take: 10);
+
+            Assert.Equal(2, photos.TotalCount);
+            Assert.Single(photos.Files);
+            Assert.Equal(1, videos.TotalCount);
+            Assert.Equal("movie.MP4", Assert.Single(videos.Files).Name);
+            Assert.Equal(3, all.TotalCount);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void IncompleteSession_CanBeListedAndExplicitlyDiscarded()
     {
         var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
