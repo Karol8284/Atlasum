@@ -23,14 +23,18 @@ public sealed class LocalStorageVolumeIdentityProvider
             return false;
         }
 
-        DriveInfo drive;
+        long totalSize;
+        string volumeLabel;
         try
         {
-            drive = new DriveInfo(root);
+            var drive = new DriveInfo(root);
             if (!drive.IsReady)
             {
                 return false;
             }
+
+            totalSize = drive.TotalSize;
+            volumeLabel = drive.VolumeLabel;
         }
         catch (Exception exception) when (
             exception is ArgumentException
@@ -58,12 +62,12 @@ public sealed class LocalStorageVolumeIdentityProvider
 
         var serial = serialNumber.ToString("X8");
         identity = new StorageVolumeIdentity(
-            $"windows-volume:{serial}:{drive.TotalSize}",
+            $"windows-volume:{serial}:{totalSize}",
             serial,
-            drive.TotalSize,
-            string.IsNullOrWhiteSpace(drive.VolumeLabel)
+            totalSize,
+            string.IsNullOrWhiteSpace(volumeLabel)
                 ? root.TrimEnd(Path.DirectorySeparatorChar)
-                : drive.VolumeLabel);
+                : volumeLabel);
         return true;
     }
 

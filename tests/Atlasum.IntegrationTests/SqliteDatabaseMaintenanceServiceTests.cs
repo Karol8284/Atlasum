@@ -11,6 +11,35 @@ namespace Atlasum.IntegrationTests;
 public sealed class SqliteDatabaseMaintenanceServiceTests
 {
     [Fact]
+    public void RepositoryInitialization_InitializesCaseDistinctDatabasePathsSeparatelyOnCaseSensitiveFileSystem()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var upperDatabasePath = Path.Combine(databaseDirectory, "Atlasum.db");
+        var lowerDatabasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var caseProbePath = Path.Combine(databaseDirectory, "CaseProbe");
+        var lowerCaseProbePath = Path.Combine(databaseDirectory, "caseprobe");
+
+        try
+        {
+            File.WriteAllText(caseProbePath, string.Empty);
+            if (File.Exists(lowerCaseProbePath))
+            {
+                return;
+            }
+
+            _ = new SqliteCatalogRepository(upperDatabasePath);
+            _ = new SqliteCatalogRepository(lowerDatabasePath);
+
+            Assert.True(new SqliteDatabaseMaintenanceService(upperDatabasePath).Verify(upperDatabasePath).IsValid);
+            Assert.True(new SqliteDatabaseMaintenanceService(lowerDatabasePath).Verify(lowerDatabasePath).IsValid);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void BackupAndRestore_RestoreCatalogSnapshotWithoutOverwritingBackup()
     {
         var databaseDirectory = CreateTemporaryDirectory();
