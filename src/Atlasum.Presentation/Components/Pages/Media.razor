@@ -6,6 +6,7 @@
 @inject LocalMediaCatalogService MediaCatalogService
 @inject ILocalMediaThumbnailService ThumbnailService
 @inject ILocalMediaOpener MediaOpener
+@inject NavigationManager Navigation
 
 <PageTitle>Atlasum | Multimedialne</PageTitle>
 
@@ -155,25 +156,71 @@
 
     protected override async Task OnInitializedAsync()
     {
+        ParseUrlState();
         await ReloadAsync();
     }
 
     private async Task ResetAndReloadAsync()
     {
         _skip = 0;
+        UpdateUrl();
         await ReloadAsync();
     }
 
     private async Task PreviousPageAsync()
     {
         _skip = Math.Max(0, _skip - PageSize);
+        UpdateUrl();
         await ReloadAsync();
     }
 
     private async Task NextPageAsync()
     {
         _skip += PageSize;
+        UpdateUrl();
         await ReloadAsync();
+    }
+
+    private void ParseUrlState()
+    {
+        var parameters = ParseQuery(
+            Navigation.ToAbsoluteUri(Navigation.Uri).Query);
+        if (parameters.TryGetValue("kind", out var kind) &&
+            Enum.TryParse<MediaKind>(kind, ignoreCase: true, out var parsedKind))
+        {
+            _selectedKind = parsedKind.ToString();
+        }
+        if (parameters.TryGetValue("skip", out var skipText) &&
+            int.TryParse(skipText, out var skip) &&
+            skip >= 0)
+        {
+            _skip = skip;
+        }
+    }
+
+    private void UpdateUrl()
+    {
+        Navigation.NavigateTo(
+            $"/media?kind={Uri.EscapeDataString(_selectedKind)}&skip={_skip}",
+            replace: true);
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var parameters = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var part in query.TrimStart('?').Split(
+                     '&',
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length == 2)
+            {
+                parameters[Uri.UnescapeDataString(pair[0])] =
+                    Uri.UnescapeDataString(pair[1]);
+            }
+        }
+        return parameters;
     }
 
     private async Task ReloadAsync()

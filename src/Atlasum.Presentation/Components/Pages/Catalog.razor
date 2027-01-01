@@ -4,6 +4,7 @@
 @using Atlasum.Core.Catalog
 @inject CatalogSearchService CatalogSearchService
 @inject CatalogViewService CatalogViewService
+@inject NavigationManager Navigation
 
 <PageTitle>Atlasum | Katalog</PageTitle>
 
@@ -162,12 +163,26 @@
     private IReadOnlyList<CatalogSavedView> _views = [];
     private bool _hasSearched;
     private bool _isSearching;
+    private bool _isRestoringFromUrl;
     private string? _searchMessage;
     private string? _viewMessage;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        ReloadViews();
+        _isRestoringFromUrl = true;
+        try
+        {
+            ParseUrlState();
+            ReloadViews();
+            if (_hasSearched)
+            {
+                await SearchAsync();
+            }
+        }
+        finally
+        {
+            _isRestoringFromUrl = false;
+        }
     }
 
     private async Task SearchAsync()
@@ -185,6 +200,10 @@
         {
             _results = await Task.Run(
                 () => CatalogSearchService.Search(BuildFilter()));
+            if (!_isRestoringFromUrl)
+            {
+                UpdateUrl();
+            }
         }
         catch (InvalidOperationException exception)
         {
@@ -207,6 +226,78 @@
         _searchMessage = null;
         _viewMessage = null;
         _hasSearched = false;
+        UpdateUrl();
+    }
+
+    private void ParseUrlState()
+    {
+        var parameters = ParseQuery(
+            Navigation.ToAbsoluteUri(Navigation.Uri).Query);
+        if (parameters.TryGetValue("q", out var query))
+        {
+            _query = query;
+        }
+        if (parameters.TryGetValue("category", out var category))
+        {
+            _category = category;
+        }
+        if (parameters.TryGetValue("tag", out var tag))
+        {
+            _tag = tag;
+        }
+        if (parameters.TryGetValue("relation", out var relation))
+        {
+            _relationType = relation;
+        }
+        _hasSearched =
+            !string.IsNullOrEmpty(_query)
+            || !string.IsNullOrEmpty(_category)
+            || !string.IsNullOrEmpty(_tag)
+            || !string.IsNullOrEmpty(_relationType);
+    }
+
+    private void UpdateUrl()
+    {
+        var parameters = new List<string>();
+        AddParameter(parameters, "q", _query);
+        AddParameter(parameters, "category", _category);
+        AddParameter(parameters, "tag", _tag);
+        AddParameter(parameters, "relation", _relationType);
+        Navigation.NavigateTo(
+            parameters.Count == 0
+                ? "/catalog"
+                : $"/catalog?{string.Join("&", parameters)}",
+            replace: true);
+    }
+
+    private static void AddParameter(
+        ICollection<string> parameters,
+        string name,
+        string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            parameters.Add(
+                $"{name}={Uri.EscapeDataString(value)}");
+        }
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var parameters = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var part in query.TrimStart('?').Split(
+                     '&',
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length == 2)
+            {
+                parameters[Uri.UnescapeDataString(pair[0])] =
+                    Uri.UnescapeDataString(pair[1]);
+            }
+        }
+        return parameters;
     }
 
     private void ReloadViews()
