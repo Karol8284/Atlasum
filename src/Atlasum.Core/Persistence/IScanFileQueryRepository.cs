@@ -18,6 +18,10 @@ public interface IScanFileQueryRepository
         int skip,
         int take);
 
+    IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+        Guid scanId,
+        MediaKind kind);
+
     FileRecord? GetFile(Guid scanId, string relativePath);
 }
 
@@ -31,3 +35,8 @@ public enum MediaKind
 public sealed record ScanMediaPage(
     IReadOnlyList<FileRecord> Files,
     long TotalCount);
+
+public sealed record MediaMonthSummary(
+    string Month,
+    long FileCount,
+    long TotalSizeBytes);

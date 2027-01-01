@@ -4,6 +4,8 @@
 @using Atlasum.Core.Inventory
 @using Atlasum.Core.Persistence
 @inject LocalMediaCatalogService MediaCatalogService
+@inject ILocalMediaThumbnailService ThumbnailService
+@inject ILocalMediaOpener MediaOpener
 
 <PageTitle>Atlasum | Multimedialne</PageTitle>
 
@@ -47,6 +49,20 @@
                 </label>
             </div>
 
+            @if (_timeline.Count > 0)
+            {
+                <details class="vault-inline-form">
+                    <summary>Oś czasu · @_timeline.Count miesięcy</summary>
+                    <ul>
+                        @foreach (var month in _timeline)
+                        {
+                            <li><strong>@month.Month</strong>: @month.FileCount plików, @FormatBytes(month.TotalSizeBytes)</li>
+                        }
+                    </ul>
+                    <p class="drive-safety-note">Daty osi czasu pochodzą z modyfikacji plików w skanie, a nie z dodatkowej lokalizacji oryginałów EXIF.</p>
+                </details>
+            }
+
             @if (_isLoading)
             {
                 <p class="empty-copy" aria-live="polite">Wczytywanie...</p>
@@ -67,6 +83,7 @@
                                 <th>Zrobiono</th>
                                 <th>Rozmiar</th>
                                 <th>Zmodyfikowano</th>
+                                <th>Akcja</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -83,6 +100,26 @@
                                     <td>@FormatCapturedDate(item.Metadata.CapturedAtUtc)</td>
                                     <td>@FormatBytes(file.SizeBytes)</td>
                                     <td><time datetime="@file.LastWriteTimeUtc.ToString("O")">@FormatLocalDate(file.LastWriteTimeUtc)</time></td>
+                                    <td class="action-row">
+                                        @if (GetMediaType(file) == "Zdjęcie")
+                                        {
+                                            <img
+                                                class="media-thumbnail"
+                                                src="@GetThumbnailUrl(item)"
+                                                alt="@file.Name"
+                                                loading="lazy" />
+                                        }
+                                        else
+                                        {
+                                            <video
+                                                class="media-thumbnail"
+                                                src="@GetFileUrl(item)"
+                                                controls
+                                                preload="metadata"
+                                                aria-label="@file.Name"></video>
+                                        }
+                                        <button class="report-button" type="button" @onclick="() => OpenAsync(item)">Otwórz oryginał</button>
+                                    </td>
                                 </tr>
                             }
                         </tbody>
@@ -105,6 +142,7 @@
         CultureInfo.GetCultureInfo("pl-PL");
 
     private LocalMediaCatalog _catalog = new(null, [], 0);
+    private IReadOnlyList<MediaMonthSummary> _timeline = [];
     private string _selectedKind = "All";
     private int _skip;
     private bool _isLoading;
@@ -151,6 +189,8 @@
                     kind,
                     _skip,
                     PageSize));
+            _timeline = await Task.Run(
+                () => MediaCatalogService.GetTimeline(kind));
         }
         finally
         {
@@ -188,6 +228,40 @@
         return utcDateTime
             .ToLocalTime()
             .ToString("dd.MM.yyyy HH:mm", PolishCulture);
+    }
+
+    private async Task OpenAsync(LocalMediaCatalogItem item)
+    {
+        if (_catalog.LatestScan is null)
+        {
+            return;
+        }
+
+        var absolutePath = Path.GetFullPath(
+            Path.Combine(
+                _catalog.LatestScan.RootPath,
+                item.File.RelativePath));
+        await Task.Run(() => MediaOpener.Open(absolutePath));
+    }
+
+    private string GetThumbnailUrl(LocalMediaCatalogItem item)
+    {
+        if (_catalog.LatestScan is null)
+        {
+            return string.Empty;
+        }
+
+        return $"/media/thumb/{_catalog.LatestScan.Id}/{Uri.EscapeDataString(item.File.RelativePath)}";
+    }
+
+    private string GetFileUrl(LocalMediaCatalogItem item)
+    {
+        if (_catalog.LatestScan is null)
+        {
+            return string.Empty;
+        }
+
+        return $"/media/file/{_catalog.LatestScan.Id}/{Uri.EscapeDataString(item.File.RelativePath)}";
     }
 
     private static string FormatCapturedDate(DateTime? capturedAtUtc)

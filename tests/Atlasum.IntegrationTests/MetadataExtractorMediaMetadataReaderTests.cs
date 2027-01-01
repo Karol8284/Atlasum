@@ -1,4 +1,5 @@
 using Atlasum.Infrastructure.FileSystem;
+using SkiaSharp;
 
 namespace Atlasum.IntegrationTests;
 
@@ -39,6 +40,32 @@ public sealed class MetadataExtractorMediaMetadataReaderTests
             Assert.Null(metadata.CapturedAtUtc);
             Assert.Null(metadata.Camera);
             Assert.Null(metadata.Orientation);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Thumbnail_Create_ReturnsJpegWithinWidthLimit()
+    {
+        var directory = CreateTemporaryDirectory();
+        var filePath = Path.Combine(directory, "photo.png");
+        try
+        {
+            using var bitmap = new SKBitmap(800, 600);
+            using var image = SKImage.FromBitmap(bitmap);
+            using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(filePath, encoded.ToArray());
+
+            var bytes = new LocalMediaThumbnailService()
+                .Create(filePath, maximumWidth: 240);
+
+            Assert.NotNull(bytes);
+            Assert.True(bytes.Length > 0);
+            using var thumbnail = SKBitmap.Decode(bytes);
+            Assert.Equal(240, thumbnail.Width);
         }
         finally
         {

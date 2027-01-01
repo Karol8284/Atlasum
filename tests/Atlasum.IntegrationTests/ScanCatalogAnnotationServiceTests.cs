@@ -153,6 +153,11 @@ public sealed class ScanCatalogAnnotationServiceTests
                 : new ScanMediaPage([], 0);
         }
 
+        public IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+            Guid requestedId,
+            MediaKind kind) =>
+            [];
+
         public FileRecord? GetFile(Guid requestedId, string relativePath) =>
             requestedId == scanId &&
             string.Equals(
