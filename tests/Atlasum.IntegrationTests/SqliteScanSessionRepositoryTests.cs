@@ -79,6 +79,46 @@ public sealed class SqliteScanSessionRepositoryTests
     }
 
     [Fact]
+    public void File_queries_handle_case_collisions_and_unicode()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var session = ScanSession.Create(
+                Path.GetTempPath(),
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [
+                    new FileRecord("a.txt", "a.txt", ".txt", 1, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal),
+                    new FileRecord("A.txt", "A.txt", ".txt", 2, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal),
+                    new FileRecord("Ä.txt", "Ä.txt", ".txt", 3, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal)
+                ],
+                []);
+            repository.Save(session);
+
+            Assert.Equal("a.txt", repository.GetFile(session.Id, "a.txt")!.RelativePath);
+            Assert.Equal("A.txt", repository.GetFile(session.Id, "A.txt")!.RelativePath);
+            Assert.Equal("A.txt", repository.GetFile(session.Id, "a.TXT")!.RelativePath);
+            Assert.Equal("Ä.txt", repository.GetFile(session.Id, "ä.TXT")!.RelativePath);
+            Assert.Null(repository.GetFile(session.Id, "missing.txt"));
+            Assert.Null(repository.GetFile(Guid.NewGuid(), "a.txt"));
+
+            var first = repository.ListFiles(session.Id, skip: 0, take: 1);
+            var second = repository.ListFiles(session.Id, skip: 1, take: 1);
+            Assert.Equal(3, first.TotalCount);
+            Assert.Equal("A.txt", Assert.Single(first.Files).RelativePath);
+            Assert.Equal("a.txt", Assert.Single(second.Files).RelativePath);
+            Assert.Equal(first.Files, repository.ListFiles(session.Id, skip: 0, take: 1).Files);
+            Assert.Equal(second.Files, repository.ListFiles(session.Id, skip: 1, take: 1).Files);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void IncrementalWriter_AppendThenComplete_PublishesSessionWithoutRetainingAnIncompleteOne()
     {
         var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
@@ -97,6 +137,8 @@ public sealed class SqliteScanSessionRepositoryTests
                     [new ScanError("archive/private", "UnauthorizedAccessException", "Access denied.")]);
 
                 Assert.Null(repository.Get(scanId));
+                Assert.Null(repository.GetFile(scanId, "archive/a.txt"));
+                Assert.Null(repository.GetFile(scanId, "ARCHIVE/A.TXT"));
                 writer.Complete(startedAtUtc.AddMinutes(1));
             }
 
@@ -104,6 +146,7 @@ public sealed class SqliteScanSessionRepositoryTests
             Assert.NotNull(session);
             Assert.Single(session.Files);
             Assert.Single(session.Errors);
+            Assert.NotNull(repository.GetFile(scanId, "archive/a.txt"));
         }
         finally
         {

@@ -238,7 +238,7 @@ public sealed class SqliteScanSessionRepository :
                    last_access_time_utc, attributes
             FROM scan_files
             WHERE scan_id = $scanId
-            ORDER BY relative_path COLLATE NOCASE
+            ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY
             LIMIT $take OFFSET $skip;
             """;
         command.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
@@ -258,14 +258,34 @@ public sealed class SqliteScanSessionRepository :
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
         using var connection = OpenConnection();
+        var exactMatch = FindFile(connection, scanId, relativePath, "BINARY");
+        if (exactMatch is not null)
+        {
+            return exactMatch;
+        }
+
+        connection.CreateCollation("ORDINAL_NOCASE", StringComparer.OrdinalIgnoreCase.Compare);
+        return FindFile(connection, scanId, relativePath, "ORDINAL_NOCASE");
+    }
+
+    private static FileRecord? FindFile(
+        SqliteConnection connection,
+        Guid scanId,
+        string relativePath,
+        string collation)
+    {
         using var command = connection.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $"""
             SELECT relative_path, name, extension, size_bytes,
                    created_time_utc, last_write_time_utc,
                    last_access_time_utc, attributes
             FROM scan_files
             WHERE scan_id = $scanId
-              AND relative_path = $relativePath COLLATE NOCASE
+              AND relative_path = $relativePath COLLATE {collation}
+              AND EXISTS (
+                  SELECT 1 FROM scan_sessions
+                  WHERE id = $scanId AND is_completed = 1)
+            ORDER BY relative_path COLLATE BINARY
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
@@ -349,27 +369,6 @@ public sealed class SqliteScanSessionRepository :
             reader.GetInt64(4),
             reader.GetInt64(5),
             reader.GetInt64(6));
-
-    private static ScanSessionSummary? GetSummary(
-        SqliteConnection connection,
-        Guid scanId)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT sessions.id,
-                   sessions.root_path,
-                   sessions.started_at_utc,
-                   sessions.completed_at_utc,
-                   (SELECT COUNT(*) FROM scan_files WHERE scan_id = sessions.id),
-                   (SELECT COALESCE(SUM(size_bytes), 0) FROM scan_files WHERE scan_id = sessions.id),
-                   (SELECT COUNT(*) FROM scan_errors WHERE scan_id = sessions.id)
-            FROM scan_sessions AS sessions
-            WHERE sessions.id = $id AND sessions.is_completed = 1;
-            """;
-        command.Parameters.AddWithValue("$id", scanId.ToString("D"));
-        using var reader = command.ExecuteReader();
-        return reader.Read() ? ReadSummary(reader) : null;
-    }
 
     private static long GetCompletedFileCount(
         SqliteConnection connection,
