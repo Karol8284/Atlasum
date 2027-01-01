@@ -274,6 +274,37 @@ public sealed class ResticBackupCoordinatorTests
         }
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(",\"state\":999")]
+    [InlineData(",\"state\":0")]
+    [InlineData(",\"state\":\"999\"")]
+    [InlineData(",\"state\":\"0\"")]
+    [InlineData(",\"state\":\"Unknown\"")]
+    public void Status_history_rejects_missing_or_invalid_state(string stateProperty)
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var historyPath = Path.Combine(directory, "status-history.jsonl");
+        try
+        {
+            File.WriteAllText(
+                historyPath,
+                "{\"recordedAtUtc\":\"2027-01-01T00:00:00Z\",\"status\":{\"jobId\":\"" +
+                Guid.NewGuid() + "\"" + stateProperty + "}}");
+
+            Assert.Throws<InvalidDataException>(
+                () => new ResticBackupStatusHistory(historyPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static BackupJobDefinition CreateJob(BackupTriggerPolicy policy) =>
         new(
             Guid.NewGuid(),
