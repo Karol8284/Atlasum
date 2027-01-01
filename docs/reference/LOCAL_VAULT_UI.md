@@ -40,6 +40,9 @@ z domyślnego katalogu są migrowane do rejestru tylko raz przy pierwszym urucho
 po przejściu na nową wersję; później aplikacja nie wykrywa nowych plików w tle.
 „Usuń z listy” odłącza wpis rejestru i zamyka jego aktywne sesje, ale nie usuwa
 ani nie przenosi pliku z dysku.
+Katalog może mieć tylko jednego aktywnego właściciela hosta naraz. Drugi proces,
+który wskaże ten sam katalog Vault, otrzyma błąd niedostępności zamiast nadpisywać
+rejestr; blokada jest zwalniana po zamknięciu hosta.
 
 Migracja pomija pojedyncze pliki z uszkodzonym lub nieobsługiwanym nagłówkiem
 albo niedostępne do odczytu; każde pominięcie sygnalizuje komunikatem na stderr.
@@ -88,9 +91,14 @@ osobnej decyzji i zmiany formatu/streaming encryption, nie prostego podniesienia
 wartości.
 
 Windows i Android używają natywnego `FilePicker` w hostowym komponencie MAUI.
-Współdzielone `Application` i `Presentation` nie otrzymują hasła, klucza,
-fizycznej ścieżki Vault ani mutującego portu. Provider Android, który nie zwraca
-seekowalnego strumienia i wiarygodnej długości, jest odrzucany fail-closed.
+Rejestracja istniejącego pliku wymaga trwałej, lokalnej ścieżki; MAUI na Androidzie
+może zwrócić ścieżkę kopii tymczasowej w cache dla wybranego URI, dlatego host
+odrzuca takie wskazania zamiast rejestrować nietrwałą kopię. W takim przypadku
+wybierz plik z lokalizacji udostępniającej trwałą ścieżkę albo umieść go w katalogu
+lokalnych sejfów. Współdzielone `Application` i `Presentation` nie otrzymują
+hasła, klucza, fizycznej ścieżki Vault ani mutującego portu. Provider Android,
+który nie zwraca seekowalnego strumienia i wiarygodnej długości, jest odrzucany
+fail-closed.
 
 Anulowanie żądania pozostawia poprzednią generację Vault aktywną. Ostatni
 checkpoint cancellation występuje po zapisaniu tymczasowego pliku i przed

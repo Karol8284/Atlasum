@@ -18,6 +18,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     private readonly string _vaultDirectory;
     private readonly string _backupDirectory;
     private readonly string _registryPath;
+    private readonly FileStream _catalogLock;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _sessionLifetime;
     private readonly ConcurrentDictionary<string, BrowserSessionGroup> _sessions = new();
@@ -47,12 +48,42 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         _sessionLifetime = sessionLifetime ?? DefaultSessionLifetime;
         CreatePrivateDirectory(_vaultDirectory);
         CreatePrivateDirectory(_backupDirectory);
-        LoadRegistryUnsafe();
-        _cleanupTimer = new Timer(
-            _ => CleanupExpiredSessions(),
-            null,
-            TimeSpan.FromMinutes(1),
-            TimeSpan.FromMinutes(1));
+        try
+        {
+            _catalogLock = new FileStream(
+                Path.Combine(_vaultDirectory, ".vault-registry.lock"),
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.None);
+        }
+        catch (IOException exception)
+        {
+            throw new VaultUnavailableException(
+                "The local Vault catalog is already owned by another host or cannot be locked.",
+                exception);
+        }
+
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(
+                    _catalogLock.Name,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            LoadRegistryUnsafe();
+            _cleanupTimer = new Timer(
+                _ => CleanupExpiredSessions(),
+                null,
+                TimeSpan.FromMinutes(1),
+                TimeSpan.FromMinutes(1));
+        }
+        catch
+        {
+            _catalogLock.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -65,7 +96,6 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         lock (_sync)
         {
-            ValidateRegisteredSessionsUnsafe();
             return _registrations.Values
                 .OrderBy(registration => registration.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(registration =>
@@ -347,6 +377,12 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 throw new InvalidOperationException($"Vault '{name}' is not currently unlocked in this session.");
             }
 
+            if (!ValidateRegisteredSessionUnsafe(group, vaultKey, session))
+            {
+                throw new InvalidOperationException(
+                    $"Vault '{name}' changed on disk and its stale session was locked.");
+            }
+
             session.LastUsedAtUtc = _timeProvider.GetUtcNow();
             group.ActiveVaultName = session.Name;
             return ToOpenResult(session);
@@ -361,14 +397,36 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
-            var session = GetActiveSessionUnsafe(sessionId);
-            if (session is null)
+            while (true)
             {
-                return null;
-            }
+                var session = GetActiveSessionUnsafe(sessionId);
+                if (session is null)
+                {
+                    return null;
+                }
 
-            session.LastUsedAtUtc = _timeProvider.GetUtcNow();
-            return ToOpenResult(session);
+                var group = _sessions[sessionId];
+                var vaultName = group.ActiveVaultName!;
+                session.LastUsedAtUtc = _timeProvider.GetUtcNow();
+                try
+                {
+                    return ToOpenResult(session);
+                }
+                catch (Exception exception) when (
+                    exception is VaultException
+                    or IOException
+                    or UnauthorizedAccessException
+                    or ArgumentException
+                    or InvalidOperationException)
+                {
+                    LockSingleVaultUnsafe(group, vaultName);
+                    if (group.Vaults.Count == 0)
+                    {
+                        _sessions.TryRemove(sessionId, out _);
+                        return null;
+                    }
+                }
+            }
         }
     }
 
@@ -376,24 +434,60 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     /// Lists all currently unlocked Vaults for this browser session.
     /// </summary>
     public IReadOnlyList<LocalVaultOpenResult> GetOpenSessions(string sessionId)
+        => GetOpenSessionSnapshot(sessionId).Sessions;
+
+    /// <summary>
+    /// Reads the browser session's open Vaults and active view from one validation pass.
+    /// </summary>
+    public (IReadOnlyList<LocalVaultOpenResult> Sessions, LocalVaultOpenResult? Active)
+        GetOpenSessionSnapshot(string sessionId)
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
             if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
             {
-                return [];
+                return ([], null);
             }
 
             var now = _timeProvider.GetUtcNow();
-            return group.Vaults.Values
-                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(item =>
+            var openSessions = new List<LocalVaultOpenResult>(group.Vaults.Count);
+            foreach (var (vaultName, session) in group.Vaults.ToArray())
+            {
+                session.LastUsedAtUtc = now;
+                try
                 {
-                    item.LastUsedAtUtc = now;
-                    return ToOpenResult(item);
-                })
+                    var snapshot = session.Provider.TryGetPreviewSnapshot();
+                    if (snapshot is not null)
+                    {
+                        openSessions.Add(ToOpenResult(session, snapshot.Value));
+                    }
+                }
+                catch (Exception exception) when (
+                    exception is VaultException
+                    or IOException
+                    or UnauthorizedAccessException
+                    or ArgumentException
+                    or InvalidOperationException)
+                {
+                    LockSingleVaultUnsafe(group, vaultName);
+                }
+            }
+
+            if (group.Vaults.Count == 0)
+            {
+                _sessions.TryRemove(sessionId, out _);
+                return ([], null);
+            }
+
+            var sessions = openSessions
+                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
+            var active = group.ActiveVaultName is null
+                ? null
+                : sessions.SingleOrDefault(item =>
+                    string.Equals(item.Name, group.ActiveVaultName, StringComparison.OrdinalIgnoreCase));
+            return (sessions, active);
         }
     }
 
@@ -446,7 +540,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         lock (_sync)
         {
-            CleanupExpiredSessionsUnsafe(validateRegisteredSessions: false);
+            CleanupExpiredSessionsUnsafe();
             if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
             {
                 throw new InvalidOperationException("Open a Vault before reading media.");
@@ -493,7 +587,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         lock (_sync)
         {
-            CleanupExpiredSessionsUnsafe(validateRegisteredSessions: false);
+            CleanupExpiredSessionsUnsafe();
             var session = GetActiveSessionUnsafe(sessionId)
                 ?? throw new InvalidOperationException("Open a Vault before reading media.");
             var preview = session.Provider.TryOpenMediaPreview(mediaObjectId, rangeHeader);
@@ -787,10 +881,17 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     /// </summary>
     public void Dispose()
     {
-        _cleanupTimer.Dispose();
-        lock (_sync)
+        try
         {
-            LockAllUnsafe();
+            _cleanupTimer.Dispose();
+            lock (_sync)
+            {
+                LockAllUnsafe();
+            }
+        }
+        finally
+        {
+            _catalogLock.Dispose();
         }
     }
 
@@ -976,7 +1077,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 .ToArray()
         };
         var json = JsonSerializer.Serialize(document, RegistryJsonOptions);
-        var temporaryPath = _registryPath + ".tmp";
+        var temporaryPath = _registryPath + $".{Guid.NewGuid():N}.tmp";
 
         try
         {
@@ -999,13 +1100,23 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         }
     }
 
-    private static LocalVaultOpenResult ToOpenResult(OpenSession session) =>
-        new(
+    private static LocalVaultOpenResult ToOpenResult(OpenSession session)
+    {
+        var snapshot = session.Provider.GetPreviewSnapshot();
+        return ToOpenResult(session, snapshot);
+    }
+
+    private static LocalVaultOpenResult ToOpenResult(
+        OpenSession session,
+        (IReadOnlyList<VaultPreviewItem> Entries, MediaManifest Media) snapshot)
+    {
+        return new LocalVaultOpenResult(
             session.Name,
             session.OpenedAtUtc,
             session.LastUsedAtUtc,
-            session.Provider.List(),
-            session.Provider.ListMedia());
+            snapshot.Entries,
+            snapshot.Media.Objects);
+    }
 
     private string ResolveVaultPath(string name)
     {
@@ -1083,6 +1194,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         lock (_sync)
         {
+            ValidateRegisteredSessionsUnsafe();
             CleanupExpiredSessionsUnsafe();
         }
     }
@@ -1093,33 +1205,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         {
             foreach (var (vaultName, session) in group.Vaults.ToArray())
             {
-                var stale = false;
-                if (!_registrations.TryGetValue(vaultName, out var registration) ||
-                    !ArePathsEqual(session.Path, registration.Path))
-                {
-                    stale = true;
-                }
-                else
-                {
-                    try
-                    {
-                        stale = !session.Provider.ValidateActiveFile();
-                    }
-                    catch (Exception exception) when (
-                        exception is VaultException
-                        or IOException
-                        or UnauthorizedAccessException
-                        or ArgumentException
-                        or InvalidOperationException)
-                    {
-                        stale = true;
-                    }
-                }
-
-                if (stale)
-                {
-                    LockSingleVaultUnsafe(group, vaultName);
-                }
+                ValidateRegisteredSessionUnsafe(group, vaultName, session);
             }
 
             if (group.Vaults.Count == 0)
@@ -1129,12 +1215,40 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         }
     }
 
-    private void CleanupExpiredSessionsUnsafe(bool validateRegisteredSessions = true)
+    private bool ValidateRegisteredSessionUnsafe(
+        BrowserSessionGroup group,
+        string vaultName,
+        OpenSession session)
     {
-        if (validateRegisteredSessions)
+        var stale = !_registrations.TryGetValue(vaultName, out var registration) ||
+                    !ArePathsEqual(session.Path, registration.Path);
+        if (!stale)
         {
-            ValidateRegisteredSessionsUnsafe();
+            try
+            {
+                stale = !session.Provider.ValidateActiveFile();
+            }
+            catch (Exception exception) when (
+                exception is VaultException
+                or IOException
+                or UnauthorizedAccessException
+                or ArgumentException
+                or InvalidOperationException)
+            {
+                stale = true;
+            }
         }
+
+        if (stale)
+        {
+            LockSingleVaultUnsafe(group, vaultName);
+        }
+
+        return !stale;
+    }
+
+    private void CleanupExpiredSessionsUnsafe()
+    {
         var cutoff = _timeProvider.GetUtcNow() - _sessionLifetime;
         foreach (var (sessionId, group) in _sessions.ToArray())
         {

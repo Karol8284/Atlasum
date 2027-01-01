@@ -62,7 +62,7 @@
                 Powtórz hasło
                 <input @bind="_confirmPassword" type="password" autocomplete="new-password" />
             </label>
-            <button class="refresh-button" type="button" @onclick="CreateVault">Utwórz lokalny sejf</button>
+            <button class="refresh-button" type="button" @onclick="CreateVault" disabled="@_isImporting">Utwórz lokalny sejf</button>
         </div>
     </section>
 
@@ -78,11 +78,11 @@
                 Nazwa w katalogu
                 <input @bind="_externalVaultName" maxlength="80" autocomplete="off" />
             </label>
-            <button class="refresh-button" type="button" @onclick="PickExistingVaultAsync">Wybierz plik .vault</button>
+            <button class="refresh-button" type="button" @onclick="PickExistingVaultAsync" disabled="@_isImporting">Wybierz plik .vault</button>
             @if (!string.IsNullOrWhiteSpace(_selectedExternalVaultPath))
             {
                 <p><strong>Wybrany plik:</strong> <code>@_selectedExternalVaultPath</code></p>
-                <button class="report-button" type="button" @onclick="RegisterExistingVault">Dodaj istniejący sejf</button>
+                <button class="report-button" type="button" @onclick="RegisterExistingVault" disabled="@_isImporting">Dodaj istniejący sejf</button>
             }
         </div>
     </section>
@@ -140,7 +140,7 @@
                                        type="password"
                                        autocomplete="current-password" />
                             </label>
-                            <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)">Otwórz</button>
+                            <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)" disabled="@_isImporting">Otwórz</button>
                         }
                         <button class="report-button"
                                 type="button"
@@ -234,7 +234,7 @@
                         Folder źródłowy (read-only)
                         <div class="action-row">
                             <input @bind="_sourceFolderPath" placeholder="np. C:\MojeProjekty\Dokumenty" />
-                            <button class="report-button" type="button" @onclick="PickSourceFolderAsync">Wybierz folder…</button>
+                            <button class="report-button" type="button" @onclick="PickSourceFolderAsync" disabled="@_isImporting">Wybierz folder…</button>
                         </div>
                     </label>
                     <label>
@@ -257,7 +257,7 @@
                         <input @bind="_autoBackupEnabled" type="checkbox" />
                         Automatyczny backup w tle (gdy Sejf jest odblokowany)
                     </label>
-                    <button class="refresh-button" type="button" @onclick="SaveMapping">Zapisz mapowanie</button>
+                    <button class="refresh-button" type="button" @onclick="SaveMapping" disabled="@_isImporting">Zapisz mapowanie</button>
                 </div>
 
                 @if (_projectManifest.Mappings.Count > 0)
@@ -309,13 +309,13 @@
                                     <div class="scan-message status--warning">
                                         <strong>Porządkowanie historii jest wstrzymane z powodu dużej liczby zmian.</strong>
                                     </div>
-                                    <button class="report-button" type="button" @onclick="() => ResumeRetention(mapping.MappingId)">
+                                    <button class="report-button" type="button" @onclick="() => ResumeRetention(mapping.MappingId)" disabled="@_isImporting">
                                         To moje zmiany, wznów porządkowanie historii
                                     </button>
                                 }
                                 <div class="action-row">
-                                    <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)">Wykonaj backup teraz</button>
-                                    <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)">Usuń mapowanie</button>
+                                    <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)" disabled="@_isImporting">Wykonaj backup teraz</button>
+                                    <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)" disabled="@_isImporting">Usuń mapowanie</button>
                                 </div>
                             </article>
                         }
@@ -331,7 +331,7 @@
                             Katalog docelowy
                             <div class="action-row">
                                 <input @bind="_restoreDestinationDirectory" placeholder="np. C:\Atlasum\Restore" />
-                                <button class="report-button" type="button" @onclick="PickRestoreFolderAsync">Wybierz folder…</button>
+                                <button class="report-button" type="button" @onclick="PickRestoreFolderAsync" disabled="@_isImporting">Wybierz folder…</button>
                             </div>
                         </label>
                     </div>
@@ -351,7 +351,7 @@
                                     <td>@snapshot.Files.Count</td>
                                     <td>@snapshot.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
                                     <td>
-                                        <button class="report-button" type="button" @onclick="() => RestoreSnapshot(snapshot.TargetVaultPrefix, snapshot.Generation)">Przywróć</button>
+                                        <button class="report-button" type="button" @onclick="() => RestoreSnapshot(snapshot.TargetVaultPrefix, snapshot.Generation)" disabled="@_isImporting">Przywróć</button>
                                     </td>
                                 </tr>
                             }
@@ -373,7 +373,7 @@
                         </label>
                         @if (!string.IsNullOrWhiteSpace(_projectSearch) || !string.IsNullOrWhiteSpace(_currentFolderPrefix))
                         {
-                            <button class="report-button" type="button" @onclick="ResetFileExplorer">Wyczyść filtr</button>
+                            <button class="report-button" type="button" @onclick="ResetFileExplorer" disabled="@_isImporting">Wyczyść filtr</button>
                         }
                     </div>
 
@@ -382,14 +382,16 @@
                         <div class="vault-media-filters" role="navigation" aria-label="Ścieżka folderów w sejfie">
                             <button class="vault-filter-pill @(string.IsNullOrEmpty(_currentFolderPrefix) ? "vault-filter-pill--active" : string.Empty)"
                                     type="button"
-                                    @onclick="() => NavigateFolder(string.Empty)">
+                                    @onclick="() => NavigateFolder(string.Empty)"
+                                    disabled="@_isImporting">
                                 Sejf (root)
                             </button>
                             @foreach (var crumb in breadcrumbs)
                             {
                                 <button class="vault-filter-pill @(string.Equals(_currentFolderPrefix, crumb.Prefix, StringComparison.OrdinalIgnoreCase) ? "vault-filter-pill--active" : string.Empty)"
                                         type="button"
-                                        @onclick="() => NavigateFolder(crumb.Prefix)">
+                                        @onclick="() => NavigateFolder(crumb.Prefix)"
+                                        disabled="@_isImporting">
                                     / @crumb.Name
                                 </button>
                             }
@@ -400,7 +402,7 @@
                             <div class="vault-media-filters" aria-label="Podfoldery">
                                 @foreach (var folder in childFolders)
                                 {
-                                    <button class="report-button" type="button" @onclick="() => NavigateFolder(folder.Prefix)">
+                                    <button class="report-button" type="button" @onclick="() => NavigateFolder(folder.Prefix)" disabled="@_isImporting">
                                         📁 @folder.Name (@folder.FileCount)
                                     </button>
                                 }
@@ -428,9 +430,9 @@
                                         <td><code>@file.ContentHash[..12]…</code></td>
                                         <td>
                                             <div class="action-row">
-                                                <button class="report-button" type="button" @onclick="() => PreviewProjectFile(file.Id)">Podgląd</button>
-                                                <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(file.Id)">Eksportuj</button>
-                                                <button class="report-button" type="button" @onclick="() => DeleteSingleProjectFile(file.Id)">Usuń</button>
+                                                <button class="report-button" type="button" @onclick="() => PreviewProjectFile(file.Id)" disabled="@_isImporting">Podgląd</button>
+                                                <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(file.Id)" disabled="@_isImporting">Eksportuj</button>
+                                                <button class="report-button" type="button" @onclick="() => DeleteSingleProjectFile(file.Id)" disabled="@_isImporting">Usuń</button>
                                             </div>
                                         </td>
                                     </tr>
@@ -448,7 +450,7 @@
                                     <h3><code>@_previewedProjectFile.LogicalPath</code></h3>
                                 </div>
                                 <div class="vault-preview-actions">
-                                    <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(_previewedProjectFile.Id)">Eksportuj poza sejf</button>
+                                    <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(_previewedProjectFile.Id)" disabled="@_isImporting">Eksportuj poza sejf</button>
                                     <button class="report-button" type="button" @onclick="CloseProjectFilePreview">Zamknij</button>
                                 </div>
                             </div>
@@ -575,6 +577,7 @@
 
     private async Task PickExistingVaultAsync()
     {
+        _selectedExternalVaultPath = null;
         try
         {
             var result = await FilePicker.Default.PickAsync(new PickOptions
@@ -584,6 +587,12 @@
             });
             if (result is null)
             {
+                return;
+            }
+
+            if (!IsDurableVaultPath(result.FullPath))
+            {
+                SetError("Wybrany plik nie udostępnia trwałej ścieżki lokalnej poza pamięcią podręczną aplikacji.");
                 return;
             }
 
@@ -623,6 +632,29 @@
             _selectedExternalVaultPath = null;
             Reload();
         }
+    }
+
+    private static bool IsDurableVaultPath(string? path)
+    {
+        if (!Path.IsPathFullyQualified(path))
+        {
+            return false;
+        }
+
+        var fullPath = Path.GetFullPath(path!);
+        var cachePath = Path.GetFullPath(FileSystem.CacheDirectory);
+#if ANDROID
+        fullPath = new Java.IO.File(fullPath).CanonicalPath!;
+        cachePath = new Java.IO.File(cachePath).CanonicalPath!;
+#endif
+        var relativePath = Path.GetRelativePath(cachePath, fullPath);
+        return Path.IsPathRooted(relativePath) ||
+               relativePath == ".." ||
+               relativePath.StartsWith(
+                   ".." + Path.DirectorySeparatorChar,
+                   OperatingSystem.IsWindows()
+                       ? StringComparison.OrdinalIgnoreCase
+                       : StringComparison.Ordinal);
     }
 
     private async Task HideVaultAsync(string name)
@@ -1214,8 +1246,9 @@
     private void Reload()
     {
         _vaults = VaultCatalog.List();
-        _openSessions = VaultCatalog.GetOpenSessions(BrowserSessionId);
-        _openSession = VaultCatalog.GetOpenSession(BrowserSessionId);
+        var snapshot = VaultCatalog.GetOpenSessionSnapshot(BrowserSessionId);
+        _openSessions = snapshot.Sessions;
+        _openSession = snapshot.Active;
         if (_openSession is null)
         {
             _projectManifest = new ProjectBackupManifest();

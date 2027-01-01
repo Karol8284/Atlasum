@@ -75,6 +75,50 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
     }
 
+    internal (IReadOnlyList<VaultPreviewItem> Entries, MediaManifest Media) GetPreviewSnapshot()
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            var snapshot = _session.GetPreviewSnapshot();
+            return (
+                snapshot.Entries
+                    .Select(entry => new VaultPreviewItem(entry.Name, entry.Length))
+                    .ToArray(),
+                snapshot.Media);
+        }
+        finally
+        {
+            ReleaseOperation();
+        }
+    }
+
+    internal (IReadOnlyList<VaultPreviewItem> Entries, MediaManifest Media)? TryGetPreviewSnapshot()
+    {
+        Interlocked.Exchange(ref _validationPending, 1);
+        if (!_operation.Wait(0))
+        {
+            return null;
+        }
+
+        try
+        {
+            Interlocked.Exchange(ref _validationPending, 0);
+            EnsureOpenUnsafe();
+            var snapshot = _session.GetPreviewSnapshot();
+            return (
+                snapshot.Entries
+                    .Select(entry => new VaultPreviewItem(entry.Name, entry.Length))
+                    .ToArray(),
+                snapshot.Media);
+        }
+        finally
+        {
+            ReleaseOperation();
+        }
+    }
+
     /// <inheritdoc />
     public Stream OpenRead(string entryName)
     {

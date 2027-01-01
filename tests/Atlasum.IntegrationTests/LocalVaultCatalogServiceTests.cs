@@ -271,6 +271,21 @@ public sealed class LocalVaultCatalogServiceTests
     }
 
     [Fact]
+    public void Catalog_directory_has_one_exclusive_host_owner()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using (var owner = new LocalVaultCatalogService(workspace.Path))
+        {
+            Assert.Throws<VaultUnavailableException>(
+                () => new LocalVaultCatalogService(workspace.Path));
+            using (owner.Create("Documents", Password.AsMemory())) { }
+        }
+
+        using var restarted = new LocalVaultCatalogService(workspace.Path);
+        Assert.Equal("Documents", Assert.Single(restarted.List()).Name);
+    }
+
+    [Fact]
     public void Migration_skips_bad_and_unsupported_files_once_and_keeps_valid_vaults()
     {
         using var workspace = new VaultTestWorkspace();
@@ -545,6 +560,30 @@ public sealed class LocalVaultCatalogServiceTests
     }
 
     [Fact]
+    public async Task Reading_active_session_after_replacement_returns_valid_open_fallback()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using var catalog = new LocalVaultCatalogService(workspace.Path);
+        using (catalog.Create("Documents", Password.AsMemory())) { }
+        using (catalog.Create("Other", Password.AsMemory())) { }
+        var path = Path.Combine(workspace.Path, "Documents.vault");
+        var original = File.ReadAllBytes(path);
+        catalog.Open(SessionId, "Documents", Password.AsMemory());
+        byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        var media = await catalog.ImportMediaAsync(
+            SessionId, new MemoryStream(content, writable: false), content.Length);
+        using var stream = catalog.OpenMediaRead(SessionId, media.Id, 0, content.Length);
+        catalog.Open(SessionId, "Other", Password.AsMemory());
+        catalog.SelectActiveVault(SessionId, "Documents");
+
+        File.WriteAllBytes(path, original);
+
+        Assert.Equal("Other", catalog.GetOpenSession(SessionId)?.Name);
+        Assert.Throws<ObjectDisposedException>(() => stream.ReadByte());
+        Assert.Single(catalog.GetOpenSessions(SessionId));
+    }
+
+    [Fact]
     public async Task Media_range_routes_to_inactive_vault_and_rejects_substitution()
     {
         using var workspace = new VaultTestWorkspace();
@@ -587,7 +626,7 @@ public sealed class LocalVaultCatalogServiceTests
             var bytes = File.ReadAllBytes(path);
             bytes[^1] ^= 0x20;
             File.WriteAllBytes(path, bytes);
-            Assert.Single(catalog.List());
+            Assert.Single(catalog.GetOpenSessionSnapshot(SessionId).Sessions);
         });
 
         await Assert.ThrowsAsync<VaultCorruptedException>(
@@ -624,8 +663,8 @@ public sealed class LocalVaultCatalogServiceTests
         using var workspace = new VaultTestWorkspace();
         byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
 
-        using (var catalog = new LocalVaultCatalogService(workspace.Path))
         {
+            using var catalog = new LocalVaultCatalogService(workspace.Path);
             using var creation = catalog.Create("Documents", Password.AsMemory());
             catalog.Open(SessionId, "Documents", Password.AsMemory());
             var imported = await catalog.ImportMediaAsync(

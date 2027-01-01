@@ -72,11 +72,24 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     {
         EnsureOpen();
         EnsureActiveFileUnchanged();
-        return _document.Entries
+        return GetEntriesUnsafe();
+    }
+
+    /// <summary>
+    /// Returns preview metadata with one active-file validation.
+    /// </summary>
+    public (IReadOnlyList<(string Name, long Length)> Entries, MediaManifest Media) GetPreviewSnapshot()
+    {
+        EnsureOpen();
+        EnsureActiveFileUnchanged();
+        return (GetEntriesUnsafe(), new MediaManifest(_document.MediaObjects));
+    }
+
+    private IReadOnlyList<(string Name, long Length)> GetEntriesUnsafe() =>
+        _document.Entries
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => (entry.Key, (long)entry.Value.Length))
             .ToArray();
-    }
 
     /// <summary>
     /// Reads one verified range without copying the complete media entry.
