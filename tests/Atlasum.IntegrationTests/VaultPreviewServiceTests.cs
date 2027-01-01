@@ -145,15 +145,26 @@ public sealed class VaultPreviewServiceTests
     }
 
     [Fact]
-    public void Application_contract_does_not_accept_password_key_or_physical_path()
+    public void Application_vault_contract_does_not_accept_secrets_or_physical_paths()
     {
-        var forbiddenTerms = new[] { "password", "key", "secret", "path" };
-        var members = typeof(IVaultPreviewProvider).GetMembers(
-            BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-        var signatures = members
-            .Select(member => member.ToString() ?? string.Empty)
-            .Concat(members.OfType<MethodInfo>().SelectMany(method =>
-                method.GetParameters().Select(parameter => parameter.Name ?? string.Empty)));
+        var forbiddenTerms = new[] { "password", "key", "secret", "recoverytoken", "vaultpath", "physicalpath", "path" };
+        var vaultContractTypes = typeof(IVaultPreviewProvider).Assembly
+            .GetTypes()
+            .Where(type => type.IsPublic &&
+                           type.Namespace?.StartsWith(
+                               "Atlasum.Application.Vault",
+                               StringComparison.Ordinal) == true)
+            .ToArray();
+
+        var signatures = vaultContractTypes
+            .Select(type => type.ToString())
+            .Concat(vaultContractTypes.SelectMany(type =>
+                type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+                    .Select(member => member.ToString() ?? string.Empty)))
+            .Concat(vaultContractTypes.SelectMany(type =>
+                type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+                    .SelectMany(method => method.GetParameters())
+                    .Select(parameter => parameter.Name ?? string.Empty)));
 
         Assert.All(
             signatures,

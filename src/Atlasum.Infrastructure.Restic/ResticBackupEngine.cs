@@ -180,6 +180,27 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
             processResult.StandardOutput,
             processResult.StandardError,
             processResult.ExitCode);
+        if (result.State == BackupOperationState.Complete &&
+            !string.IsNullOrWhiteSpace(result.SnapshotId))
+        {
+            var safeguardProblem = await CheckMassChangeSafeguardAsync(
+                request,
+                result.SnapshotId,
+                processResult.StandardOutput,
+                cancellationToken);
+            if (safeguardProblem is not null)
+            {
+                result = result with
+                {
+                    Problems =
+                    [
+                        .. result.Problems,
+                        safeguardProblem
+                    ]
+                };
+            }
+        }
+
         PublishProgress(ResticJsonParser.ParseBackupSummary(
             operationId,
             request.RepositoryId,
@@ -378,6 +399,98 @@ public sealed class ResticBackupEngine : IBackupEngine, IBackupProgressSource
                 FailureReason: ResticJsonParser.GetFailureReason(
                     processResult.ExitCode,
                     problems));
+    }
+
+    private async Task<string?> CheckMassChangeSafeguardAsync(
+        BackupRequest request,
+        string snapshotId,
+        IReadOnlyList<string> backupOutput,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<BackupSnapshot> snapshots;
+        try
+        {
+            snapshots = await ListSnapshotsAsync(
+                request.RepositoryId,
+                cancellationToken);
+        }
+        catch (Exception exception) when (
+            exception is ResticCommandException
+            or InvalidDataException
+            or IOException)
+        {
+            return "Mass-change check unavailable; retention held.";
+        }
+
+        var sourceFullPath = Path.GetFullPath(request.SourcePath);
+        var previous = snapshots
+            .Where(snapshot =>
+                snapshot.Id != snapshotId &&
+                snapshot.Paths.Any(path =>
+                    string.Equals(
+                        Path.GetFullPath(path),
+                        sourceFullPath,
+                        OperatingSystem.IsWindows()
+                            ? StringComparison.OrdinalIgnoreCase
+                            : StringComparison.Ordinal)))
+            .OrderByDescending(snapshot => snapshot.CreatedAtUtc)
+            .FirstOrDefault();
+        if (previous is null)
+        {
+            return null;
+        }
+
+        var diffProcess = await RunAsync(
+            request.RepositoryId,
+            [
+                "--repo",
+                ResolveRepository(request.RepositoryId),
+                "--json",
+                "diff",
+                previous.Id,
+                snapshotId
+            ],
+            cancellationToken);
+        if (diffProcess.ExitCode == 130)
+        {
+            throw new OperationCanceledException(cancellationToken);
+        }
+
+        if (diffProcess.ExitCode != 0 ||
+            diffProcess.FailureReason is not null)
+        {
+            return "Mass-change check failed; retention held.";
+        }
+
+        try
+        {
+            var summary = ResticJsonParser.ParseBackupChangeSummary(
+                backupOutput);
+            var diff = ResticJsonParser.ParseDiffStatistics(
+                diffProcess.StandardOutput);
+            var baselineFiles = checked(
+                summary.TotalFilesProcessed + diff.RemovedFiles);
+            if (baselineFiles <= 0)
+            {
+                return null;
+            }
+
+            var changedFiles = checked(
+                diff.ChangedFiles + diff.AddedFiles + diff.RemovedFiles);
+            if (changedFiles * 100 > baselineFiles * 30)
+            {
+                var percent = (changedFiles * 100.0) / baselineFiles;
+                return $"Mass-change safeguard held retention: {percent:F1}% of files changed, added or removed.";
+            }
+
+            return null;
+        }
+        catch (Exception exception) when (
+            exception is InvalidDataException
+            or OverflowException)
+        {
+            return "Mass-change check failed; retention held.";
+        }
     }
 
     private static void AddRetentionArgument(
