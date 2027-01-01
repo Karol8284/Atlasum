@@ -277,6 +277,7 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
                 new SqliteDatabaseMaintenanceService(databasePath)
                     .Verify(backupPath)
                     .IsValid);
+            Assert.Empty(Directory.EnumerateFiles(databaseDirectory, "*.tmp"));
 
             using (var connection = new SqliteConnection(
                        $"Data Source={databasePath};Mode=ReadOnly;Pooling=False"))
@@ -301,6 +302,72 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
             Assert.Equal(
                 "Preserved across schema migration",
                 restoredAfterRollback.Note);
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("DELETE")]
+    [InlineData("WAL")]
+    public async Task Schema1Migration_WaitsForExistingWriterBeforeCreatingBackup(string journalMode)
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var itemPath = Path.Combine(databaseDirectory, "photo.jpg");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var catalog = new SqliteCatalogRepository(databasePath);
+            catalog.Save(new CatalogEntry(itemPath, "Photos", "Before", [], [], DateTime.UtcNow));
+            using (var setup = new SqliteConnection($"Data Source={databasePath};Pooling=False"))
+            {
+                setup.Open();
+                using var command = setup.CreateCommand();
+                command.CommandText = $"""
+                    PRAGMA journal_mode = {journalMode};
+                    DROP TABLE schema_migrations;
+                    PRAGMA user_version = 1;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            using var writer = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+            writer.Open();
+            using var transaction = writer.BeginTransaction();
+            using (var command = writer.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "UPDATE catalog_entries SET note = 'Committed before migration' WHERE item_path = $path;";
+                command.Parameters.AddWithValue("$path", itemPath);
+                command.ExecuteNonQuery();
+            }
+
+            File.Delete(databasePath + ".schema-migration.lock");
+            var migration = Task.Run(() => new SqliteScanSessionRepository(databasePath));
+            var migrationStarted = SpinWait.SpinUntil(
+                () => File.Exists(databasePath + ".schema-migration.lock"),
+                TimeSpan.FromSeconds(5));
+            await Task.Delay(750);
+            var backupBeforeCommit = Directory.EnumerateFiles(
+                databaseDirectory, "atlasum.db.before-schema-1-*.db").Any();
+            transaction.Commit();
+            await migration;
+
+            Assert.True(migrationStarted);
+            Assert.False(backupBeforeCommit);
+            var backupPath = Assert.Single(Directory.EnumerateFiles(
+                databaseDirectory, "atlasum.db.before-schema-1-*.db"));
+            using var backup = new SqliteConnection($"Data Source={backupPath};Mode=ReadOnly;Pooling=False");
+            backup.Open();
+            using var query = backup.CreateCommand();
+            query.CommandText = "SELECT note FROM catalog_entries WHERE item_path = $path;";
+            query.Parameters.AddWithValue("$path", itemPath);
+            Assert.Equal("Committed before migration", query.ExecuteScalar());
+            Assert.Empty(Directory.EnumerateFiles(databaseDirectory, "*.tmp"));
         }
         finally
         {

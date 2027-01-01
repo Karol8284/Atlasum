@@ -212,9 +212,16 @@ internal static class SqliteSchemaMetadata
     private static void MigrateVersion1ToVersion2(string databasePath)
     {
         using var migrationLock = AcquireMigrationLock(databasePath);
-        using var verificationConnection = OpenReadOnly(databasePath);
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
         var currentVersion = ReadPragmaInteger(
-            verificationConnection,
+            connection,
             "user_version");
         if (currentVersion == SchemaVersion)
         {
@@ -228,7 +235,7 @@ internal static class SqliteSchemaMetadata
 
         var verificationErrors =
             SqliteDatabaseMaintenanceService.VerifySchema(
-                verificationConnection,
+                connection,
                 requireIdentity: true,
                 requireComplete: true,
                 checkContent: true,
@@ -239,19 +246,10 @@ internal static class SqliteSchemaMetadata
                 $"The schema 1 Atlasum database is incompatible: {string.Join("; ", verificationErrors)}");
         }
 
-        verificationConnection.Close();
         var backupPath = SqliteDatabaseMaintenanceService.CreateMigrationBackup(
             databasePath,
             PreviousSchemaVersion);
 
-        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath,
-            Mode = SqliteOpenMode.ReadWrite,
-            Pooling = false
-        }.ToString());
-        connection.Open();
-        using var transaction = connection.BeginTransaction();
         try
         {
             EnsureSchemaMigrationsTable(connection, transaction);

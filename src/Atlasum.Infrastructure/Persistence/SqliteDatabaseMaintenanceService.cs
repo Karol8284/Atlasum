@@ -241,23 +241,32 @@ public sealed class SqliteDatabaseMaintenanceService
         var outputPath =
             $"{fullPath}.before-schema-{sourceSchemaVersion}-{timestamp}.db";
         EnsureSourceExists(fullPath);
-        CopyDatabase(fullPath, outputPath);
-
-        using var connection = OpenConnection(outputPath, SqliteOpenMode.ReadOnly);
-        var errors = VerifySchema(
-            connection,
-            requireIdentity: true,
-            requireComplete: true,
-            checkContent: true,
-            expectedSchemaVersion: sourceSchemaVersion);
-        if (errors.Count > 0)
+        var temporaryPath = CreateTemporaryPath(outputPath);
+        try
         {
-            DeleteIfExists(outputPath);
-            throw new InvalidDataException(
-                $"The pre-migration database backup is invalid: {string.Join("; ", errors)}");
-        }
+            CopyDatabase(fullPath, temporaryPath);
+            using (var connection = OpenConnection(temporaryPath, SqliteOpenMode.ReadOnly))
+            {
+                var errors = VerifySchema(
+                    connection,
+                    requireIdentity: true,
+                    requireComplete: true,
+                    checkContent: true,
+                    expectedSchemaVersion: sourceSchemaVersion);
+                if (errors.Count > 0)
+                {
+                    throw new InvalidDataException(
+                        $"The pre-migration database backup is invalid: {string.Join("; ", errors)}");
+                }
+            }
 
-        return outputPath;
+            File.Move(temporaryPath, outputPath);
+            return outputPath;
+        }
+        finally
+        {
+            DeleteIfExists(temporaryPath);
+        }
     }
 
     private static SqliteConnection OpenConnection(string databasePath, SqliteOpenMode mode)
