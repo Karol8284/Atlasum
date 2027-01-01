@@ -28,6 +28,18 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         return new LocalVaultPreviewProvider(session);
     }
 
+    /// <summary>
+    /// Opens a registered Vault only when its stable ID matches the catalog binding.
+    /// </summary>
+    public static LocalVaultPreviewProvider Open(
+        string vaultPath,
+        ReadOnlyMemory<char> password,
+        Guid expectedVaultId)
+    {
+        var session = VaultStore.Open(vaultPath, password, expectedVaultId);
+        return new LocalVaultPreviewProvider(session);
+    }
+
     /// <inheritdoc />
     public bool IsOpen
     {

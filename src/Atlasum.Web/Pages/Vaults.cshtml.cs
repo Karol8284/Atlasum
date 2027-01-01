@@ -32,6 +32,18 @@ public sealed class VaultsPageModel : PageModel
     public string? VaultName { get; set; }
 
     /// <summary>
+    /// Binds a name for an explicitly selected existing Vault file.
+    /// </summary>
+    [BindProperty]
+    public string? ExternalVaultName { get; set; }
+
+    /// <summary>
+    /// Binds a host-local existing Vault path selected by the Web host administrator.
+    /// </summary>
+    [BindProperty]
+    public string? ExternalVaultPath { get; set; }
+
+    /// <summary>
     /// Binds a password only within the current request.
     /// </summary>
     [BindProperty]
@@ -175,6 +187,65 @@ public sealed class VaultsPageModel : PageModel
         finally
         {
             ClearSecrets();
+        }
+
+        Load(sessionId);
+        return Page();
+    }
+
+    /// <summary>
+    /// Registers an explicitly selected existing local Vault file.
+    /// </summary>
+    public IActionResult OnPostRegister()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(ExternalVaultName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(ExternalVaultPath);
+            _catalog.Register(ExternalVaultName, ExternalVaultPath);
+            Message = $"Sejf '{ExternalVaultName}' został dodany do listy.";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception);
+        }
+        finally
+        {
+            ExternalVaultName = null;
+            ExternalVaultPath = null;
+        }
+
+        Load(sessionId);
+        return Page();
+    }
+
+    /// <summary>
+    /// Removes one Vault from the host registry without deleting its file.
+    /// </summary>
+    public IActionResult OnPostHide()
+    {
+        var sessionId = GetOrCreateSessionId();
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(VaultName);
+            _catalog.Hide(VaultName);
+            PreviewMediaId = null;
+            Message = $"Sejf '{VaultName}' został usunięty z listy. Plik Vault pozostał na dysku.";
+            IsError = false;
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception);
         }
 
         Load(sessionId);

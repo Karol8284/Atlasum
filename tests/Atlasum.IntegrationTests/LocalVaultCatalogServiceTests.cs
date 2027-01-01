@@ -38,6 +38,56 @@ public sealed class LocalVaultCatalogServiceTests
     }
 
     [Fact]
+    public void Hide_removes_vault_from_list_and_preserves_file()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using (var catalog = new LocalVaultCatalogService(workspace.Path))
+        {
+            using (catalog.Create("Documents", Password.AsMemory())) { }
+            Assert.Single(catalog.List());
+
+            catalog.Hide("Documents");
+
+            Assert.Empty(catalog.List());
+            Assert.True(File.Exists(
+                Path.Combine(workspace.Path, "Documents.vault")));
+        }
+
+        using var restarted = new LocalVaultCatalogService(workspace.Path);
+        Assert.Empty(restarted.List());
+        Assert.True(File.Exists(
+            Path.Combine(workspace.Path, "Documents.vault")));
+    }
+
+    [Fact]
+    public void Register_existing_vault_and_hide_preserves_external_file()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var externalPath = Path.Combine(workspace.Path, "External.vault");
+        using (VaultStore.Create(externalPath, Password.AsMemory())) { }
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("External Documents", externalPath);
+        Assert.Throws<ArgumentException>(
+            () => catalog.Register("External Alias", externalPath));
+
+        var summary = Assert.Single(catalog.List());
+        Assert.Equal("External Documents", summary.Name);
+        Assert.True(summary.Verification.IsValid);
+
+        var opened = catalog.Open(
+            SessionId,
+            "External Documents",
+            Password.AsMemory());
+        Assert.Equal("External Documents", opened.Name);
+
+        catalog.Hide("External Documents");
+        Assert.Empty(catalog.List());
+        Assert.True(File.Exists(externalPath));
+    }
+
+    [Fact]
     public async Task AutoBackup_ShouldReportIncompleteAndNameFile_WhenFileIsLocked()
     {
         using var workspace = new VaultTestWorkspace();
@@ -206,6 +256,196 @@ public sealed class LocalVaultCatalogServiceTests
         Assert.DoesNotContain(
             Directory.EnumerateFiles(Path.GetDirectoryName(workspace.Path)!),
             path => path.EndsWith("escape.vault", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Malformed_registry_fails_closed()
+    {
+        using var workspace = new VaultTestWorkspace();
+        File.WriteAllText(
+            Path.Combine(workspace.Path, ".vault-registry.json"),
+            "{}");
+
+        Assert.Throws<VaultUnavailableException>(
+            () => new LocalVaultCatalogService(workspace.Path));
+    }
+
+    [Fact]
+    public void Legacy_case_colliding_names_fail_closed()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var workspace = new VaultTestWorkspace();
+        using (VaultStore.Create(
+                   Path.Combine(workspace.Path, "Documents.vault"),
+                   Password.AsMemory())) { }
+        using (VaultStore.Create(
+                   Path.Combine(workspace.Path, "documents.vault"),
+                   Password.AsMemory())) { }
+
+        Assert.Throws<VaultUnavailableException>(
+            () => new LocalVaultCatalogService(workspace.Path));
+    }
+
+    [Fact]
+    public void Hiding_one_vault_keeps_other_vault_open()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var firstPath = Path.Combine(workspace.Path, "First.vault");
+        var secondPath = Path.Combine(workspace.Path, "Second.vault");
+        using (VaultStore.Create(firstPath, Password.AsMemory())) { }
+        using (VaultStore.Create(secondPath, Password.AsMemory())) { }
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("First", firstPath);
+        catalog.Register("Second", secondPath);
+
+        catalog.Open(SessionId, "First", Password.AsMemory());
+        catalog.Open(SessionId, "Second", Password.AsMemory());
+        catalog.Hide("First");
+
+        var remaining = Assert.Single(catalog.GetOpenSessions(SessionId));
+        Assert.Equal("Second", remaining.Name);
+        Assert.Contains(catalog.List(), vault => vault.Name == "Second");
+        Assert.DoesNotContain(catalog.List(), vault => vault.Name == "First");
+        Assert.True(File.Exists(firstPath));
+        Assert.True(File.Exists(secondPath));
+    }
+
+    [Fact]
+    public void Register_rejects_copy_of_same_vault()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var originalPath = Path.Combine(workspace.Path, "Original.vault");
+        var copyPath = Path.Combine(workspace.Path, "Copy.vault");
+        using (VaultStore.Create(originalPath, Password.AsMemory())) { }
+        File.Copy(originalPath, copyPath);
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("Original", originalPath);
+
+        Assert.Throws<ArgumentException>(
+            () => catalog.Register("Copy", copyPath));
+    }
+
+    [Fact]
+    public void Registered_vault_path_replaced_by_different_vault_is_unavailable()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var registeredPath = Path.Combine(workspace.Path, "Registered.vault");
+        var replacementPath = Path.Combine(workspace.Path, "Replacement.vault");
+        using (VaultStore.Create(registeredPath, Password.AsMemory())) { }
+        using (VaultStore.Create(replacementPath, NewPassword.AsMemory())) { }
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("Registered", registeredPath);
+        File.Copy(replacementPath, registeredPath, overwrite: true);
+
+        var summary = Assert.Single(catalog.List());
+        Assert.Equal(VaultStatus.Unavailable, summary.Status);
+        Assert.False(summary.Verification.IsValid);
+        Assert.Throws<VaultUnavailableException>(
+            () => catalog.Open(
+                SessionId,
+                "Registered",
+                NewPassword.AsMemory()));
+    }
+
+    [Fact]
+    public void Rebinding_registered_name_locks_existing_session()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var registeredPath = Path.Combine(workspace.Path, "Registered.vault");
+        var replacementPath = Path.Combine(workspace.Path, "Replacement.vault");
+        using (VaultStore.Create(registeredPath, Password.AsMemory())) { }
+        using (VaultStore.Create(replacementPath, NewPassword.AsMemory())) { }
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("Registered", registeredPath);
+        catalog.Open(SessionId, "Registered", Password.AsMemory());
+
+        File.Copy(replacementPath, registeredPath, overwrite: true);
+        catalog.Register("Registered", registeredPath);
+
+        Assert.Empty(catalog.GetOpenSessions(SessionId));
+    }
+
+    [Fact]
+    public void Recovery_rejects_replaced_registered_vault()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var registeredPath = Path.Combine(workspace.Path, "Registered.vault");
+        var replacementPath = Path.Combine(workspace.Path, "Replacement.vault");
+        string originalRecoveryToken;
+        using (var created = VaultStore.Create(
+                   registeredPath,
+                   Password.AsMemory()))
+        {
+            originalRecoveryToken = created.GetRecoveryToken();
+        }
+        using (VaultStore.Create(
+                   replacementPath,
+                   NewPassword.AsMemory())) { }
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("Registered", registeredPath);
+        File.Copy(replacementPath, registeredPath, overwrite: true);
+
+        Assert.Throws<VaultUnavailableException>(
+            () => catalog.Recover(
+                "Registered",
+                originalRecoveryToken,
+                "RecoveredPassword-2027!#".AsMemory()));
+    }
+
+    [Fact]
+    public void Replaced_registered_vault_locks_existing_session()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var registeredPath = Path.Combine(workspace.Path, "Registered.vault");
+        var replacementPath = Path.Combine(workspace.Path, "Replacement.vault");
+        using (VaultStore.Create(registeredPath, Password.AsMemory())) { }
+        using (VaultStore.Create(replacementPath, NewPassword.AsMemory())) { }
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("Registered", registeredPath);
+        catalog.Open(SessionId, "Registered", Password.AsMemory());
+
+        File.Copy(replacementPath, registeredPath, overwrite: true);
+
+        Assert.Null(catalog.GetOpenSession(SessionId));
+        Assert.Empty(catalog.GetOpenSessions(SessionId));
+    }
+
+    [Fact]
+    public void Moving_same_vault_rebind_locks_existing_session()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var originalPath = Path.Combine(workspace.Path, "Original.vault");
+        var movedPath = Path.Combine(workspace.Path, "Moved.vault");
+        using (VaultStore.Create(originalPath, Password.AsMemory())) { }
+        File.Copy(originalPath, movedPath);
+
+        using var catalog = new LocalVaultCatalogService(
+            Path.Combine(workspace.Path, "catalog"));
+        catalog.Register("Documents", originalPath);
+        catalog.Open(SessionId, "Documents", Password.AsMemory());
+
+        catalog.Register("Documents", movedPath);
+
+        Assert.Empty(catalog.GetOpenSessions(SessionId));
+        var summary = Assert.Single(catalog.List());
+        Assert.Equal("Documents", summary.Name);
+        Assert.True(summary.Verification.IsValid);
     }
 
     [Fact]

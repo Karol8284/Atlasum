@@ -66,6 +66,27 @@
         </div>
     </section>
 
+    <section class="data-section vault-create">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">ISTNIEJĄCY PLIK</p>
+                <h2>Dodaj sejf z dysku</h2>
+            </div>
+        </div>
+        <div class="vault-form">
+            <label>
+                Nazwa w katalogu
+                <input @bind="_externalVaultName" maxlength="80" autocomplete="off" />
+            </label>
+            <button class="refresh-button" type="button" @onclick="PickExistingVaultAsync">Wybierz plik .vault</button>
+            @if (!string.IsNullOrWhiteSpace(_selectedExternalVaultPath))
+            {
+                <p><strong>Wybrany plik:</strong> <code>@_selectedExternalVaultPath</code></p>
+                <button class="report-button" type="button" @onclick="RegisterExistingVault">Dodaj istniejący sejf</button>
+            }
+        </div>
+    </section>
+
     <section class="data-section vault-list">
         <div class="section-heading">
             <div>
@@ -121,6 +142,12 @@
                             </label>
                             <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)">Otwórz</button>
                         }
+                        <button class="report-button"
+                                type="button"
+                                @onclick="() => HideVaultAsync(vault.Name)"
+                                disabled="@_isImporting">
+                            Usuń z listy
+                        </button>
                     </article>
                 }
             </div>
@@ -455,6 +482,14 @@
 @code {
     private static readonly string BrowserSessionId =
         Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+    private static readonly FilePickerFileType VaultFileTypes = new(
+        new Dictionary<DevicePlatform, IEnumerable<string>>
+        {
+            [DevicePlatform.WinUI] = [".vault"],
+            [DevicePlatform.Android] = ["application/octet-stream"],
+            [DevicePlatform.MacCatalyst] = ["public.data"],
+            [DevicePlatform.iOS] = ["public.data"]
+        });
     private static readonly FilePickerFileType MediaFileTypes = new(
         new Dictionary<DevicePlatform, IEnumerable<string>>
         {
@@ -474,6 +509,8 @@
     private string? _vaultName;
     private string? _password;
     private string? _confirmPassword;
+    private string? _externalVaultName;
+    private string? _selectedExternalVaultPath;
     private string? _message;
     private string? _oneTimeRecoveryToken;
     private string? _mappingName;
@@ -532,6 +569,93 @@
         finally
         {
             ClearCreateSecrets();
+            Reload();
+        }
+    }
+
+    private async Task PickExistingVaultAsync()
+    {
+        try
+        {
+            var result = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = "Wybierz istniejący plik .vault",
+                FileTypes = VaultFileTypes
+            });
+            if (result is null)
+            {
+                return;
+            }
+
+            _selectedExternalVaultPath = result.FullPath;
+            if (string.IsNullOrWhiteSpace(_externalVaultName))
+            {
+                _externalVaultName = Path.GetFileNameWithoutExtension(result.FileName);
+            }
+        }
+        catch (Exception exception)
+        {
+            SetError(exception.Message);
+        }
+    }
+
+    private void RegisterExistingVault()
+    {
+        try
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(_externalVaultName);
+            ArgumentException.ThrowIfNullOrWhiteSpace(_selectedExternalVaultPath);
+            VaultCatalog.Register(_externalVaultName, _selectedExternalVaultPath);
+            SetSuccess($"Sejf '{_externalVaultName}' został dodany do listy.");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
+            _externalVaultName = null;
+            _selectedExternalVaultPath = null;
+            Reload();
+        }
+    }
+
+    private async Task HideVaultAsync(string name)
+    {
+        if (Application.Current?.MainPage is null)
+        {
+            return;
+        }
+
+        var confirmed = await Application.Current.MainPage.DisplayAlert(
+            "Usunąć z listy?",
+            $"Plik sejfu '{name}' pozostanie na dysku. Pozycja zostanie odpięta z katalogu.",
+            "Usuń z listy",
+            "Anuluj");
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            VaultCatalog.Hide(name);
+            SetSuccess($"Sejf '{name}' został usunięty z listy. Plik pozostał na dysku.");
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            SetError(exception.Message);
+        }
+        finally
+        {
             Reload();
         }
     }

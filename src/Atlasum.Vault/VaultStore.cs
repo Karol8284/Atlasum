@@ -91,9 +91,59 @@ public static class VaultStore
         Recover(vaultPath, recoveryToken, newPassword, commitFault: null);
 
     /// <summary>
+    /// Rotates recovery credentials only when the Vault ID matches the registered ID.
+    /// </summary>
+    public static VaultRecoveryResult Recover(
+        string vaultPath,
+        string recoveryToken,
+        ReadOnlyMemory<char> newPassword,
+        Guid expectedVaultId)
+    {
+        if (expectedVaultId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "The expected Vault ID is required.",
+                nameof(expectedVaultId));
+        }
+
+        return RecoverCore(
+            vaultPath,
+            recoveryToken,
+            newPassword,
+            commitFault: null,
+            expectedVaultId);
+    }
+
+    /// <summary>
     /// Opens a vault exclusively and verifies all wrapper, manifest and payload tags.
     /// </summary>
     public static VaultSession Open(string vaultPath, ReadOnlyMemory<char> password)
+    {
+        return OpenCore(vaultPath, password, expectedVaultId: null);
+    }
+
+    /// <summary>
+    /// Opens a Vault only when its stable opaque ID matches the registered ID.
+    /// </summary>
+    public static VaultSession Open(
+        string vaultPath,
+        ReadOnlyMemory<char> password,
+        Guid expectedVaultId)
+    {
+        if (expectedVaultId == Guid.Empty)
+        {
+            throw new ArgumentException(
+                "The expected Vault ID is required.",
+                nameof(expectedVaultId));
+        }
+
+        return OpenCore(vaultPath, password, expectedVaultId);
+    }
+
+    private static VaultSession OpenCore(
+        string vaultPath,
+        ReadOnlyMemory<char> password,
+        Guid? expectedVaultId)
     {
         var fullPath = GetFullPath(vaultPath);
         if (!File.Exists(fullPath))
@@ -111,6 +161,12 @@ public static class VaultStore
 
             var snapshot = ReadSnapshot(fullPath);
             var file = snapshot.File;
+            if (expectedVaultId.HasValue &&
+                file.VaultId != expectedVaultId.Value)
+            {
+                throw new VaultUnavailableException(
+                    "The Vault file does not match the registered Vault ID.");
+            }
             var passwordBytes = VaultCrypto.NormalizePassword(password);
             byte[] dataKey;
             try
@@ -240,6 +296,21 @@ public static class VaultStore
         }
     }
 
+    /// <summary>
+    /// Gets the stable opaque Vault identifier without deriving or returning key material.
+    /// </summary>
+    public static Guid GetVaultId(string vaultPath)
+    {
+        var fullPath = GetFullPath(vaultPath);
+        if (!File.Exists(fullPath))
+        {
+            throw new VaultUnavailableException(
+                "The vault file does not exist.");
+        }
+
+        return ReadFile(fullPath).VaultId;
+    }
+
     internal static VaultSession Open(
         string vaultPath,
         ReadOnlyMemory<char> password,
@@ -256,6 +327,21 @@ public static class VaultStore
         ReadOnlyMemory<char> newPassword,
         IVaultCommitFault? commitFault)
     {
+        return RecoverCore(
+            vaultPath,
+            recoveryToken,
+            newPassword,
+            commitFault,
+            expectedVaultId: null);
+    }
+
+    private static VaultRecoveryResult RecoverCore(
+        string vaultPath,
+        string recoveryToken,
+        ReadOnlyMemory<char> newPassword,
+        IVaultCommitFault? commitFault,
+        Guid? expectedVaultId)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(recoveryToken);
         var fullPath = GetFullPath(vaultPath);
         if (!File.Exists(fullPath))
@@ -265,6 +351,12 @@ public static class VaultStore
 
         using var fileLock = VaultFileLock.Acquire(fullPath);
         var source = ReadFile(fullPath);
+        if (expectedVaultId.HasValue &&
+            source.VaultId != expectedVaultId.Value)
+        {
+            throw new VaultUnavailableException(
+                "The Vault file does not match the registered Vault ID.");
+        }
         var tokenBytes = VaultCrypto.HexToBytes(recoveryToken);
         var passwordBytes = VaultCrypto.NormalizePassword(newPassword);
         byte[]? dataKey = null;

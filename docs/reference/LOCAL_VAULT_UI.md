@@ -11,6 +11,8 @@ Sekrety przyjmowane są wyłącznie w hostowej warstwie `Atlasum.Web`. `Applicat
 ## Funkcje
 
 - create lokalnego pliku `.vault`,
+- jawne dodanie istniejącego pliku `.vault`,
+- usunięcie pozycji z listy bez kasowania pliku,
 - jednorazowe pokazanie recovery tokena,
 - lista, status i strukturalna weryfikacja,
 - open dla jednej sesji przeglądarki,
@@ -31,6 +33,13 @@ Sejfy są przechowywane w:
 Web host może użyć innego katalogu przez konfigurację `Atlasum:Vault:Directory`
 (zmienna środowiskowa: `Atlasum__Vault__Directory`). Obraz Docker wskazuje
 `/data/vaults` wewnątrz trwałego wolumenu `/data`.
+
+Lista Vaultów nie jest wynikiem automatycznego skanowania dysku. Host przechowuje
+rejestr jawnie utworzonych albo wybranych plików `.vault`. Istniejące pliki
+z domyślnego katalogu są migrowane do rejestru tylko raz przy pierwszym uruchomieniu
+po przejściu na nową wersję; później aplikacja nie wykrywa nowych plików w tle.
+„Usuń z listy” odłącza wpis rejestru i zamyka jego aktywne sesje, ale nie usuwa
+ani nie przenosi pliku z dysku.
 
 Backupy:
 

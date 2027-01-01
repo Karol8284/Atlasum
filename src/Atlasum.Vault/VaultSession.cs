@@ -55,6 +55,7 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     public byte[] Read(string entryName)
     {
         EnsureOpen();
+        EnsureActiveFileUnchanged();
         VaultPayloadCodec.ValidateName(entryName);
         if (!_document.Entries.TryGetValue(entryName, out var value))
         {
@@ -70,6 +71,7 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     public IReadOnlyList<(string Name, long Length)> ListEntries()
     {
         EnsureOpen();
+        EnsureActiveFileUnchanged();
         return _document.Entries
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(entry => (entry.Key, (long)entry.Value.Length))
@@ -85,6 +87,7 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
         long length)
     {
         EnsureOpen();
+        EnsureActiveFileUnchanged();
         ArgumentNullException.ThrowIfNull(media);
         VaultPayloadCodec.ValidateName(media.OpaquePath);
         if (!_document.Entries.TryGetValue(media.OpaquePath, out var content))
@@ -147,6 +150,7 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     public MediaManifest ListMedia()
     {
         EnsureOpen();
+        EnsureActiveFileUnchanged();
         return new MediaManifest(_document.MediaObjects);
     }
 

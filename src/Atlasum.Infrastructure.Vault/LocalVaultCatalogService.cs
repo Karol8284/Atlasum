@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.Json;
 using Atlasum.Application.Vault;
 using Atlasum.Vault;
 
@@ -16,11 +17,19 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
 
     private readonly string _vaultDirectory;
     private readonly string _backupDirectory;
+    private readonly string _registryPath;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _sessionLifetime;
     private readonly ConcurrentDictionary<string, BrowserSessionGroup> _sessions = new();
+    private readonly Dictionary<string, VaultRegistration> _registrations =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Timer _cleanupTimer;
     private readonly object _sync = new();
+    private static readonly JsonSerializerOptions RegistryJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true
+    };
 
     /// <summary>
     /// Creates the local Vault catalog owned by one host process.
@@ -33,10 +42,12 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         _vaultDirectory = Path.GetFullPath(
             vaultDirectory ?? GetDefaultVaultDirectory());
         _backupDirectory = Path.Combine(_vaultDirectory, "Backups");
+        _registryPath = Path.Combine(_vaultDirectory, ".vault-registry.json");
         _timeProvider = timeProvider ?? TimeProvider.System;
         _sessionLifetime = sessionLifetime ?? DefaultSessionLifetime;
         CreatePrivateDirectory(_vaultDirectory);
         CreatePrivateDirectory(_backupDirectory);
+        LoadRegistryUnsafe();
         _cleanupTimer = new Timer(
             _ => CleanupExpiredSessions(),
             null,
@@ -52,14 +63,69 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     /// </summary>
     public IReadOnlyList<LocalVaultSummary> List()
     {
-        return Directory.EnumerateFiles(_vaultDirectory, "*.vault", SearchOption.TopDirectoryOnly)
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .Select(path => new LocalVaultSummary(
-                Path.GetFileNameWithoutExtension(path),
-                VaultStore.GetStatus(path),
-                new FileInfo(path).Length,
-                VaultStore.Verify(path)))
-            .ToArray();
+        lock (_sync)
+        {
+            ValidateRegisteredSessionsUnsafe();
+            return _registrations.Values
+                .OrderBy(registration => registration.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(registration =>
+                {
+                    if (!File.Exists(registration.Path))
+                    {
+                        return new LocalVaultSummary(
+                            registration.Name,
+                            VaultStatus.Unavailable,
+                            0,
+                            VaultVerificationResult.Failure(
+                                VaultVerificationLevel.Structural,
+                                "Vault location is unavailable."));
+                    }
+
+                    try
+                    {
+                        var currentVaultId = VaultStore.GetVaultId(registration.Path);
+                        if (currentVaultId != registration.VaultId)
+                        {
+                            return new LocalVaultSummary(
+                                registration.Name,
+                                VaultStatus.Unavailable,
+                                new FileInfo(registration.Path).Length,
+                                VaultVerificationResult.Failure(
+                                    VaultVerificationLevel.Structural,
+                                    "The registered Vault file was replaced."));
+                        }
+
+                        return new LocalVaultSummary(
+                            registration.Name,
+                            VaultStore.GetStatus(registration.Path),
+                            new FileInfo(registration.Path).Length,
+                            VaultStore.Verify(registration.Path));
+                    }
+                    catch (VaultException)
+                    {
+                        return new LocalVaultSummary(
+                            registration.Name,
+                            VaultStatus.Unavailable,
+                            0,
+                            VaultVerificationResult.Failure(
+                                VaultVerificationLevel.Structural,
+                                "The registered Vault is unavailable."));
+                    }
+                    catch (Exception exception) when (
+                        exception is IOException
+                        or UnauthorizedAccessException)
+                    {
+                        return new LocalVaultSummary(
+                            registration.Name,
+                            VaultStatus.Unavailable,
+                            0,
+                            VaultVerificationResult.Failure(
+                                VaultVerificationLevel.Structural,
+                                "The registered Vault is unavailable."));
+                    }
+                })
+                .ToArray();
+        }
     }
 
     /// <summary>
@@ -67,8 +133,157 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     /// </summary>
     public VaultCreationResult Create(string name, ReadOnlyMemory<char> password)
     {
-        var path = ResolveVaultPath(name);
-        return VaultStore.Create(path, password);
+        lock (_sync)
+        {
+            var normalizedName = NormalizeVaultName(name);
+            var path = ResolveNewVaultPath(normalizedName);
+            if (_registrations.ContainsKey(normalizedName))
+            {
+                throw new ArgumentException("A Vault with this name is already registered.", nameof(name));
+            }
+
+            var created = VaultStore.Create(path, password);
+            var vaultId = VaultStore.GetVaultId(path);
+            _registrations.Add(
+                normalizedName,
+                new VaultRegistration(normalizedName, path, vaultId));
+            try
+            {
+                SaveRegistryUnsafe();
+            }
+            catch (Exception exception)
+            {
+                _registrations.Remove(normalizedName);
+                created.Dispose();
+                try
+                {
+                    File.Delete(path);
+                }
+                catch (Exception cleanupException) when (
+                    cleanupException is IOException
+                    or UnauthorizedAccessException)
+                {
+                    throw new VaultUnavailableException(
+                        "The Vault file was created but the registry could not be updated and cleanup failed.",
+                        cleanupException);
+                }
+
+                throw new VaultUnavailableException(
+                    "The Vault file was created but the registry could not be updated.",
+                    exception);
+            }
+
+            return created;
+        }
+    }
+
+    /// <summary>
+    /// Registers an explicitly selected existing Vault file without copying or moving it.
+    /// </summary>
+    public void Register(string name, string vaultPath)
+    {
+        lock (_sync)
+        {
+            var normalizedName = NormalizeVaultName(name);
+            ArgumentException.ThrowIfNullOrWhiteSpace(vaultPath);
+
+            var fullPath = Path.GetFullPath(vaultPath);
+            if (!string.Equals(
+                    Path.GetExtension(fullPath),
+                    ".vault",
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("The selected file must have a .vault extension.", nameof(vaultPath));
+            }
+
+            if (!File.Exists(fullPath))
+            {
+                throw new FileNotFoundException("The selected Vault file does not exist.", fullPath);
+            }
+
+            var verification = VaultStore.Verify(fullPath);
+            if (!verification.IsValid)
+            {
+                throw new VaultUnavailableException(
+                    "The selected file is not a structurally valid Vault.");
+            }
+            var vaultId = VaultStore.GetVaultId(fullPath);
+
+            if (_registrations.TryGetValue(normalizedName, out var existing) &&
+                !ArePathsEqual(existing.Path, fullPath) &&
+                existing.VaultId != vaultId)
+            {
+                throw new ArgumentException("A Vault with this name is already registered.", nameof(name));
+            }
+
+            var otherName = _registrations
+                .Where(pair =>
+                    !string.Equals(pair.Key, normalizedName, StringComparison.OrdinalIgnoreCase) &&
+                    pair.Value.VaultId == vaultId)
+                .Select(pair => pair.Key)
+                .FirstOrDefault();
+            if (otherName is not null)
+            {
+                throw new ArgumentException(
+                    $"The selected Vault file is already registered as '{otherName}'.",
+                    nameof(vaultPath));
+            }
+
+            var previous = existing;
+            _registrations[normalizedName] =
+                new VaultRegistration(normalizedName, fullPath, vaultId);
+            try
+            {
+                SaveRegistryUnsafe();
+            }
+            catch
+            {
+                if (previous is null)
+                {
+                    _registrations.Remove(normalizedName);
+                }
+                else
+                {
+                    _registrations[normalizedName] = previous;
+                }
+                throw;
+            }
+
+            if (previous is not null &&
+                (previous.VaultId != vaultId ||
+                 !ArePathsEqual(previous.Path, fullPath)))
+            {
+                LockSessionsForNameUnsafe(normalizedName);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Removes a Vault from the host registry while preserving its file on disk.
+    /// </summary>
+    public void Hide(string name)
+    {
+        lock (_sync)
+        {
+            var normalizedName = NormalizeVaultName(name);
+            if (!_registrations.TryGetValue(normalizedName, out var registration))
+            {
+                throw new InvalidOperationException($"Vault '{normalizedName}' is not registered.");
+            }
+
+            _registrations.Remove(normalizedName);
+            try
+            {
+                SaveRegistryUnsafe();
+            }
+            catch
+            {
+                _registrations[normalizedName] = registration;
+                throw;
+            }
+
+            LockSessionsForNameUnsafe(normalizedName);
+        }
     }
 
     /// <summary>
@@ -84,12 +299,20 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
             ValidateSessionId(sessionId);
             CleanupExpiredSessionsUnsafe();
             var path = ResolveVaultPath(name);
-            var vaultKey = Path.GetFileNameWithoutExtension(path);
+            var vaultKey = NormalizeVaultName(name);
+            if (!_registrations.TryGetValue(vaultKey, out var registration))
+            {
+                throw new InvalidOperationException(
+                    $"Vault '{vaultKey}' is not registered.");
+            }
 
             var group = _sessions.GetOrAdd(sessionId, _ => new BrowserSessionGroup());
             LockSingleVaultUnsafe(group, vaultKey);
 
-            var provider = LocalVaultPreviewProvider.Open(path, password);
+            var provider = LocalVaultPreviewProvider.Open(
+                path,
+                password,
+                registration.VaultId);
             var now = _timeProvider.GetUtcNow();
             var session = new OpenSession(
                 path,
@@ -113,8 +336,9 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
+            var vaultKey = NormalizeVaultName(name);
             if (!_sessions.TryGetValue(sessionId, out var group) ||
-                !group.Vaults.TryGetValue(name, out var session))
+                !group.Vaults.TryGetValue(vaultKey, out var session))
             {
                 throw new InvalidOperationException($"Vault '{name}' is not currently unlocked in this session.");
             }
@@ -132,6 +356,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         lock (_sync)
         {
+            ValidateRegisteredSessionsUnsafe();
             CleanupExpiredSessionsUnsafe();
             var session = GetActiveSessionUnsafe(sessionId);
             if (session is null)
@@ -151,6 +376,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
     {
         lock (_sync)
         {
+            ValidateRegisteredSessionsUnsafe();
             CleanupExpiredSessionsUnsafe();
             if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
             {
@@ -269,7 +495,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 return;
             }
 
-            LockSingleVaultUnsafe(group, name);
+            LockSingleVaultUnsafe(group, NormalizeVaultName(name));
             if (group.Vaults.Count == 0)
             {
                 _sessions.TryRemove(sessionId, out _);
@@ -501,7 +727,18 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         {
             var path = ResolveVaultPath(name);
             LockSessionsForPathUnsafe(path);
-            return VaultStore.Recover(path, recoveryToken, newPassword);
+            var vaultKey = NormalizeVaultName(name);
+            if (!_registrations.TryGetValue(vaultKey, out var registration))
+            {
+                throw new InvalidOperationException(
+                    $"Vault '{vaultKey}' is not registered.");
+            }
+
+            return VaultStore.Recover(
+                path,
+                recoveryToken,
+                newPassword,
+                registration.VaultId);
         }
     }
 
@@ -548,6 +785,7 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
 
     private OpenSession? GetActiveSessionUnsafe(string sessionId)
     {
+        ValidateRegisteredSessionsUnsafe();
         if (!_sessions.TryGetValue(sessionId, out var group) || group.Vaults.Count == 0)
         {
             return null;
@@ -566,6 +804,161 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         return fallback;
     }
 
+    private void LoadRegistryUnsafe()
+    {
+        if (!File.Exists(_registryPath))
+        {
+            foreach (var path in Directory.EnumerateFiles(
+                         _vaultDirectory,
+                         "*.vault",
+                         SearchOption.TopDirectoryOnly)
+                     .Where(path => !string.Equals(
+                         Path.GetDirectoryName(path),
+                         _backupDirectory,
+                         PathComparison)))
+            {
+                var name = NormalizeVaultName(
+                    Path.GetFileNameWithoutExtension(path));
+                var fullPath = Path.GetFullPath(path);
+                if (_registrations.ContainsKey(name))
+                {
+                    throw new VaultUnavailableException(
+                        $"Legacy Vault names collide after case normalization: '{name}'.");
+                }
+
+                var vaultId = VaultStore.GetVaultId(fullPath);
+                if (_registrations.Values.Any(
+                        registration => registration.VaultId == vaultId))
+                {
+                    throw new VaultUnavailableException(
+                        "Legacy registry migration found duplicate Vault IDs.");
+                }
+
+                _registrations[name] =
+                    new VaultRegistration(name, fullPath, vaultId);
+            }
+
+            SaveRegistryUnsafe();
+            return;
+        }
+
+        try
+        {
+            var document = JsonSerializer.Deserialize<VaultRegistryDocument>(
+                File.ReadAllText(_registryPath),
+                RegistryJsonOptions);
+            if (document is null)
+            {
+                throw new InvalidOperationException("Vault registry is empty.");
+            }
+            if (document.Registrations is null)
+            {
+                throw new InvalidOperationException(
+                    "Vault registry is missing the Registrations array.");
+            }
+
+            foreach (var entry in document.Registrations)
+            {
+                if (entry is null)
+                {
+                    throw new InvalidOperationException("Vault registry contains an invalid entry.");
+                }
+
+                var name = NormalizeVaultName(entry.Name);
+                if (!Path.IsPathFullyQualified(entry.Path) ||
+                    !string.Equals(
+                        Path.GetExtension(entry.Path),
+                        ".vault",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException(
+                        "Vault registry contains an invalid absolute .vault path.");
+                }
+                if (entry.VaultId == Guid.Empty)
+                {
+                    throw new InvalidOperationException(
+                        "Vault registry contains an entry without a stable Vault ID.");
+                }
+
+                var path = Path.GetFullPath(entry.Path);
+                if (_registrations.ContainsKey(name))
+                {
+                    throw new InvalidOperationException(
+                        $"Vault registry contains duplicate name '{name}'.");
+                }
+                if (_registrations.Values.Any(
+                        registration => registration.VaultId == entry.VaultId))
+                {
+                    throw new InvalidOperationException(
+                        "Vault registry contains duplicate Vault IDs.");
+                }
+
+                if (File.Exists(path))
+                {
+                    var currentVaultId = VaultStore.GetVaultId(path);
+                    if (currentVaultId != entry.VaultId)
+                    {
+                        throw new VaultUnavailableException(
+                            "A registered Vault path contains a different Vault ID.");
+                    }
+                }
+
+                _registrations[name] =
+                    new VaultRegistration(name, path, entry.VaultId);
+            }
+        }
+        catch (Exception exception) when (
+            exception is JsonException
+            or ArgumentException
+            or InvalidOperationException
+            or IOException
+            or UnauthorizedAccessException
+            or NotSupportedException)
+        {
+            throw new VaultUnavailableException(
+                "The local Vault registry is invalid or unavailable.",
+                exception);
+        }
+    }
+
+    private void SaveRegistryUnsafe()
+    {
+        var document = new VaultRegistryDocument
+        {
+            Registrations = _registrations.Values
+                .Select(registration => new VaultRegistryEntry
+                {
+                    Name = registration.Name,
+                    Path = registration.Path,
+                    VaultId = registration.VaultId
+                })
+                .OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+        };
+        var json = JsonSerializer.Serialize(document, RegistryJsonOptions);
+        var temporaryPath = _registryPath + ".tmp";
+
+        try
+        {
+            File.WriteAllText(temporaryPath, json);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(
+                    temporaryPath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+
+            File.Move(temporaryPath, _registryPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporaryPath))
+            {
+                File.Delete(temporaryPath);
+            }
+        }
+    }
+
     private static LocalVaultOpenResult ToOpenResult(OpenSession session) =>
         new(
             session.Name,
@@ -576,33 +969,122 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
 
     private string ResolveVaultPath(string name)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        if (name.Length > 80 ||
-            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-            name is "." or ".." ||
-            name.Contains(Path.DirectorySeparatorChar) ||
-            name.Contains(Path.AltDirectorySeparatorChar))
+        var normalizedName = NormalizeVaultName(name);
+        if (!_registrations.TryGetValue(normalizedName, out var registration))
         {
-            throw new ArgumentException("The Vault name must be a safe file name without path separators.", nameof(name));
+            throw new InvalidOperationException($"Vault '{normalizedName}' is not registered.");
         }
 
-        var fileName = name.EndsWith(".vault", StringComparison.OrdinalIgnoreCase)
-            ? name
-            : name + ".vault";
-        var path = Path.GetFullPath(Path.Combine(_vaultDirectory, fileName));
-        if (!path.StartsWith(_vaultDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        if (!File.Exists(registration.Path))
         {
-            throw new ArgumentException("The Vault path escapes the local Vault directory.", nameof(name));
+            throw new VaultUnavailableException(
+                $"Vault '{normalizedName}' is not available at its registered location.");
+        }
+
+        var currentVaultId = VaultStore.GetVaultId(registration.Path);
+        if (currentVaultId != registration.VaultId)
+        {
+            throw new VaultUnavailableException(
+                "The registered Vault file was replaced by a different Vault.");
+        }
+
+        return registration.Path;
+    }
+
+    private string ResolveNewVaultPath(string normalizedName)
+    {
+        var path = Path.GetFullPath(
+            Path.Combine(_vaultDirectory, normalizedName + ".vault"));
+        if (!path.StartsWith(
+                _vaultDirectory + Path.DirectorySeparatorChar,
+                PathComparison))
+        {
+            throw new ArgumentException(
+                "The Vault path escapes the local Vault directory.",
+                nameof(normalizedName));
         }
 
         return path;
     }
+
+    private static string NormalizeVaultName(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var normalizedName = name.Trim();
+        if (normalizedName.EndsWith(".vault", StringComparison.OrdinalIgnoreCase))
+        {
+            normalizedName = normalizedName[..^".vault".Length];
+        }
+
+        if (normalizedName.Length == 0 ||
+            normalizedName.Length > 80 ||
+            normalizedName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            normalizedName is "." or ".." ||
+            normalizedName.Contains(Path.DirectorySeparatorChar) ||
+            normalizedName.Contains(Path.AltDirectorySeparatorChar))
+        {
+            throw new ArgumentException(
+                "The Vault name must be a safe file name without path separators.",
+                nameof(name));
+        }
+
+        return normalizedName;
+    }
+
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+    private static bool ArePathsEqual(string first, string second) =>
+        string.Equals(first, second, PathComparison);
 
     private void CleanupExpiredSessions()
     {
         lock (_sync)
         {
             CleanupExpiredSessionsUnsafe();
+        }
+    }
+
+    private void ValidateRegisteredSessionsUnsafe()
+    {
+        foreach (var (sessionId, group) in _sessions.ToArray())
+        {
+            foreach (var (vaultName, session) in group.Vaults.ToArray())
+            {
+                var stale = false;
+                if (!_registrations.TryGetValue(vaultName, out var registration) ||
+                    !ArePathsEqual(session.Path, registration.Path))
+                {
+                    stale = true;
+                }
+                else
+                {
+                    try
+                    {
+                        stale = VaultStore.GetVaultId(session.Path) != registration.VaultId;
+                    }
+                    catch (Exception exception) when (
+                        exception is VaultException
+                        or IOException
+                        or UnauthorizedAccessException
+                        or ArgumentException)
+                    {
+                        stale = true;
+                    }
+                }
+
+                if (stale)
+                {
+                    LockSingleVaultUnsafe(group, vaultName);
+                }
+            }
+
+            if (group.Vaults.Count == 0)
+            {
+                _sessions.TryRemove(sessionId, out _);
+            }
         }
     }
 
@@ -626,13 +1108,29 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         }
     }
 
+    private void LockSessionsForNameUnsafe(string vaultName)
+    {
+        foreach (var (sessionId, group) in _sessions.ToArray())
+        {
+            if (group.Vaults.ContainsKey(vaultName))
+            {
+                LockSingleVaultUnsafe(group, vaultName);
+            }
+
+            if (group.Vaults.Count == 0)
+            {
+                _sessions.TryRemove(sessionId, out _);
+            }
+        }
+    }
+
     private void LockSessionsForPathUnsafe(string path)
     {
         foreach (var (sessionId, group) in _sessions.ToArray())
         {
             foreach (var (vaultName, session) in group.Vaults.ToArray())
             {
-                if (string.Equals(session.Path, path, StringComparison.OrdinalIgnoreCase))
+                if (ArePathsEqual(session.Path, path))
                 {
                     LockSingleVaultUnsafe(group, vaultName);
                 }
@@ -805,6 +1303,11 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         public string? ActiveVaultName { get; set; }
     }
 
+    private sealed record VaultRegistration(
+        string Name,
+        string Path,
+        Guid VaultId);
+
     private sealed class OpenSession(
         string path,
         string name,
@@ -819,6 +1322,18 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         public DateTimeOffset LastUsedAtUtc { get; set; } = lastUsedAtUtc;
         public Dictionary<Guid, AutoBackupEngine> AutoBackupEngines { get; } = [];
     }
+}
+
+internal sealed class VaultRegistryDocument
+{
+    public VaultRegistryEntry[]? Registrations { get; set; }
+}
+
+internal sealed class VaultRegistryEntry
+{
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public Guid VaultId { get; set; }
 }
 
 /// <summary>

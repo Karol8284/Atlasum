@@ -93,6 +93,27 @@
                 </form>
             </section>
 
+            <section class="data-section vault-create">
+                <div class="section-heading">
+                    <div>
+                        <p class="eyebrow">ISTNIEJĄCY PLIK</p>
+                        <h2>Dodaj sejf z dysku</h2>
+                    </div>
+                </div>
+                <form method="post" asp-page-handler="Register" class="vault-form">
+                    <div class="vault-form-field">
+                        <label for="register-name">Nazwa w katalogu</label>
+                        <input id="register-name" asp-for="ExternalVaultName" autocomplete="off" required maxlength="80" />
+                    </div>
+                    <div class="vault-form-field">
+                        <label for="register-path">Ścieżka pliku .vault na hoście</label>
+                        <input id="register-path" asp-for="ExternalVaultPath" autocomplete="off" required />
+                        <small>Tylko jawnie wskazana ścieżka; aplikacja nie skanuje dysków automatycznie.</small>
+                    </div>
+                    <button class="refresh-button" type="submit">Dodaj istniejący sejf</button>
+                </form>
+            </section>
+
             <section class="data-section vault-list">
                 <div class="section-heading">
                     <div>
@@ -181,6 +202,13 @@
                                         <button class="report-button" type="submit">Odzyskaj i zrotuj token</button>
                                     </form>
                                 </details>
+                                <form method="post"
+                                      asp-page-handler="Hide"
+                                      class="vault-inline-form"
+                                      onsubmit="return confirm('Usunąć ten sejf z listy? Plik .vault pozostanie na dysku.');">
+                                    <input type="hidden" name="VaultName" value="@vault.Name" />
+                                    <button class="report-button" type="submit">Usuń z listy</button>
+                                </form>
                             </article>
                         }
                     </div>
