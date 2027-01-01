@@ -73,6 +73,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<CatalogSearchService>();
         builder.Services.AddSingleton<IScanFolderPicker, MauiScanFolderPicker>();
         builder.Services.AddSingleton<IFileScanner, LocalFileSystemScanner>();
+        builder.Services.AddSingleton<IMediaMetadataReader, MetadataExtractorMediaMetadataReader>();
         builder.Services.AddSingleton<IScanFolderAccessValidator, LocalFileSystemFolderAccessValidator>();
         builder.Services.AddSingleton<ScanWorkspaceService>();
         builder.Services.AddSingleton<ScanFolderWorkspaceService>();

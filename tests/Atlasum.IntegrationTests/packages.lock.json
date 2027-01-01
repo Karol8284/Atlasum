@@ -124,6 +124,11 @@
           "System.CodeDom": "7.0.0"
         }
       },
+      "XmpCore": {
+        "type": "Transitive",
+        "resolved": "6.1.10.1",
+        "contentHash": "/Tp2/e39e7z8hLtS4TXt0FNNZHbf5yNFfHS0/59soXlgOzZlyRZivvzWpvujyaWkTWWgecp/1nHxkuc5vntn7A=="
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -186,6 +191,7 @@
         "type": "Project",
         "dependencies": {
           "Atlasum.Core": "[1.0.0, )",
+          "MetadataExtractor": "[2.10.0, )",
           "Microsoft.Data.Sqlite.Core": "[10.0.1, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )"
         }
@@ -243,6 +249,15 @@
         "dependencies": {
           "Google.Apis": "1.79.0",
           "Google.Apis.Auth": "1.79.0"
+        }
+      },
+      "MetadataExtractor": {
+        "type": "CentralTransitive",
+        "requested": "[2.10.0, )",
+        "resolved": "2.10.0",
+        "contentHash": "e+w9vboDR1c+ITfr6gWa9UYAEyglVipASjf+Y8N0oBb2pQG0gbX5G3J3lmw8WFX7sua9oIo/pDQdIWFKTYHkSQ==",
+        "dependencies": {
+          "XmpCore": "6.1.10.1"
         }
       },
       "Microsoft.Data.Sqlite.Core": {

@@ -62,6 +62,7 @@ public static class AtlasumWebServiceCollectionExtensions
     {
         services.AddSingleton<IScanFolderPicker, UnsupportedScanFolderPicker>();
         services.AddSingleton<IFileScanner, LocalFileSystemScanner>();
+        services.AddSingleton<IMediaMetadataReader, MetadataExtractorMediaMetadataReader>();
         services.AddSingleton<IScanFolderAccessValidator, LocalFileSystemFolderAccessValidator>();
         services.AddScoped<ScanWorkspaceService>();
         services.AddScoped<ScanFolderWorkspaceService>();
