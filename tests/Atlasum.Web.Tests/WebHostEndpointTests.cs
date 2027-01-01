@@ -270,6 +270,17 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
             Assert.Equal(samplePng[..8], slice);
         }
 
+        using (var invalidRangeRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/media/{imported.Id:D}"))
+        {
+            invalidRangeRequest.Headers.Add("Cookie", $"AtlasumVaultBrowserSession={sessionId}");
+            invalidRangeRequest.Headers.Range = new RangeHeaderValue(samplePng.Length, null);
+            var invalidRangeResponse = await client.SendAsync(invalidRangeRequest);
+
+            Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, invalidRangeResponse.StatusCode);
+            Assert.Equal($"bytes */{samplePng.Length}",
+                invalidRangeResponse.Content.Headers.ContentRange?.ToString());
+        }
+
         // 3. Download attachment mode
         using (var downloadRequest = new HttpRequestMessage(HttpMethod.Get, $"/vault/media/{imported.Id:D}?download=true"))
         {

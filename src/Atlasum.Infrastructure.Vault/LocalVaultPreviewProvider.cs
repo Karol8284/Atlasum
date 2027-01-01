@@ -13,6 +13,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
     private readonly List<ZeroingReadOnlyStream> _streams = [];
     private readonly SemaphoreSlim _operation = new(1, 1);
     private bool _disposed;
+    private int _validationPending;
 
     private LocalVaultPreviewProvider(VaultSession session)
     {
@@ -52,7 +53,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
             }
             finally
             {
-                _operation.Release();
+                ReleaseOperation();
             }
         }
     }
@@ -70,7 +71,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -87,7 +88,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -104,7 +105,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -127,7 +128,39 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
+        }
+    }
+
+    internal (MediaObject Media, MediaRangeResult Range, Stream? Stream)? TryOpenMediaPreview(
+        Guid mediaObjectId,
+        string rangeHeader)
+    {
+        _operation.Wait();
+        try
+        {
+            EnsureOpenUnsafe();
+            var media = _session.GetMediaInfo(mediaObjectId);
+            if (media is null)
+            {
+                return null;
+            }
+
+            var range = MediaRangeParser.Parse(rangeHeader, media.Length);
+            if (!range.IsValid || media.Availability != MediaAvailability.AvailableLocal)
+            {
+                return (media, range, null);
+            }
+
+            var slice = _session.TryReadMediaRange(
+                mediaObjectId, range.Range?.Start ?? 0, range.Range?.Length ?? media.Length)!;
+            var stream = new ZeroingReadOnlyStream(slice);
+            _streams.Add(stream);
+            return (media, range, stream);
+        }
+        finally
+        {
+            ReleaseOperation();
         }
     }
 
@@ -135,33 +168,61 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
     /// Opens a bounded, verified slice of one media entry in the active Vault.
     /// </summary>
     internal Stream OpenMediaRead(Guid mediaObjectId, long offset, long length)
+        => TryOpenMediaRead(mediaObjectId, offset, length)
+            ?? throw new KeyNotFoundException("The media object does not exist.");
+
+    internal Stream? TryOpenMediaRead(Guid mediaObjectId, long offset, long length)
     {
         _operation.Wait();
         try
         {
             EnsureOpenUnsafe();
-            var media = _session.ListMedia().Objects
-                .SingleOrDefault(item => item.Id == mediaObjectId);
-            if (media is null)
+            var slice = _session.TryReadMediaRange(mediaObjectId, offset, length);
+            if (slice is null)
             {
-                throw new KeyNotFoundException("The media object does not exist.");
+                return null;
             }
 
-            if (media.Availability != MediaAvailability.AvailableLocal)
-            {
-                throw new VaultMediaException(
-                    MediaFailureState.Unavailable,
-                    "The media object is not available locally.");
-            }
-
-            var slice = _session.ReadMediaRange(media, offset, length);
             var stream = new ZeroingReadOnlyStream(slice);
             _streams.Add(stream);
             return stream;
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
+        }
+    }
+
+    internal bool ValidateActiveFile()
+    {
+        // An in-flight import owns the session and may need the host's UI context.
+        // Defer catalog validation rather than blocking that context on its semaphore.
+        Interlocked.Exchange(ref _validationPending, 1);
+        if (!_operation.Wait(0))
+        {
+            return true;
+        }
+        try
+        {
+            Interlocked.Exchange(ref _validationPending, 0);
+            if (_disposed)
+            {
+                return false;
+            }
+
+            EnsureOpenUnsafe();
+            _session.ValidateActiveFile();
+            return true;
+        }
+        catch (Exception exception) when (
+            exception is VaultException or IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            LockUnsafe();
+            throw;
+        }
+        finally
+        {
+            ReleaseOperation();
         }
     }
 
@@ -178,7 +239,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -195,7 +256,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -212,7 +273,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -229,7 +290,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -248,7 +309,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -265,7 +326,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -291,7 +352,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -311,7 +372,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -328,7 +389,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -345,7 +406,7 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
@@ -355,28 +416,42 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         _operation.Wait();
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
-            foreach (var stream in _streams)
-            {
-                stream.Dispose();
-            }
-
-            _streams.Clear();
-            _session.Lock();
-            _disposed = true;
+            LockUnsafe();
         }
         finally
         {
-            _operation.Release();
+            ReleaseOperation();
         }
     }
 
     /// <inheritdoc />
     public void Dispose() => Lock();
+
+    private void LockUnsafe()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var stream in _streams)
+        {
+            stream.Dispose();
+        }
+
+        _streams.Clear();
+        _session.Lock();
+        _disposed = true;
+    }
+
+    private void ReleaseOperation()
+    {
+        _operation.Release();
+        if (Volatile.Read(ref _validationPending) != 0 && !_disposed)
+        {
+            ValidateActiveFile();
+        }
+    }
 
     private void EnsureOpenUnsafe()
     {

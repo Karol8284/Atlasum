@@ -6,6 +6,27 @@ public sealed class MediaIntakeTests
 {
     private const string Password = "media-intake-password-1234567890!";
 
+    [Fact]
+    public async Task Combined_range_read_preserves_bounds_and_rejects_active_file_substitution()
+    {
+        using var workspace = new VaultTestWorkspace();
+        var path = workspace.Path("media.vault");
+        using var creation = VaultStore.Create(path, Password.AsMemory());
+        using var session = VaultStore.Open(path, Password.AsMemory());
+        byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        var media = await session.ImportMediaAsync(new MemoryStream(content), content.Length);
+
+        Assert.Equal(content[2..5], session.TryReadMediaRange(media.Id, 2, 3));
+        Assert.Null(session.TryReadMediaRange(Guid.NewGuid(), 0, 1));
+        Assert.Throws<VaultMediaException>(() => session.TryReadMediaRange(media.Id, 7, 2));
+        var replaced = File.ReadAllBytes(path);
+        replaced[^1] ^= 0x20;
+        File.WriteAllBytes(path, replaced);
+
+        Assert.Throws<VaultCorruptedException>(() => session.TryReadMediaRange(media.Id, 0, 1));
+        Assert.Throws<VaultCorruptedException>(() => session.ValidateActiveFile());
+    }
+
     public static TheoryData<string, byte[]> SupportedMedia => new()
     {
         { "image/jpeg", [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 1, 2] },

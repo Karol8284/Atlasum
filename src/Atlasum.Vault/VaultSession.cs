@@ -89,6 +89,45 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
         EnsureOpen();
         EnsureActiveFileUnchanged();
         ArgumentNullException.ThrowIfNull(media);
+        return ReadMediaRangeCore(media, offset, length);
+    }
+
+    /// <summary>
+    /// Finds authenticated media metadata and reads a verified range with one active-file validation.
+    /// Returns null when this session does not contain the requested media object.
+    /// </summary>
+    public byte[]? TryReadMediaRange(Guid mediaObjectId, long offset, long length)
+    {
+        EnsureOpen();
+        var media = _document.MediaObjects.SingleOrDefault(item => item.Id == mediaObjectId);
+        if (media is null)
+        {
+            return null;
+        }
+
+        EnsureActiveFileUnchanged();
+        if (media.Availability != MediaAvailability.AvailableLocal)
+        {
+            throw new VaultMediaException(
+                MediaFailureState.Unavailable,
+                "The media object is not available locally.");
+        }
+
+        return ReadMediaRangeCore(media, offset, length);
+    }
+
+    /// <summary>
+    /// Gets metadata from the authenticated session snapshot for range selection only.
+    /// Reading content must still validate the active file through a range-read operation.
+    /// </summary>
+    public MediaObject? GetMediaInfo(Guid mediaObjectId)
+    {
+        EnsureOpen();
+        return _document.MediaObjects.SingleOrDefault(item => item.Id == mediaObjectId);
+    }
+
+    private byte[] ReadMediaRangeCore(MediaObject media, long offset, long length)
+    {
         VaultPayloadCodec.ValidateName(media.OpaquePath);
         if (!_document.Entries.TryGetValue(media.OpaquePath, out var content))
         {
@@ -596,8 +635,37 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
 
     private void EnsureActiveFileUnchanged()
     {
-        var currentBytes = ReadActiveFile();
-        CryptographicOperations.ZeroMemory(currentBytes);
+        try
+        {
+            using var stream = File.OpenRead(_vaultPath);
+            if (stream.Length > VaultBinaryCodec.MaximumFileLength)
+            {
+                throw new VaultCorruptedException("The active vault exceeds the supported V1 file size limit.");
+            }
+
+            if (!CryptographicOperations.FixedTimeEquals(
+                    SHA256.HashData(stream), _activeFileDigest))
+            {
+                throw new VaultCorruptedException("The active vault file changed after it was opened.");
+            }
+        }
+        catch (IOException exception)
+        {
+            throw new VaultUnavailableException("The active vault file could not be reread.", exception);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            throw new VaultUnavailableException("The active vault file is not accessible.", exception);
+        }
+    }
+
+    /// <summary>
+    /// Validates that the active file still matches this session without returning decrypted data.
+    /// </summary>
+    public void ValidateActiveFile()
+    {
+        EnsureOpen();
+        EnsureActiveFileUnchanged();
     }
 
     private async Task CommitOpenDocumentAsync(CancellationToken cancellationToken)

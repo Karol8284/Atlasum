@@ -606,6 +606,7 @@
             ArgumentException.ThrowIfNullOrWhiteSpace(_externalVaultName);
             ArgumentException.ThrowIfNullOrWhiteSpace(_selectedExternalVaultPath);
             VaultCatalog.Register(_externalVaultName, _selectedExternalVaultPath);
+            CloseProjectFilePreview();
             SetSuccess($"Sejf '{_externalVaultName}' został dodany do listy.");
         }
         catch (Exception exception) when (
@@ -644,6 +645,7 @@
         try
         {
             VaultCatalog.Hide(name);
+            CloseProjectFilePreview();
             SetSuccess($"Sejf '{name}' został usunięty z listy. Plik pozostał na dysku.");
         }
         catch (Exception exception) when (

@@ -41,6 +41,15 @@ po przejściu na nową wersję; później aplikacja nie wykrywa nowych plików w
 „Usuń z listy” odłącza wpis rejestru i zamyka jego aktywne sesje, ale nie usuwa
 ani nie przenosi pliku z dysku.
 
+Migracja pomija pojedyncze pliki z uszkodzonym lub nieobsługiwanym nagłówkiem
+albo niedostępne do odczytu; każde pominięcie sygnalizuje komunikatem na stderr.
+Poprawne pliki nadal trafiają do rejestru. Pominięte pliki po naprawieniu wymagają
+jawnego dodania — migracja nie jest ponawiana. Poprawny rejestr zachowuje oczekiwany
+Vault ID również wtedy, gdy plik zniknie lub zostanie podmieniony: taki wpis można
+usunąć z listy, ale nie można otworzyć niewłaściwego sejfu.
+Przywrócenie innej zawartości otwartego sejfu, także kopii z tym samym Vault ID,
+zamyka nieaktualną sesję i jej strumienie przy odświeżeniu stanu sesji.
+
 Backupy:
 
 ```text

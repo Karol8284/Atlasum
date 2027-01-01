@@ -308,7 +308,19 @@ public static class VaultStore
                 "The vault file does not exist.");
         }
 
-        return ReadFile(fullPath).VaultId;
+        try
+        {
+            using var stream = File.OpenRead(fullPath);
+            return VaultBinaryCodec.ReadVaultId(stream);
+        }
+        catch (IOException exception)
+        {
+            throw new VaultUnavailableException("The vault header could not be read.", exception);
+        }
+        catch (UnauthorizedAccessException exception)
+        {
+            throw new VaultUnavailableException("The vault file is not accessible.", exception);
+        }
     }
 
     internal static VaultSession Open(
