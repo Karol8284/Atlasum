@@ -75,6 +75,16 @@ oraz punktowego wyszukania ścieżki, bez materiałizacji pełnej sesji.
 
 Kolejny skan porównuje rozmiar i datę, a zapisuje tylko różnice. Skaner czyta metadane jednym przebiegiem `FileSystemEnumerable`, co w pomiarze było ok. 5 razy szybsze. Dziennik USN i odczyt MFT to późniejsze optymalizacje, bo wymagają uprawnień administratora.
 
+Stan implementacji F2: schemat 3 przechowuje `base_scan_id` i łańcuch delt
+`scan_files`: kolejne sesje zapisują tylko dodane lub zmienione pliki oraz
+tombstony usunięć. Odczyty odtwarzają pełny stan sesji z ostatniej zmiany dla
+każdej ścieżki; pierwsza sesja pozostaje pełnym punktem bazowym. Migracja z
+wersji 2 jest transakcyjna i tworzy kopię przed zmianą. `LocalFileSystemScanner`
+odczytuje atrybuty, rozmiar i czasy z `FileSystemEnumerable`, bez osobnego
+odpytania systemu o każdy plik. Sesja z błędem odczytu nie publikuje tombstone’ów:
+brak wpisu przy niepełnym skanie zachowuje poprzedni stan zamiast interpretować
+nieznany obszar jako usunięcie.
+
 ### 6. Duplikaty w trzech etapach
 
 1. Ten sam rozmiar, na wszystkich znanych dyskach.
