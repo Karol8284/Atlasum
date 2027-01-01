@@ -111,11 +111,6 @@ public sealed class SqliteScanSessionRepository :
 
         using var connection = OpenConnection();
         using var transaction = connection.BeginTransaction();
-        var baseScanId = FindLatestCompletedScan(
-            connection,
-            transaction,
-            normalizedRootPath,
-            storageVolumeId);
         InsertIncompleteSession(
             connection,
             transaction,
@@ -123,10 +118,11 @@ public sealed class SqliteScanSessionRepository :
             normalizedRootPath,
             normalizedStartedAtUtc,
             storageVolumeId,
-            baseScanId);
+            null);
         transaction.Commit();
 
-        return new IncrementalScanSessionWriter(_connectionString, scanId, baseScanId);
+        return new IncrementalScanSessionWriter(
+            _connectionString, scanId, normalizedRootPath, storageVolumeId);
     }
 
     /// <inheritdoc />
@@ -240,44 +236,58 @@ public sealed class SqliteScanSessionRepository :
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
+            WITH RECURSIVE
+            recent_sessions AS (
+                SELECT *
+                FROM scan_sessions
+                WHERE is_completed = 1
+                ORDER BY completed_at_utc DESC, id DESC
+                LIMIT $take
+            ),
+            scan_lineage(session_id, scan_id, base_scan_id, depth) AS (
+                SELECT id, id, base_scan_id, 0
+                FROM recent_sessions
+                UNION ALL
+                SELECT lineage.session_id, parent.id, parent.base_scan_id,
+                       lineage.depth + 1
+                FROM scan_lineage AS lineage
+                JOIN scan_sessions AS parent ON parent.id = lineage.base_scan_id
+                WHERE parent.is_completed = 1
+            ),
+            ranked_file_changes AS (
+                SELECT lineage.session_id, files.size_bytes, files.is_deleted,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY lineage.session_id, files.relative_path
+                           ORDER BY lineage.depth
+                       ) AS change_rank
+                FROM scan_lineage AS lineage
+                JOIN scan_files AS files ON files.scan_id = lineage.scan_id
+            ),
+            file_stats AS (
+                SELECT session_id, COUNT(*) AS file_count,
+                       SUM(size_bytes) AS total_size_bytes
+                FROM ranked_file_changes
+                WHERE change_rank = 1 AND is_deleted = 0
+                GROUP BY session_id
+            )
             SELECT sessions.id,
                    sessions.root_path,
                    sessions.started_at_utc,
                    sessions.completed_at_utc,
+                   COALESCE(stats.file_count, 0),
+                   COALESCE(stats.total_size_bytes, 0),
                    (SELECT COUNT(*) FROM scan_errors WHERE scan_id = sessions.id)
-            FROM scan_sessions AS sessions
-            WHERE sessions.is_completed = 1
-            ORDER BY sessions.completed_at_utc DESC, sessions.id DESC
-            LIMIT $take;
+            FROM recent_sessions AS sessions
+            LEFT JOIN file_stats AS stats ON stats.session_id = sessions.id
+            ORDER BY sessions.completed_at_utc DESC, sessions.id DESC;
             """;
         command.Parameters.AddWithValue("$take", take);
 
-        var sessionMetadata = new List<(Guid Id, string RootPath, DateTime StartedAtUtc, DateTime CompletedAtUtc, int ErrorCount)>();
-        using (var reader = command.ExecuteReader())
+        var summaries = new List<ScanSessionSummary>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
         {
-            while (reader.Read())
-            {
-                sessionMetadata.Add((
-                    Guid.Parse(reader.GetString(0)),
-                    reader.GetString(1),
-                    DateTime.Parse(reader.GetString(2), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                    DateTime.Parse(reader.GetString(3), null, System.Globalization.DateTimeStyles.RoundtripKind),
-                    reader.GetInt32(4)));
-            }
-        }
-
-        var summaries = new List<ScanSessionSummary>(sessionMetadata.Count);
-        foreach (var session in sessionMetadata)
-        {
-            var fileStats = GetEffectiveFileStats(connection, session.Id);
-            summaries.Add(new ScanSessionSummary(
-                session.Id,
-                session.RootPath,
-                session.StartedAtUtc,
-                session.CompletedAtUtc,
-                fileStats.Count,
-                fileStats.TotalSizeBytes,
-                session.ErrorCount));
+            summaries.Add(ReadSummary(reader));
         }
 
         return summaries;
@@ -302,7 +312,7 @@ public sealed class SqliteScanSessionRepository :
                    created_time_utc, last_write_time_utc,
                    last_access_time_utc, attributes
             FROM effective_files
-            ORDER BY relative_path COLLATE NOCASE
+            ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY
             LIMIT $take OFFSET $skip;
             """;
         command.Parameters.AddWithValue("$effectiveScanId", scanId.ToString("D"));
@@ -418,21 +428,6 @@ public sealed class SqliteScanSessionRepository :
             reader.GetInt64(4),
             reader.GetInt64(5),
             reader.GetInt64(6));
-
-    private static (long Count, long TotalSizeBytes) GetEffectiveFileStats(
-        SqliteConnection connection,
-        Guid scanId)
-    {
-        using var command = connection.CreateCommand();
-        command.CommandText = EffectiveFilesCte + """
-            SELECT COUNT(*), COALESCE(SUM(size_bytes), 0)
-            FROM effective_files;
-            """;
-        command.Parameters.AddWithValue("$effectiveScanId", scanId.ToString("D"));
-        using var reader = command.ExecuteReader();
-        reader.Read();
-        return (reader.GetInt64(0), reader.GetInt64(1));
-    }
 
     private static long GetCompletedFileCount(
         SqliteConnection connection,
@@ -684,17 +679,20 @@ public sealed class SqliteScanSessionRepository :
     private sealed class IncrementalScanSessionWriter : IIncrementalScanSessionWriter
     {
         private readonly string _connectionString;
-        private readonly Guid? _baseScanId;
+        private readonly string _rootPath;
+        private readonly long? _storageVolumeId;
         private bool _completed;
         private bool _disposed;
 
         public IncrementalScanSessionWriter(
             string connectionString,
             Guid scanId,
-            Guid? baseScanId)
+            string rootPath,
+            long? storageVolumeId)
         {
             _connectionString = connectionString;
-            _baseScanId = baseScanId;
+            _rootPath = rootPath;
+            _storageVolumeId = storageVolumeId;
             ScanId = scanId;
         }
 
@@ -743,7 +741,9 @@ public sealed class SqliteScanSessionRepository :
 
             using var connection = OpenConnection();
             using var transaction = connection.BeginTransaction();
-            if (_baseScanId is Guid baseScanId)
+            var latestScanId = FindLatestCompletedScan(
+                connection, transaction, _rootPath, _storageVolumeId);
+            if (latestScanId is Guid baseScanId)
             {
                 InsertRemovedFiles(connection, transaction, ScanId, baseScanId);
                 DeleteUnchangedFiles(connection, transaction, ScanId, baseScanId);
@@ -754,6 +754,7 @@ public sealed class SqliteScanSessionRepository :
             command.CommandText = """
                 UPDATE scan_sessions
                 SET completed_at_utc = $completedAtUtc,
+                    base_scan_id = $baseScanId,
                     is_completed = 1
                 WHERE id = $id AND is_completed = 0;
                 """;
@@ -761,6 +762,8 @@ public sealed class SqliteScanSessionRepository :
                 "$completedAtUtc",
                 completedAtUtc.ToUniversalTime().ToString("O"));
             command.Parameters.AddWithValue("$id", ScanId.ToString("D"));
+            command.Parameters.AddWithValue(
+                "$baseScanId", latestScanId?.ToString("D") ?? (object)DBNull.Value);
 
             if (command.ExecuteNonQuery() != 1)
             {

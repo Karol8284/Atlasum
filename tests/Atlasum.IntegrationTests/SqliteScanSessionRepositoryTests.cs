@@ -209,6 +209,118 @@ public sealed class SqliteScanSessionRepositoryTests
     }
 
     [Fact]
+    public void OverlappingWriters_RebaseAtCompletionAndPreserveLatestBaselineOnErrors()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        var rootPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var original = CreateFile("original.txt", 10);
+            using (var initial = repository.Begin(rootPath, DateTime.UnixEpoch))
+            {
+                initial.Append([original], []);
+                initial.Complete(DateTime.UnixEpoch.AddSeconds(1));
+            }
+
+            using var later = repository.Begin(rootPath, DateTime.UnixEpoch.AddMinutes(1));
+            using var sibling = new SqliteScanSessionRepository(databasePath)
+                .Begin(rootPath, DateTime.UnixEpoch.AddMinutes(2));
+            sibling.Append([original, CreateFile("sibling.txt", 20)], []);
+            sibling.Complete(DateTime.UnixEpoch.AddMinutes(3));
+            later.Append(
+                [original, CreateFile("later.txt", 30)],
+                [new ScanError("private", "UnauthorizedAccessException", "Access denied.")]);
+            later.Complete(DateTime.UnixEpoch.AddMinutes(4));
+
+            Assert.Equal(
+                ["later.txt", "original.txt", "sibling.txt"],
+                repository.Get(later.ScanId)!.Files.Select(file => file.RelativePath));
+            Assert.Equal(2, repository.Get(sibling.ScanId)!.Files.Count);
+            using var connection = new SqliteConnection(
+                $"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT base_scan_id FROM scan_sessions WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", later.ScanId.ToString("D"));
+            Assert.Equal(sibling.ScanId.ToString("D"), command.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OverlappingWriters_CompleteScanStillRemovesMissingSiblingFiles()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            using var later = repository.Begin(Path.GetTempPath(), DateTime.UnixEpoch);
+            using var sibling = repository.Begin(Path.GetTempPath(), DateTime.UnixEpoch);
+            sibling.Append([CreateFile("sibling.txt", 20)], []);
+            sibling.Complete(DateTime.UnixEpoch.AddSeconds(1));
+            later.Append([CreateFile("later.txt", 30)], []);
+            later.Complete(DateTime.UnixEpoch.AddSeconds(2));
+
+            Assert.Equal("later.txt", Assert.Single(repository.Get(later.ScanId)!.Files).RelativePath);
+            Assert.Equal("sibling.txt", Assert.Single(repository.Get(sibling.ScanId)!.Files).RelativePath);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ListRecent_AggregatesEffectiveStatsAcrossLineagesAndEmptySessions()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        var rootPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var initial = ScanSession.Create(rootPath, DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddSeconds(1),
+                [CreateFile("keep.txt", 10), CreateFile("remove.txt", 20)], []);
+            repository.Save(initial);
+            var delta = ScanSession.Create(rootPath, DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddSeconds(2),
+                [CreateFile("keep.txt", 10), CreateFile("new.txt", 40)],
+                [new ScanError("private", "IOException", "Read failed.")]);
+            repository.Save(delta);
+            var final = ScanSession.Create(rootPath, DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddSeconds(3), [CreateFile("keep.txt", 15)], []);
+            repository.Save(final);
+            var empty = ScanSession.Create(rootPath + "-other", DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddSeconds(4), [], []);
+            repository.Save(empty);
+            using var incomplete = repository.Begin(rootPath, DateTime.UnixEpoch);
+
+            var summaries = repository.ListRecent(10);
+
+            Assert.Equal([empty.Id, final.Id, delta.Id, initial.Id], summaries.Select(summary => summary.Id));
+            Assert.Equal([0L, 1L, 3L, 2L], summaries.Select(summary => summary.FileCount));
+            Assert.Equal([0L, 15L, 70L, 30L], summaries.Select(summary => summary.TotalSizeBytes));
+            Assert.Equal([0L, 0L, 1L, 0L], summaries.Select(summary => summary.ErrorCount));
+            Assert.Equal(summaries.Take(2), repository.ListRecent(2));
+            foreach (var summary in summaries)
+            {
+                Assert.Equal(repository.GetSummary(summary.Id), summary);
+            }
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void IncrementalWriter_PreservesDistinctCaseSensitivePaths()
     {
         var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
@@ -238,6 +350,11 @@ public sealed class SqliteScanSessionRepositoryTests
                     .OrderBy(path => path, StringComparer.Ordinal));
             Assert.Equal(2, repository.GetSummary(scanId)!.FileCount);
             Assert.Equal(2, repository.ListFiles(scanId, 0, 10).Files.Count);
+            for (var repeat = 0; repeat < 3; repeat++)
+            {
+                Assert.Equal("Photo.jpg", Assert.Single(repository.ListFiles(scanId, 0, 1).Files).RelativePath);
+                Assert.Equal("photo.jpg", Assert.Single(repository.ListFiles(scanId, 1, 1).Files).RelativePath);
+            }
             Assert.Equal(
                 "Photo.jpg",
                 repository.GetFile(scanId, "Photo.jpg")!.RelativePath);

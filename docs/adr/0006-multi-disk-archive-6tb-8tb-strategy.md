@@ -84,6 +84,10 @@ odczytuje atrybuty, rozmiar i czasy z `FileSystemEnumerable`, bez osobnego
 odpytania systemu o każdy plik. Sesja z błędem odczytu nie publikuje tombstone’ów:
 brak wpisu przy niepełnym skanie zachowuje poprzedni stan zamiast interpretować
 nieznany obszar jako usunięcie.
+Przy nakładających się skanach baza delty jest wybierana w transakcji
+zakończenia, z najnowszej ukończonej sesji dla tego samego katalogu i woluminu.
+Pełny skan nadal usuwa brakujące pliki; skan z błędami zachowuje również stan
+opublikowany przez skan zakończony w międzyczasie.
 
 ### 6. Duplikaty w trzech etapach
 

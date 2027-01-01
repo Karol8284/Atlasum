@@ -6,9 +6,9 @@ namespace Atlasum.Infrastructure.Persistence;
 internal static class SqliteDatabaseInitializer
 {
     private static readonly ConcurrentDictionary<string, object> PathLocks = new(
-        StringComparer.OrdinalIgnoreCase);
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, byte> Initialized = new(
-        StringComparer.OrdinalIgnoreCase);
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     public static void Ensure(string databasePath)
     {
