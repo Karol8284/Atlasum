@@ -4,5 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AnalysisLevel>latest-recommended</AnalysisLevel>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath Condition="'$(AtlasumLinuxRelease)' == 'true'">packages.linux-x64.lock.json</NuGetLockFilePath>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/packages.linux-x64.lock.json</DefaultItemExcludes>
   </PropertyGroup>
 </Project>

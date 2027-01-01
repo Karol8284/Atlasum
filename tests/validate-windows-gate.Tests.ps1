@@ -24,7 +24,7 @@ foreach ($scriptPath in @(
     }
 }
 
-foreach ($name in @("Invoke-GateStep", "Invoke-NativeDotnet")) {
+foreach ($name in @("Invoke-GateStep", "Invoke-NativeDotnet", "Get-MissingMauiWorkloads")) {
     $definition = $gateAst.Find({
         param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -33,6 +33,20 @@ foreach ($name in @("Invoke-GateStep", "Invoke-NativeDotnet")) {
         throw "Windows gate is missing $name."
     }
     Invoke-Expression $definition.Extent.Text
+}
+
+$both = "maui-windows 10.0`nmaui-android 10.0"
+if (@(Get-MissingMauiWorkloads $both).Count -ne 0) {
+    throw "Both MAUI workloads should satisfy the gate."
+}
+foreach ($workload in @("maui-windows", "maui-android")) {
+    $missing = @(Get-MissingMauiWorkloads "$workload 10.0")
+    if ($missing.Count -ne 1 -or $missing[0] -eq $workload) {
+        throw "The gate did not identify the missing MAUI workload."
+    }
+}
+if (@(Get-MissingMauiWorkloads "").Count -ne 2) {
+    throw "The gate did not identify both missing MAUI workloads."
 }
 
 $logsRoot = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString("N"))

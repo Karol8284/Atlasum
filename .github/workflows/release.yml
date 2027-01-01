@@ -96,12 +96,12 @@ jobs:
         run: |
           dotnet publish src/Atlasum.Web/Atlasum.Web.csproj \
             -c Release \
-            -r linux-x64 \
+            -p:RuntimeIdentifier=linux-x64 -p:AtlasumLinuxRelease=true \
             --self-contained false \
             -o dist/atlasum-web
           dotnet publish src/Atlasum.Console/Atlasum.Console.csproj \
             -c Release \
-            -r linux-x64 \
+            -p:RuntimeIdentifier=linux-x64 -p:AtlasumLinuxRelease=true \
             --self-contained false \
             -o dist/atlasum-console
           tar -czf atlasum-web-${RELEASE_TAG}-linux-x64.tar.gz -C dist/atlasum-web .
