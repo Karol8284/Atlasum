@@ -208,8 +208,12 @@ public sealed class SqliteScanSessionRepositoryTests
         }
     }
 
-    [Fact]
-    public void OverlappingWriters_RebaseAtCompletionAndPreserveLatestBaselineOnErrors()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(1)]
+    [InlineData(0)]
+    public void OverlappingWriters_RebaseAtCompletionAndPreserveLatestBaselineOnErrors(
+        int siblingCompletionSeconds)
     {
         var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
         var rootPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -224,11 +228,11 @@ public sealed class SqliteScanSessionRepositoryTests
                 initial.Complete(DateTime.UnixEpoch.AddSeconds(1));
             }
 
-            using var later = repository.Begin(rootPath, DateTime.UnixEpoch.AddMinutes(1));
+            using var later = repository.Begin(rootPath, DateTime.UnixEpoch);
             using var sibling = new SqliteScanSessionRepository(databasePath)
-                .Begin(rootPath, DateTime.UnixEpoch.AddMinutes(2));
+                .Begin(rootPath, DateTime.UnixEpoch);
             sibling.Append([original, CreateFile("sibling.txt", 20)], []);
-            sibling.Complete(DateTime.UnixEpoch.AddMinutes(3));
+            sibling.Complete(DateTime.UnixEpoch.AddSeconds(siblingCompletionSeconds));
             later.Append(
                 [original, CreateFile("later.txt", 30)],
                 [new ScanError("private", "UnauthorizedAccessException", "Access denied.")]);
@@ -245,6 +249,50 @@ public sealed class SqliteScanSessionRepositoryTests
             command.CommandText = "SELECT base_scan_id FROM scan_sessions WHERE id = $id;";
             command.Parameters.AddWithValue("$id", later.ScanId.ToString("D"));
             Assert.Equal(sibling.ScanId.ToString("D"), command.ExecuteScalar());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void IncrementalWriter_ExtendsCurrentLineageAcrossLegacyTipsAndReversedTimestamps()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        var rootPath = Path.GetTempPath();
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var older = ScanSession.Create(rootPath, DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddSeconds(10), [CreateFile("older.txt", 10)], []);
+            var newer = ScanSession.Create(rootPath, DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddSeconds(11), [CreateFile("newer.txt", 20)], []);
+            repository.Save(older);
+            repository.Save(newer);
+            using (var connection = new SqliteConnection(
+                       $"Data Source={databasePath};Pooling=False"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    UPDATE scan_sessions SET base_scan_id = NULL;
+                    DELETE FROM scan_files WHERE is_deleted = 1;
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            using var child = repository.Begin(rootPath, DateTime.UnixEpoch);
+            child.Append([CreateFile("child.txt", 30)],
+                [new ScanError("private", "IOException", "Read failed.")]);
+            child.Complete(DateTime.UnixEpoch.AddSeconds(9));
+            using var next = repository.Begin(rootPath, DateTime.UnixEpoch);
+            next.Append([], [new ScanError("private", "IOException", "Read failed.")]);
+            next.Complete(DateTime.UnixEpoch.AddSeconds(8));
+
+            Assert.Equal(["child.txt", "newer.txt"],
+                repository.Get(next.ScanId)!.Files.Select(file => file.RelativePath));
         }
         finally
         {

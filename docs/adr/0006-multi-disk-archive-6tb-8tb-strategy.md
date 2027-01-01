@@ -86,6 +86,12 @@ brak wpisu przy niepełnym skanie zachowuje poprzedni stan zamiast interpretowa�
 nieznany obszar jako usunięcie.
 Przy nakładających się skanach baza delty jest wybierana w transakcji
 zakończenia, z najnowszej ukończonej sesji dla tego samego katalogu i woluminu.
+Wybór pomija sesje mające ukończonego następcę, aby jednakowe lub odwrócone
+czasy zakończenia nie cofały bazy w istniejącym łańcuchu.
+Przy wielu historycznych gałęziach końcówki są porządkowane według maksymalnego
+czasu w swoim łańcuchu, następnie jego długości. Rozszerzenie wybranej gałęzi
+zachowuje lub zwiększa ten czas i zwiększa długość, więc nie oddaje pierwszeństwa
+starszej gałęzi nawet po cofnięciu zegara.
 Pełny skan nadal usuwa brakujące pliki; skan z błędami zachowuje również stan
 opublikowany przez skan zakończony w międzyczasie.
 

@@ -545,12 +545,36 @@ public sealed class SqliteScanSessionRepository :
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT id
-            FROM scan_sessions
-            WHERE is_completed = 1
-              AND root_path = $rootPath
-              AND storage_volume_id IS $storageVolumeId
-            ORDER BY completed_at_utc DESC, id DESC
+            WITH RECURSIVE
+            tips AS (
+                SELECT id, base_scan_id, completed_at_utc
+                FROM scan_sessions
+                WHERE is_completed = 1
+                  AND root_path = $rootPath
+                  AND storage_volume_id IS $storageVolumeId
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM scan_sessions AS child
+                      WHERE child.is_completed = 1
+                        AND child.base_scan_id = scan_sessions.id)
+            ),
+            tip_lineage(tip_id, scan_id, base_scan_id, completed_at_utc, depth) AS (
+                SELECT id, id, base_scan_id, completed_at_utc, 0
+                FROM tips
+                UNION ALL
+                SELECT lineage.tip_id, parent.id, parent.base_scan_id,
+                       parent.completed_at_utc, lineage.depth + 1
+                FROM tip_lineage AS lineage
+                JOIN scan_sessions AS parent ON parent.id = lineage.base_scan_id
+                WHERE parent.is_completed = 1
+            )
+            SELECT tips.id
+            FROM tips
+            JOIN tip_lineage AS lineage ON lineage.tip_id = tips.id
+            GROUP BY tips.id
+            ORDER BY MAX(lineage.completed_at_utc) DESC,
+                     MAX(lineage.depth) DESC,
+                     tips.completed_at_utc DESC, tips.id DESC
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$rootPath", rootPath);
