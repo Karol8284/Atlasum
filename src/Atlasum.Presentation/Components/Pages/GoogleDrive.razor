@@ -277,7 +277,27 @@
 
         if (_status.IsConnected)
         {
-            await LoadRootAsync();
+            var parameters = ParseQuery(query);
+            if (parameters.TryGetValue("folder", out var folderId) &&
+                !string.IsNullOrWhiteSpace(folderId))
+            {
+                parameters.TryGetValue("name", out var folderName);
+                await LoadDirectoryAsync(reset: true, folderId);
+                _folderStack.Clear();
+                _folderStack.Add(new DriveFolderLocation(
+                    folderId,
+                    string.IsNullOrWhiteSpace(folderName)
+                        ? "Folder"
+                        : folderName));
+                _currentFolderName =
+                    string.IsNullOrWhiteSpace(folderName)
+                        ? "Folder"
+                        : folderName;
+            }
+            else
+            {
+                await LoadRootAsync();
+            }
         }
     }
 
@@ -310,6 +330,7 @@
             _folderStack.Clear();
             _folderStack.Add(new DriveFolderLocation("root", "Mój dysk"));
             _currentFolderName = "Mój dysk";
+            UpdateFolderUrl("root", "Mój dysk");
         }
     }
 
@@ -319,6 +340,7 @@
         {
             _folderStack.Add(new DriveFolderLocation(item.Id, item.Name));
             _currentFolderName = item.Name;
+            UpdateFolderUrl(item.Id, item.Name);
         }
     }
 
@@ -334,6 +356,7 @@
         {
             _folderStack.RemoveAt(_folderStack.Count - 1);
             _currentFolderName = parent.Name;
+            UpdateFolderUrl(parent.Id, parent.Name);
         }
     }
 
@@ -476,6 +499,31 @@
                     or "video/mp4" or "video/webm" => true,
                 _ => false
             };
+    }
+
+    private void UpdateFolderUrl(string folderId, string folderName)
+    {
+        Navigation.NavigateTo(
+            $"/drive?folder={Uri.EscapeDataString(folderId)}&name={Uri.EscapeDataString(folderName)}",
+            replace: true);
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var parameters = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var part in query.TrimStart('?').Split(
+                     '&',
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length == 2)
+            {
+                parameters[Uri.UnescapeDataString(pair[0])] =
+                    Uri.UnescapeDataString(pair[1]);
+            }
+        }
+        return parameters;
     }
 
     public void Dispose()
