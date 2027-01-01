@@ -62,6 +62,11 @@ tych platform i rozstrzyganie kolizji dysków sklonowanych.
 - Przy starcie sprawdzana jest tylko tożsamość i wersja bazy, raz dla wszystkich repozytoriów. Pełna kontrola integralności działa na żądanie i przed kopią bazy.
 - Analizy są zapytaniami SQL z limitem i stronicowaniem. Żaden serwis nie ładuje całego skanu.
 
+Stan implementacji F2: wszystkie repozytoria używają wspólnego initializera,
+który wykonuje migrację, DDL i kontrolę schematu raz na ścieżkę procesu.
+Przywrócenie bazy unieważnia ten cache przed kolejnym użyciem. Pełne
+`integrity_check` nadal działa tylko w operacji maintenance.
+
 ### 5. Skan przyrostowy
 
 Kolejny skan porównuje rozmiar i datę, a zapisuje tylko różnice. Skaner czyta metadane jednym przebiegiem `FileSystemEnumerable`, co w pomiarze było ok. 5 razy szybsze. Dziennik USN i odczyt MFT to późniejsze optymalizacje, bo wymagają uprawnień administratora.

@@ -187,6 +187,7 @@ public sealed class SqliteDatabaseMaintenanceService
         {
             RestoreDatabaseWithExclusiveLock(fullBackupPath, _databasePath);
             EnsureVerificationPassed(_databasePath);
+            SqliteDatabaseInitializer.Invalidate(_databasePath);
             return;
         }
 
@@ -196,6 +197,7 @@ public sealed class SqliteDatabaseMaintenanceService
             CopyDatabase(fullBackupPath, temporaryPath);
             EnsureVerificationPassed(temporaryPath);
             File.Replace(temporaryPath, _databasePath, destinationBackupFileName: null);
+            SqliteDatabaseInitializer.Invalidate(_databasePath);
         }
         finally
         {

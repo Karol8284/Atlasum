@@ -20,14 +20,7 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         SqliteProviderBootstrap.EnsureInitialized();
 
         var fullDatabasePath = Path.GetFullPath(databasePath);
-        var databaseDirectory = Path.GetDirectoryName(fullDatabasePath);
-
-        if (!string.IsNullOrWhiteSpace(databaseDirectory))
-        {
-            Directory.CreateDirectory(databaseDirectory);
-        }
-
-        SqliteSchemaMetadata.ValidateExistingDatabase(fullDatabasePath);
+        SqliteDatabaseInitializer.Ensure(fullDatabasePath);
 
         _connectionString = new SqliteConnectionStringBuilder
         {
@@ -36,8 +29,6 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
             ForeignKeys = true,
             Pooling = false
         }.ToString();
-
-        InitializeSchema();
     }
 
     /// <inheritdoc />
@@ -390,92 +381,6 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         return connection;
-    }
-
-    private void InitializeSchema()
-    {
-        using var connection = OpenConnection();
-        using var transaction = connection.BeginTransaction();
-        using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = """
-            PRAGMA foreign_keys = ON;
-
-            CREATE TABLE IF NOT EXISTS scan_sessions (
-                id TEXT NOT NULL PRIMARY KEY,
-                root_path TEXT NOT NULL,
-                started_at_utc TEXT NOT NULL,
-                completed_at_utc TEXT NOT NULL,
-                is_completed INTEGER NOT NULL DEFAULT 1,
-                storage_volume_id INTEGER NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS scan_files (
-                scan_id TEXT NOT NULL,
-                relative_path TEXT NOT NULL,
-                name TEXT NOT NULL,
-                extension TEXT NOT NULL,
-                size_bytes INTEGER NOT NULL,
-                created_time_utc TEXT NOT NULL,
-                last_write_time_utc TEXT NOT NULL,
-                last_access_time_utc TEXT NOT NULL,
-                attributes INTEGER NOT NULL,
-                PRIMARY KEY (scan_id, relative_path),
-                FOREIGN KEY (scan_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS scan_errors (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                scan_id TEXT NOT NULL,
-                path TEXT NOT NULL,
-                error_type TEXT NOT NULL,
-                message TEXT NOT NULL,
-                FOREIGN KEY (scan_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS ix_scan_sessions_completed_at
-                ON scan_sessions (completed_at_utc DESC);
-            CREATE INDEX IF NOT EXISTS ix_scan_files_extension
-                ON scan_files (scan_id, extension COLLATE NOCASE);
-            CREATE INDEX IF NOT EXISTS ix_scan_files_size
-                ON scan_files (scan_id, size_bytes DESC);
-            """;
-        command.ExecuteNonQuery();
-        EnsureCompletionColumn(connection, transaction);
-        SqliteSchemaMetadata.StampWhenComplete(connection, transaction);
-        transaction.Commit();
-    }
-
-    private static void EnsureCompletionColumn(
-        SqliteConnection connection,
-        SqliteTransaction transaction)
-    {
-        var hasCompletionColumn = false;
-        {
-            using var pragmaCommand = connection.CreateCommand();
-            pragmaCommand.Transaction = transaction;
-            pragmaCommand.CommandText = "PRAGMA table_info(scan_sessions);";
-            using var reader = pragmaCommand.ExecuteReader();
-
-            while (reader.Read())
-            {
-                if (string.Equals(reader.GetString(1), "is_completed", StringComparison.OrdinalIgnoreCase))
-                {
-                    hasCompletionColumn = true;
-                    break;
-                }
-            }
-        }
-
-        if (hasCompletionColumn)
-        {
-            return;
-        }
-
-        using var alterCommand = connection.CreateCommand();
-        alterCommand.Transaction = transaction;
-        alterCommand.CommandText = "ALTER TABLE scan_sessions ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 1;";
-        alterCommand.ExecuteNonQuery();
     }
 
     private sealed class IncrementalScanSessionWriter : IIncrementalScanSessionWriter
