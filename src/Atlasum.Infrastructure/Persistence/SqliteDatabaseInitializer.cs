@@ -5,10 +5,13 @@ namespace Atlasum.Infrastructure.Persistence;
 
 internal static class SqliteDatabaseInitializer
 {
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
     private static readonly ConcurrentDictionary<string, object> PathLocks = new(
-        StringComparer.OrdinalIgnoreCase);
+        PathComparer);
     private static readonly ConcurrentDictionary<string, byte> Initialized = new(
-        StringComparer.OrdinalIgnoreCase);
+        PathComparer);
 
     public static void Ensure(string databasePath)
     {
@@ -58,7 +61,12 @@ internal static class SqliteDatabaseInitializer
     public static void Invalidate(string databasePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-        Initialized.TryRemove(Path.GetFullPath(databasePath), out _);
+        var fullPath = Path.GetFullPath(databasePath);
+        var pathLock = PathLocks.GetOrAdd(fullPath, _ => new object());
+        lock (pathLock)
+        {
+            Initialized.TryRemove(fullPath, out _);
+        }
     }
 
     private const string SchemaSql = """

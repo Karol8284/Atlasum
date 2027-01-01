@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using Atlasum.ConsoleApp;
 using Atlasum.Core.Catalog;
 using Atlasum.Core.Inventory;
@@ -10,6 +12,79 @@ namespace Atlasum.IntegrationTests;
 
 public sealed class SqliteDatabaseMaintenanceServiceTests
 {
+    [Fact]
+    public void RepositoryInitialization_UsesPlatformPathComparison()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "Atlasum.db");
+        var alternatePath = Path.Combine(databaseDirectory, "atlasum.db");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var pathsIdentifyDistinctFiles = !File.Exists(alternatePath);
+            InitializeCompleteSchema(alternatePath);
+
+            var maintenance = new SqliteDatabaseMaintenanceService(databasePath);
+            Assert.True(maintenance.Verify(databasePath).IsValid);
+            Assert.True(maintenance.Verify(alternatePath).IsValid);
+            Assert.Equal(
+                pathsIdentifyDistinctFiles ? 2 : 1,
+                Directory.EnumerateFiles(databaseDirectory, "*.db").Count());
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Invalidate_WaitsForInitializationBeforeRemovingCachedPath()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+
+        try
+        {
+            InitializeCompleteSchema(databasePath);
+            var initializer = typeof(SqliteCatalogRepository).Assembly.GetType(
+                "Atlasum.Infrastructure.Persistence.SqliteDatabaseInitializer", throwOnError: true)!;
+            var locks = Assert.IsType<ConcurrentDictionary<string, object>>(
+                initializer.GetField("PathLocks", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
+            var initialized = Assert.IsType<ConcurrentDictionary<string, byte>>(
+                initializer.GetField("Initialized", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null));
+            var invalidate = initializer.GetMethod("Invalidate", BindingFlags.Public | BindingFlags.Static)!;
+            using var started = new ManualResetEventSlim();
+            Task invalidation;
+            bool completedWhileLocked;
+
+            lock (locks[databasePath])
+            {
+                initialized.TryRemove(databasePath, out _);
+                invalidation = Task.Factory.StartNew(
+                    () =>
+                    {
+                        started.Set();
+                        invalidate.Invoke(null, [databasePath]);
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
+                Assert.True(started.Wait(TimeSpan.FromSeconds(5)));
+                completedWhileLocked = invalidation.Wait(TimeSpan.FromMilliseconds(500));
+                initialized.TryAdd(databasePath, 0);
+            }
+
+            await invalidation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(completedWhileLocked);
+            Assert.False(initialized.ContainsKey(databasePath));
+        }
+        finally
+        {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
     [Fact]
     public void BackupAndRestore_RestoreCatalogSnapshotWithoutOverwritingBackup()
     {
@@ -310,6 +385,7 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
             Assert.Equal(
                 "Preserved across schema migration",
                 restoredAfterRollback.Note);
+            Assert.Empty(new SqliteStorageVolumeRepository(databasePath).List());
         }
         finally
         {
