@@ -38,6 +38,69 @@ internal static class VaultBinaryCodec
         return stream.ToArray();
     }
 
+    internal static Guid ReadVaultId(Stream stream)
+    {
+        if (stream.Length > MaximumFileLength)
+        {
+            throw new VaultCorruptedException("The vault exceeds the supported V1 size limit.");
+        }
+
+        try
+        {
+            using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+            if (!ReadExact(reader, Magic.Length, "magic").SequenceEqual(Magic))
+            {
+                throw new VaultCorruptedException("The selected file is not an Atlasum Vault V1 file.");
+            }
+
+            var major = reader.ReadUInt16();
+            var minor = reader.ReadUInt16();
+            var suite = reader.ReadByte();
+            if (major != MajorVersion || minor != MinorVersion || suite != SuiteVersion)
+            {
+                throw new VaultUnavailableException("The vault format or cryptographic suite is unsupported.");
+            }
+
+            var vaultId = new Guid(ReadExact(reader, 16, "Vault ID"));
+            if (vaultId == Guid.Empty)
+            {
+                throw new VaultCorruptedException("The vault header does not contain a stable Vault ID.");
+            }
+
+            reader.ReadUInt64();
+            reader.ReadUInt64();
+            ReadExact(reader, VaultCrypto.NonceLength, "catalog nonce");
+            var passwordWrapper = ParseWrapper(ReadBlob(reader, MaximumWrapperLength, "password wrapper"));
+            var recoveryWrapper = ParseWrapper(ReadBlob(reader, MaximumWrapperLength, "recovery wrapper"));
+            if (passwordWrapper.Type != VaultWrapperType.Password ||
+                recoveryWrapper.Type != VaultWrapperType.Recovery ||
+                passwordWrapper.Id == recoveryWrapper.Id)
+            {
+                throw new VaultCorruptedException("The wrapper catalog contains invalid or duplicate entries.");
+            }
+
+            ReadExact(reader, VaultCrypto.TagLength, "catalog tag");
+            ReadExact(reader, VaultCrypto.NonceLength, "payload nonce");
+            var payloadLength = reader.ReadInt32();
+            if (payloadLength < 0 || payloadLength > MaximumPayloadLength ||
+                stream.Length - stream.Position != payloadLength)
+            {
+                throw new VaultCorruptedException("The payload length is invalid or the vault contains trailing data.");
+            }
+
+            return vaultId;
+        }
+        catch (VaultException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (
+            exception is EndOfStreamException or IOException or ArgumentException or OverflowException)
+        {
+            throw new VaultCorruptedException("The vault header could not be parsed safely.", exception);
+        }
+    }
+
     internal static VaultFile Parse(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);

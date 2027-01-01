@@ -11,6 +11,8 @@ Sekrety przyjmowane są wyłącznie w hostowej warstwie `Atlasum.Web`. `Applicat
 ## Funkcje
 
 - create lokalnego pliku `.vault`,
+- jawne dodanie istniejącego pliku `.vault`,
+- usunięcie pozycji z listy bez kasowania pliku,
 - jednorazowe pokazanie recovery tokena,
 - lista, status i strukturalna weryfikacja,
 - open dla jednej sesji przeglądarki,
@@ -31,6 +33,25 @@ Sejfy są przechowywane w:
 Web host może użyć innego katalogu przez konfigurację `Atlasum:Vault:Directory`
 (zmienna środowiskowa: `Atlasum__Vault__Directory`). Obraz Docker wskazuje
 `/data/vaults` wewnątrz trwałego wolumenu `/data`.
+
+Lista Vaultów nie jest wynikiem automatycznego skanowania dysku. Host przechowuje
+rejestr jawnie utworzonych albo wybranych plików `.vault`. Istniejące pliki
+z domyślnego katalogu są migrowane do rejestru tylko raz przy pierwszym uruchomieniu
+po przejściu na nową wersję; później aplikacja nie wykrywa nowych plików w tle.
+„Usuń z listy” odłącza wpis rejestru i zamyka jego aktywne sesje, ale nie usuwa
+ani nie przenosi pliku z dysku.
+Katalog może mieć tylko jednego aktywnego właściciela hosta naraz. Drugi proces,
+który wskaże ten sam katalog Vault, otrzyma błąd niedostępności zamiast nadpisywać
+rejestr; blokada jest zwalniana po zamknięciu hosta.
+
+Migracja pomija pojedyncze pliki z uszkodzonym lub nieobsługiwanym nagłówkiem
+albo niedostępne do odczytu; każde pominięcie sygnalizuje komunikatem na stderr.
+Poprawne pliki nadal trafiają do rejestru. Pominięte pliki po naprawieniu wymagają
+jawnego dodania — migracja nie jest ponawiana. Poprawny rejestr zachowuje oczekiwany
+Vault ID również wtedy, gdy plik zniknie lub zostanie podmieniony: taki wpis można
+usunąć z listy, ale nie można otworzyć niewłaściwego sejfu.
+Przywrócenie innej zawartości otwartego sejfu, także kopii z tym samym Vault ID,
+zamyka nieaktualną sesję i jej strumienie przy odświeżeniu stanu sesji.
 
 Backupy:
 
@@ -70,9 +91,14 @@ osobnej decyzji i zmiany formatu/streaming encryption, nie prostego podniesienia
 wartości.
 
 Windows i Android używają natywnego `FilePicker` w hostowym komponencie MAUI.
-Współdzielone `Application` i `Presentation` nie otrzymują hasła, klucza,
-fizycznej ścieżki Vault ani mutującego portu. Provider Android, który nie zwraca
-seekowalnego strumienia i wiarygodnej długości, jest odrzucany fail-closed.
+Rejestracja istniejącego pliku wymaga trwałej, lokalnej ścieżki; MAUI na Androidzie
+może zwrócić ścieżkę kopii tymczasowej w cache dla wybranego URI, dlatego host
+odrzuca takie wskazania zamiast rejestrować nietrwałą kopię. W takim przypadku
+wybierz plik z lokalizacji udostępniającej trwałą ścieżkę albo umieść go w katalogu
+lokalnych sejfów. Współdzielone `Application` i `Presentation` nie otrzymują
+hasła, klucza, fizycznej ścieżki Vault ani mutującego portu. Provider Android,
+który nie zwraca seekowalnego strumienia i wiarygodnej długości, jest odrzucany
+fail-closed.
 
 Anulowanie żądania pozostawia poprzednią generację Vault aktywną. Ostatni
 checkpoint cancellation występuje po zapisaniu tymczasowego pliku i przed

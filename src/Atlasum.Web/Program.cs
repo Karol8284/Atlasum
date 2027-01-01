@@ -94,44 +94,11 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
         return Results.StatusCode(StatusCodes.Status423Locked);
     }
 
-    var openSession = catalog.GetOpenSession(sessionId);
-    if (openSession is null)
-    {
-        return Results.StatusCode(StatusCodes.Status423Locked);
-    }
-
-    var media = openSession.Media
-        .SingleOrDefault(item => item.Id == mediaObjectId);
-    if (media is null)
-    {
-        return Results.NotFound();
-    }
-
-    if (media.Availability != MediaAvailability.AvailableLocal)
-    {
-        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-    }
-
-    var range = MediaRangeParser.Parse(
-        context.Request.Headers.Range.ToString(),
-        media.Length);
-    if (!range.IsValid)
-    {
-        context.Response.Headers.AcceptRanges = "bytes";
-        context.Response.Headers.ContentRange = $"bytes */{media.Length}";
-        return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
-    }
-
-    var start = range.Range?.Start ?? 0;
-    var length = range.Range?.Length ?? media.Length;
-    Stream stream;
+    (MediaObject Media, MediaRangeResult Range, Stream? Stream)? preview;
     try
     {
-        stream = catalog.OpenMediaRead(
-            sessionId,
-            mediaObjectId,
-            start,
-            length);
+        preview = catalog.OpenMediaPreview(
+            sessionId, mediaObjectId, context.Request.Headers.Range.ToString());
     }
     catch (VaultMediaException exception) when (
         exception.FailureState == MediaFailureState.Locked)
@@ -156,7 +123,31 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
     {
         return Results.StatusCode(StatusCodes.Status423Locked);
     }
+    catch (VaultException)
+    {
+        return Results.StatusCode(StatusCodes.Status409Conflict);
+    }
 
+    if (preview is null)
+    {
+        return Results.NotFound();
+    }
+
+    var (media, range, stream) = preview.Value;
+    if (media.Availability != MediaAvailability.AvailableLocal)
+    {
+        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    if (!range.IsValid)
+    {
+        context.Response.Headers.AcceptRanges = "bytes";
+        context.Response.Headers.ContentRange = $"bytes */{media.Length}";
+        return Results.StatusCode(StatusCodes.Status416RangeNotSatisfiable);
+    }
+
+    var start = range.Range?.Start ?? 0;
+    var length = range.Range?.Length ?? media.Length;
     await using (stream)
     {
         context.Response.Headers.AcceptRanges = "bytes";
@@ -190,7 +181,7 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
             context.Response.StatusCode = StatusCodes.Status200OK;
         }
 
-        await stream.CopyToAsync(context.Response.Body, cancellationToken);
+        await stream!.CopyToAsync(context.Response.Body, cancellationToken);
         return Results.Empty;
     }
 });

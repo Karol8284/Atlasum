@@ -10,6 +10,35 @@ public sealed class VaultStoreTests
     private const string NewPassword = "new-correct-horse-battery-7 staple!";
 
     [Fact]
+    public void Vault_id_reader_stops_before_payload_and_retains_structural_validation()
+    {
+        using var workspace = new TestWorkspace();
+        var path = workspace.Path("atlasum.vault");
+        using var creation = VaultStore.Create(path, Password.AsMemory());
+        var bytes = File.ReadAllBytes(path);
+        var file = VaultBinaryCodec.Parse(bytes);
+        using var stream = new MemoryStream(bytes, writable: false);
+
+        Assert.Equal(file.VaultId, VaultBinaryCodec.ReadVaultId(stream));
+        Assert.Equal(bytes.Length - file.Payload.Length, stream.Position);
+        Assert.Equal(file.VaultId, VaultStore.GetVaultId(path));
+
+        File.WriteAllBytes(path, bytes[..^1]);
+        Assert.Throws<VaultCorruptedException>(() => VaultStore.GetVaultId(path));
+        File.WriteAllBytes(path, [.. bytes, 0]);
+        Assert.Throws<VaultCorruptedException>(() => VaultStore.GetVaultId(path));
+        var emptyId = bytes.ToArray();
+        emptyId.AsSpan(13, 16).Clear();
+        File.WriteAllBytes(path, emptyId);
+        Assert.Throws<VaultCorruptedException>(() => VaultStore.GetVaultId(path));
+        bytes[8] = 2;
+        File.WriteAllBytes(path, bytes);
+        Assert.Throws<VaultUnavailableException>(() => VaultStore.GetVaultId(path));
+        File.WriteAllBytes(path, "invalid"u8.ToArray());
+        Assert.Throws<VaultCorruptedException>(() => VaultStore.GetVaultId(path));
+    }
+
+    [Fact]
     public void Create_open_write_read_and_reopen_preserves_synthetic_entry()
     {
         using var workspace = new TestWorkspace();
@@ -36,6 +65,32 @@ public sealed class VaultStoreTests
 
         using var reopened = VaultStore.Open(path, Password.AsMemory());
         Assert.Equal(syntheticContent, reopened.Read("document-001"));
+    }
+
+    [Fact]
+    public void Read_batch_detects_active_file_change_after_callback()
+    {
+        using var workspace = new TestWorkspace();
+        var path = workspace.Path("batch.vault");
+        using (VaultStore.Create(path, Password.AsMemory())) { }
+        using var session = VaultStore.Open(path, Password.AsMemory());
+        session.Write("first", "first-content"u8.ToArray());
+        session.Write("second", "second-content"u8.ToArray());
+        var callbackCount = 0;
+
+        Assert.Throws<VaultCorruptedException>(
+            () => session.ReadBatch(
+                ["first", "second"],
+                (_, content) =>
+                {
+                    callbackCount++;
+                    Assert.NotEmpty(content);
+                    var bytes = File.ReadAllBytes(path);
+                    bytes[^1] ^= 0x20;
+                    File.WriteAllBytes(path, bytes);
+                }));
+
+        Assert.InRange(callbackCount, 1, 2);
     }
 
     [Fact]
