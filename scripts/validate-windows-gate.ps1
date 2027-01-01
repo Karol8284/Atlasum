@@ -171,7 +171,6 @@ if ($workloads -match "(?m)^maui-windows\s") {
             "net10.0-windows10.0.19041.0",
             "-c",
             $Configuration,
-            "-p:AtlasumMauiTargetFrameworks=net10.0-windows10.0.19041.0",
             "--nologo"
         )
     }

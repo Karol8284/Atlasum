@@ -261,7 +261,6 @@ jobs:
           dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj
           -f net10.0-android
           -c Release
-          -p:AtlasumMauiTargetFrameworks=net10.0-android
           -p:AcceptAndroidSDKLicenses=true
 
       - name: Collect Android APK
@@ -307,7 +306,6 @@ jobs:
           dotnet build src/Atlasum.Maui/Atlasum.Maui.csproj
           -f net10.0-windows10.0.19041.0
           -c Release
-          -p:AtlasumMauiTargetFrameworks=net10.0-windows10.0.19041.0
 
       - name: Archive Windows output
         shell: pwsh
