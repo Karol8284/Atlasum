@@ -164,6 +164,7 @@
                                                     <span class="status @(historyVerified ? "status--ready" : "status--warning")">
                                                         @(historyVerified ? "VERIFY PASS" : "VERIFY FAIL")
                                                     </span>
+                                                    <small>Weryfikacja: @FormatTime(entry.Status.LastVerificationAtUtc)</small>
                                                 }
                                                 @if (!string.IsNullOrWhiteSpace(entry.Status.LastError))
                                                 {

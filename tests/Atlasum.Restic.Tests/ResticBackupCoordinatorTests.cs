@@ -190,6 +190,48 @@ public sealed class ResticBackupCoordinatorTests
     }
 
     [Fact]
+    public async Task Concurrent_status_updates_keep_latest_history_in_sync_with_status()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var historyPath = Path.Combine(directory, "status-history.jsonl");
+        try
+        {
+            var job = CreateJob(new BackupTriggerPolicy());
+            var history = new ResticBackupStatusHistory(historyPath);
+            var coordinator = new ResticBackupCoordinator(
+                new RecordingBackupEngine(),
+                [job],
+                statusHistory: history);
+            using var start = new ManualResetEventSlim();
+            var updates = Enumerable.Range(0, 128)
+                .Select(index => Task.Run(() =>
+                {
+                    start.Wait();
+                    coordinator.Pause(
+                        job.JobId,
+                        $"pause-{index}",
+                        TimeSpan.FromSeconds(index + 1));
+                }))
+                .ToArray();
+
+            start.Set();
+            await Task.WhenAll(updates);
+
+            Assert.Equal(
+                Assert.Single(coordinator.GetStatuses()),
+                history.GetLatest(job.JobId));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Running_status_is_recovered_as_failed_after_restart()
     {
         var directory = Path.Combine(

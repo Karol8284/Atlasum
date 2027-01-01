@@ -11,6 +11,7 @@ public sealed class ResticBackupCoordinator
     private readonly ConcurrentDictionary<Guid, BackupJobStatus> _statuses;
     private readonly Dictionary<Guid, DateTimeOffset> _lastScheduleMinute = [];
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _runningCancellations = [];
+    private readonly object _statusSync = new();
     private readonly SemaphoreSlim _triggerGate = new(1, 1);
     private readonly IResticBackupVerificationService? _verificationService;
     private readonly ResticBackupStatusHistory? _statusHistory;
@@ -482,8 +483,12 @@ public sealed class ResticBackupCoordinator
 
     private void SetStatus(BackupJobStatus status)
     {
-        _statusHistory?.Append(status, _timeProvider.GetUtcNow());
-        _statuses[status.JobId] = status;
+        lock (_statusSync)
+        {
+            _statusHistory?.Append(status, _timeProvider.GetUtcNow());
+            _statuses[status.JobId] = status;
+        }
+
         StatusChanged?.Invoke(status);
     }
 
