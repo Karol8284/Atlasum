@@ -67,7 +67,20 @@ public sealed class SqliteDatabaseMaintenanceService
         try
         {
             using var connection = OpenConnection(fullDatabasePath, SqliteOpenMode.ReadOnly);
-            var errors = VerifySchema(connection, requireIdentity: true, requireComplete: true);
+            var schemaVersion = ReadPragmaInteger(connection, "user_version");
+            var errors = VerifySchema(
+                connection,
+                requireIdentity: true,
+                requireComplete: true,
+                expectedSchemaVersion: schemaVersion);
+            if (schemaVersion is not (
+                    SqliteSchemaMetadata.PreviousSchemaVersion or
+                    SqliteSchemaMetadata.SchemaVersion))
+            {
+                errors.Add(
+                    $"The Atlasum database schema version {schemaVersion} is not supported.");
+            }
+
             return new SqliteDatabaseVerificationResult(errors.Count == 0, errors);
         }
         catch (Exception exception) when (exception is SqliteException or IOException or UnauthorizedAccessException)
@@ -80,7 +93,8 @@ public sealed class SqliteDatabaseMaintenanceService
         SqliteConnection connection,
         bool requireIdentity,
         bool requireComplete,
-        bool checkContent = true)
+        bool checkContent = true,
+        int? expectedSchemaVersion = null)
     {
         var errors = checkContent ? ReadIntegrityErrors(connection) : [];
         if (requireIdentity)
@@ -90,9 +104,11 @@ public sealed class SqliteDatabaseMaintenanceService
                 errors.Add("The database is not an Atlasum database.");
             }
 
-            if (ReadPragmaInteger(connection, "user_version") != SqliteSchemaMetadata.SchemaVersion)
+            var schemaVersion =
+                expectedSchemaVersion ?? SqliteSchemaMetadata.SchemaVersion;
+            if (ReadPragmaInteger(connection, "user_version") != schemaVersion)
             {
-                errors.Add($"The Atlasum database schema version must be {SqliteSchemaMetadata.SchemaVersion}.");
+                errors.Add($"The Atlasum database schema version must be {schemaVersion}.");
             }
         }
 
@@ -100,6 +116,12 @@ public sealed class SqliteDatabaseMaintenanceService
 
         foreach (var (tableName, requiredColumns) in SqliteSchemaMetadata.RequiredTableColumns)
         {
+            if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
+                tableName == "schema_migrations")
+            {
+                continue;
+            }
+
             if (!existingTableNames.Contains(tableName))
             {
                 if (requireComplete)
@@ -208,6 +230,34 @@ public sealed class SqliteDatabaseMaintenanceService
         using var source = OpenConnection(sourcePath, SqliteOpenMode.ReadOnly);
         using var destination = OpenConnection(destinationPath, SqliteOpenMode.ReadWriteCreate);
         source.BackupDatabase(destination);
+    }
+
+    internal static string CreateMigrationBackup(
+        string databasePath,
+        int sourceSchemaVersion)
+    {
+        var fullPath = Path.GetFullPath(databasePath);
+        var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff");
+        var outputPath =
+            $"{fullPath}.before-schema-{sourceSchemaVersion}-{timestamp}.db";
+        EnsureSourceExists(fullPath);
+        CopyDatabase(fullPath, outputPath);
+
+        using var connection = OpenConnection(outputPath, SqliteOpenMode.ReadOnly);
+        var errors = VerifySchema(
+            connection,
+            requireIdentity: true,
+            requireComplete: true,
+            checkContent: true,
+            expectedSchemaVersion: sourceSchemaVersion);
+        if (errors.Count > 0)
+        {
+            DeleteIfExists(outputPath);
+            throw new InvalidDataException(
+                $"The pre-migration database backup is invalid: {string.Join("; ", errors)}");
+        }
+
+        return outputPath;
     }
 
     private static SqliteConnection OpenConnection(string databasePath, SqliteOpenMode mode)
@@ -374,6 +424,14 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("maximum_depth", "INTEGER", false),
                 new("excluded_directory_paths_json", "TEXT", true),
                 new("updated_at_utc", "TEXT", true)
+            ],
+            ["schema_migrations"] =
+            [
+                new("id", "INTEGER", true, 1),
+                new("from_version", "INTEGER", true),
+                new("to_version", "INTEGER", true),
+                new("applied_at_utc", "TEXT", true),
+                new("backup_path", "TEXT", false)
             ]
         };
 

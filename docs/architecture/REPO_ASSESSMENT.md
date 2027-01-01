@@ -87,7 +87,7 @@ Co osłabia odbiór dziś:
 | Sejfy w kontenerze | F-05 | utrata przy pierwszym restarcie |
 | Otwarty nagłówek `Host` | F-10 | złośliwa strona może rozmawiać z lokalnym hostem |
 | Niedziałające bramki | F-25, F-26, F-29 | regresje na Windows wyjdą dopiero u użytkownika |
-| Brak migracji schematu SQLite | F-20 | każda zmiana schematu grozi odrzuceniem istniejącej bazy, bo wersja jest sprawdzana dokładnie |
+| Brak migracji schematu SQLite | częściowo naprawione | wersja 1 tworzy zweryfikowaną kopię przed transakcyjną migracją do wersji 2; pełny model skali F2 pozostaje następnym etapem |
 | Wolny start i pełne ładowanie sesji | F-18, F-19 | aplikacja stanie się bezużyteczna po pierwszym skanie całego archiwum |
 | Duże pliki UI i konsoli | rozdział 4 audytu | coraz droższe zmiany i konflikty przy pracy z AI |
 
