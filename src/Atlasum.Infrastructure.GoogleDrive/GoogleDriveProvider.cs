@@ -15,7 +15,8 @@ namespace Atlasum.Infrastructure.GoogleDrive;
 /// </summary>
 public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
 {
-    private const string Scope = DriveService.ScopeConstants.DriveMetadataReadonly;
+    private const string Scope = DriveService.ScopeConstants.DriveReadonly;
+    private const long MaximumPreviewBytes = 32 * 1024 * 1024;
     private const string EncryptedBlobScope = DriveService.ScopeConstants.DriveFile;
     private const string UserId = "atlasum-local-web";
     private static readonly TimeSpan PendingAuthorizationLifetime = TimeSpan.FromMinutes(10);
@@ -359,6 +360,73 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
         }
     }
 
+    /// <inheritdoc />
+    public async Task<GoogleDrivePreviewContent> PreviewAsync(
+        string fileId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+        DriveService drive;
+        lock (_connectionSync)
+        {
+            drive = _drive
+                ?? throw new GoogleDriveException(
+                    "Connect a Google account before requesting a preview.");
+        }
+
+        try
+        {
+            var metadataRequest = drive.Files.Get(fileId);
+            metadataRequest.Fields = "id,name,mimeType,size";
+            metadataRequest.SupportsAllDrives = true;
+            var metadata = await metadataRequest.ExecuteAsync(
+                cancellationToken).ConfigureAwait(false);
+
+            if (!IsSupportedPreviewMimeType(metadata.MimeType))
+            {
+                throw new GoogleDriveException(
+                    "Only JPEG, PNG, WebP, MP4 and WebM previews are supported.");
+            }
+
+            var size = metadata.Size ?? 0;
+            if (size > MaximumPreviewBytes)
+            {
+                throw new GoogleDriveException(
+                    "The Drive preview is larger than the 32 MiB limit.");
+            }
+
+            using var output = new MemoryStream(
+                checked((int)Math.Max(size, 1)));
+            var downloadRequest = drive.Files.Get(fileId);
+            downloadRequest.SupportsAllDrives = true;
+            await downloadRequest.DownloadAsync(
+                output,
+                cancellationToken).ConfigureAwait(false);
+            if (output.Length > MaximumPreviewBytes)
+            {
+                throw new GoogleDriveException(
+                    "The downloaded preview exceeds the 32 MiB limit.");
+            }
+
+            return new GoogleDrivePreviewContent(
+                output.ToArray(),
+                NormalizePreviewMimeType(metadata.MimeType),
+                output.Length);
+        }
+        catch (Google.GoogleApiException exception)
+        {
+            throw new GoogleDriveException(
+                "The Google Drive preview could not be downloaded. Verify access and retry.",
+                exception);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new GoogleDriveException(
+                "Google Drive is unavailable while loading the preview.",
+                exception);
+        }
+    }
+
     /// <summary>
     /// Disposes the current process-local Drive service and clears pending OAuth state.
     /// </summary>
@@ -387,6 +455,26 @@ public sealed class GoogleDriveProvider : IGoogleDriveProvider, IDisposable
     }
 
     private bool IsConnectedUnsafe => _credential is not null && _drive is not null;
+
+    private static bool IsSupportedPreviewMimeType(string? mimeType)
+    {
+        return mimeType?.ToLowerInvariant() switch
+        {
+            "image/jpeg" or "image/png" or "image/webp"
+                or "video/mp4" or "video/webm" => true,
+            _ => false
+        };
+    }
+
+    private static string NormalizePreviewMimeType(string? mimeType)
+    {
+        return mimeType?.ToLowerInvariant() switch
+        {
+            "image/jpeg" or "image/png" or "image/webp"
+                or "video/mp4" or "video/webm" => mimeType.ToLowerInvariant(),
+            _ => "application/octet-stream"
+        };
+    }
 
     private void EnsureConfigured()
     {

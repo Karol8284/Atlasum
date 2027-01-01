@@ -317,6 +317,29 @@ app.MapGet("/drive/callback", async (
         return Results.Redirect("/drive?oauth=failed");
     }
 });
+app.MapGet("/drive/preview/{fileId}", async (
+    string fileId,
+    GoogleDriveWorkspaceService drive,
+    HttpContext context,
+    CancellationToken cancellationToken) =>
+{
+    context.Response.Headers.CacheControl = "private, no-store";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["Referrer-Policy"] = "no-referrer";
+    try
+    {
+        var preview = await drive.PreviewAsync(
+            fileId,
+            cancellationToken);
+        return Results.Bytes(
+            preview.Bytes,
+            preview.MimeType);
+    }
+    catch (GoogleDriveException)
+    {
+        return Results.StatusCode(StatusCodes.Status422UnprocessableEntity);
+    }
+});
 app.MapGet("/media/thumb/{scanId:guid}/{**relativePath}", (
     Guid scanId,
     string relativePath,

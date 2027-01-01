@@ -39,7 +39,7 @@
                 <li>Włącz Google Drive API i dodaj callback: <code>http://localhost:5278/drive/callback</code>.</li>
                 <li>Ustaw lokalnie <code>Atlasum:GoogleDrive:ClientId</code> i <code>Atlasum:GoogleDrive:ClientSecret</code> przez User Secrets lub zmienne środowiskowe.</li>
             </ol>
-            <p class="drive-safety-note">Atlasum prosi wyłącznie o scope <code>drive.metadata.readonly</code>. Nie pobiera zawartości plików i nie wykonuje uploadu ani zmian w Drive.</p>
+            <p class="drive-safety-note">Atlasum prosi o scope <code>drive.readonly</code>. Podgląd pobiera co najwyżej 32 MiB wskazanego pliku do pamięci procesu i nie wykonuje uploadu ani zmian w Drive.</p>
         </section>
     }
     else if (!_status.IsConnected)
@@ -114,6 +114,10 @@
                                         else if (!string.IsNullOrWhiteSpace(item.WebViewLink))
                                         {
                                             <a class="text-link" href="@item.WebViewLink" target="_blank" rel="noopener noreferrer">Otwórz w Google</a>
+                                        }
+                                        @if (CanPreview(item))
+                                        {
+                                            <a class="text-link" href="/drive/preview/@item.Id" target="_blank" rel="noopener noreferrer">Podgląd</a>
                                         }
                                     </td>
                                 </tr>
@@ -227,7 +231,7 @@
 
 @code {
     private readonly List<DriveFolderLocation> _folderStack = [];
-    private GoogleDriveConnectionState _status = new(false, false, "drive.metadata.readonly", null);
+    private GoogleDriveConnectionState _status = new(false, false, "drive.readonly", null);
     private GoogleDriveDirectoryPage _directory = new("root", [], null);
     private GoogleDriveScanResult? _scanResult;
     private GoogleDriveScanProgress? _scanProgress;
@@ -250,7 +254,7 @@
             _status = new GoogleDriveConnectionState(
                 false,
                 false,
-                "drive.metadata.readonly",
+                "drive.readonly",
                 "Google Drive is available only in the local Web host. This host does not load the Drive OAuth adapter.");
             return;
         }
@@ -462,6 +466,17 @@
 
     private static string FormatDate(DateTime? value) =>
         value is null ? "—" : value.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+
+    private static bool CanPreview(GoogleDriveItem item)
+    {
+        return item.SizeBytes is <= 32 * 1024 * 1024 &&
+            item.MimeType switch
+            {
+                "image/jpeg" or "image/png" or "image/webp"
+                    or "video/mp4" or "video/webm" => true,
+                _ => false
+            };
+    }
 
     public void Dispose()
     {
