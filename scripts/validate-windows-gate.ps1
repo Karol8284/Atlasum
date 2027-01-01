@@ -16,6 +16,16 @@ New-Item -ItemType Directory -Force -Path $logsRoot, $packageRoot | Out-Null
 $results = [System.Collections.Generic.List[object]]::new()
 $testCounts = [System.Collections.Generic.List[object]]::new()
 
+function Get-MissingMauiWorkloads {
+    param([string]$Workloads)
+
+    foreach ($workload in @("maui-windows", "maui-android")) {
+        if ($Workloads -notmatch "(?m)^$workload\s") {
+            $workload
+        }
+    }
+}
+
 function Invoke-GateStep {
     param(
         [Parameter(Mandatory)][string]$Name,
@@ -141,11 +151,12 @@ if ($env:OS -ne "Windows_NT") {
 }
 
 $workloads = (& dotnet workload list) -join "`n"
-if ($workloads -notmatch "(?m)^maui-windows\s") {
+$missingMauiWorkloads = @(Get-MissingMauiWorkloads $workloads)
+foreach ($workload in $missingMauiWorkloads) {
     $results.Add([pscustomobject]@{
-        Name = "MAUI Windows workload"
+        Name = "$workload workload"
         Status = "BLOCKED"
-        Error = "Run 'dotnet workload install maui-windows' before the native Windows gate."
+        Error = "Run 'dotnet workload install $workload' before the native Windows gate."
     })
 }
 
@@ -162,7 +173,7 @@ Invoke-GateStep -Name "Console Release build" -CountWarnings -Command {
     Invoke-Dotnet -Arguments @("build", "src/Atlasum.Console/Atlasum.Console.csproj", "-c", $Configuration, "--nologo")
 }
 
-if ($workloads -match "(?m)^maui-windows\s") {
+if ($missingMauiWorkloads.Count -eq 0) {
     Invoke-GateStep -Name "Windows MAUI Release build" -CountWarnings -Command {
         Invoke-Dotnet -Arguments @(
             "build",
@@ -184,6 +195,23 @@ Invoke-GateStep -Name "Windows backup worker Release build" -CountWarnings -Comm
         $Configuration,
         "--nologo"
     )
+}
+
+$workerPath = Get-ChildItem `
+    (Join-Path $repositoryRoot "src/Atlasum.BackupWorker/bin/Release") `
+    -Filter "Atlasum.BackupWorker.exe" `
+    -Recurse |
+    Select-Object -First 1 -ExpandProperty FullName
+Invoke-GateStep "Windows backup worker Task Scheduler smoke" {
+    if ([string]::IsNullOrWhiteSpace($workerPath)) {
+        throw "The Windows backup worker executable was not produced."
+    }
+
+    & (Join-Path $repositoryRoot "scripts/test-windows-backup-worker.ps1") `
+        -WorkerPath $workerPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows backup worker Task Scheduler smoke failed."
+    }
 }
 
 Invoke-GateStep "Vault NuGet pack" {
