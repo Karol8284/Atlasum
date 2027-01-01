@@ -2,11 +2,29 @@ using Atlasum.Application.Scanning;
 using Atlasum.Core.Inventory;
 using Atlasum.Core.Storage;
 using Atlasum.Infrastructure.Persistence;
+using Atlasum.Infrastructure.Scanning;
 
 namespace Atlasum.IntegrationTests;
 
 public sealed class ScanWorkspaceServiceTests
 {
+    [Fact]
+    public void LocalVolumeIdentity_UsesSerialWithoutCapacity()
+    {
+        var provider = new LocalStorageVolumeIdentityProvider();
+        var resolved = provider.TryResolve(Path.GetTempPath(), out var identity);
+
+        if (!resolved)
+        {
+            Assert.Null(identity);
+            return;
+        }
+
+        Assert.True(OperatingSystem.IsWindows());
+        Assert.NotNull(identity);
+        Assert.Equal($"windows-volume:{identity.SerialNumber}", identity.Identity);
+    }
+
     [Fact]
     public void Execute_PersistsCompletedSessionAndReportsStructuredProgress()
     {
