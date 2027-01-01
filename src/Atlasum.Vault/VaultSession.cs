@@ -66,6 +66,49 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
+    /// Reads a bounded set of entries with one full active-file validation at the
+    /// beginning and end of the operation. Copies are zeroed after each callback.
+    /// </summary>
+    public void ReadBatch(
+        IReadOnlyList<string> entryNames,
+        Action<string, byte[]> consume)
+    {
+        ArgumentNullException.ThrowIfNull(entryNames);
+        ArgumentNullException.ThrowIfNull(consume);
+        EnsureOpen();
+        EnsureActiveFileUnchanged();
+        var stamp = GetActiveFileStamp();
+
+        try
+        {
+            foreach (var entryName in entryNames)
+            {
+                EnsureOpen();
+                VaultPayloadCodec.ValidateName(entryName);
+                EnsureActiveFileStampUnchanged(stamp);
+                if (!_document.Entries.TryGetValue(entryName, out var value))
+                {
+                    throw new KeyNotFoundException($"The vault entry does not exist: {entryName}");
+                }
+
+                var content = value.ToArray();
+                try
+                {
+                    consume(entryName, content);
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(content);
+                }
+            }
+        }
+        finally
+        {
+            EnsureActiveFileUnchanged();
+        }
+    }
+
+    /// <summary>
     /// Lists decrypted entry names and sizes without exposing storage paths.
     /// </summary>
     public IReadOnlyList<(string Name, long Length)> ListEntries()
@@ -669,6 +712,24 @@ public sealed class VaultSession : IDisposable, IAsyncDisposable
         catch (UnauthorizedAccessException exception)
         {
             throw new VaultUnavailableException("The active vault file is not accessible.", exception);
+        }
+    }
+
+    private (long Length, long LastWriteTicks) GetActiveFileStamp()
+    {
+        var info = new FileInfo(_vaultPath);
+        return (info.Length, info.LastWriteTimeUtc.Ticks);
+    }
+
+    private void EnsureActiveFileStampUnchanged(
+        (long Length, long LastWriteTicks) expected)
+    {
+        var current = GetActiveFileStamp();
+        if (current.Length != expected.Length ||
+            current.LastWriteTicks != expected.LastWriteTicks)
+        {
+            throw new VaultCorruptedException(
+                "The active vault file changed during the batch read.");
         }
     }
 

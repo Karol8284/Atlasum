@@ -502,48 +502,77 @@ public static class ProjectBackupService
             }
         }
 
+        var plannedFiles = new List<(ProjectFileRecord Record, string DestinationPath)>();
         foreach (var file in filesToRestore)
         {
             try
             {
                 var relativePath = StripPrefix(file.LogicalPath, prefix);
-                var destinationPath = LogicalPathValidator.ResolveSafeDestination(rootFull, relativePath);
+                var destinationPath = LogicalPathValidator.ResolveSafeDestination(
+                    rootFull,
+                    relativePath);
                 if (File.Exists(destinationPath) && !overwrite)
                 {
                     skipped++;
                     continue;
                 }
 
-                var content = session.Read(file.OpaquePath);
-                try
-                {
-                    var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));
-                    if (!string.Equals(actualHash, file.ContentHash, StringComparison.OrdinalIgnoreCase) ||
-                        content.LongLength != file.Length)
-                    {
-                        throw new VaultCorruptedException(
-                            $"SHA-256 or length verification failed for '{file.LogicalPath}'.");
-                    }
-
-                    Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
-                    File.WriteAllBytes(destinationPath, content);
-                    File.SetLastWriteTimeUtc(destinationPath, file.LastWriteTimeUtc.UtcDateTime);
-                    restored++;
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(content);
-                }
+                plannedFiles.Add((file, destinationPath));
             }
             catch (Exception exception) when (
                 exception is ArgumentException
-                or KeyNotFoundException
-                or VaultException
                 or IOException
                 or UnauthorizedAccessException)
             {
                 errors.Add($"{file.LogicalPath}: {exception.Message}");
             }
+        }
+
+        var plannedIndex = 0;
+        try
+        {
+            if (plannedFiles.Count > 0)
+            {
+                session.ReadBatch(
+                    plannedFiles.Select(item => item.Record.OpaquePath).ToArray(),
+                    (_, content) =>
+                    {
+                        var (file, destinationPath) = plannedFiles[plannedIndex++];
+                        try
+                        {
+                            var actualHash = Convert.ToHexStringLower(SHA256.HashData(content));
+                            if (!string.Equals(actualHash, file.ContentHash, StringComparison.OrdinalIgnoreCase) ||
+                                content.LongLength != file.Length)
+                            {
+                                throw new VaultCorruptedException(
+                                    $"SHA-256 or length verification failed for '{file.LogicalPath}'.");
+                            }
+
+                            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+                            File.WriteAllBytes(destinationPath, content);
+                            File.SetLastWriteTimeUtc(
+                                destinationPath,
+                                file.LastWriteTimeUtc.UtcDateTime);
+                            restored++;
+                        }
+                        catch (Exception exception) when (
+                            exception is ArgumentException
+                            or KeyNotFoundException
+                            or VaultException
+                            or IOException
+                            or UnauthorizedAccessException)
+                        {
+                            errors.Add($"{file.LogicalPath}: {exception.Message}");
+                        }
+                    });
+            }
+        }
+        catch (Exception exception) when (
+            exception is VaultException
+            or IOException
+            or UnauthorizedAccessException)
+        {
+            errors.Add($"Vault: {exception.Message}");
         }
 
         return new ProjectRestoreReport(prefix, rootFull, restored, skipped, errors);

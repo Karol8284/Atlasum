@@ -68,6 +68,32 @@ public sealed class VaultStoreTests
     }
 
     [Fact]
+    public void Read_batch_detects_active_file_change_after_callback()
+    {
+        using var workspace = new TestWorkspace();
+        var path = workspace.Path("batch.vault");
+        using (VaultStore.Create(path, Password.AsMemory())) { }
+        using var session = VaultStore.Open(path, Password.AsMemory());
+        session.Write("first", "first-content"u8.ToArray());
+        session.Write("second", "second-content"u8.ToArray());
+        var callbackCount = 0;
+
+        Assert.Throws<VaultCorruptedException>(
+            () => session.ReadBatch(
+                ["first", "second"],
+                (_, content) =>
+                {
+                    callbackCount++;
+                    Assert.NotEmpty(content);
+                    var bytes = File.ReadAllBytes(path);
+                    bytes[^1] ^= 0x20;
+                    File.WriteAllBytes(path, bytes);
+                }));
+
+        Assert.InRange(callbackCount, 1, 2);
+    }
+
+    [Fact]
     public void Wrong_password_is_rejected_without_changing_vault()
     {
         using var workspace = new TestWorkspace();
