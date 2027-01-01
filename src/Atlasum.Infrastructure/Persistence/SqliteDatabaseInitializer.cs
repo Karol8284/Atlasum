@@ -32,6 +32,7 @@ internal static class SqliteDatabaseInitializer
                 Directory.CreateDirectory(directory);
             }
 
+            using var schemaLock = SqliteSchemaMetadata.AcquireMigrationLock(fullPath);
             SqliteSchemaMetadata.ValidateExistingDatabase(fullPath);
             using var connection = new SqliteConnection(
                 new SqliteConnectionStringBuilder

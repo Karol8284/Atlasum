@@ -172,7 +172,6 @@ internal static class SqliteSchemaMetadata
 
     private static void MigrateLegacySchema(string databasePath)
     {
-        using var migrationLock = AcquireMigrationLock(databasePath);
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -220,7 +219,6 @@ internal static class SqliteSchemaMetadata
 
     private static void MigrateVersion1ToVersion2(string databasePath)
     {
-        using var migrationLock = AcquireMigrationLock(databasePath);
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -302,7 +300,7 @@ internal static class SqliteSchemaMetadata
         }
     }
 
-    private static FileStream AcquireMigrationLock(string databasePath)
+    public static FileStream AcquireMigrationLock(string databasePath)
     {
         var lockPath = databasePath + ".schema-migration.lock";
         for (var attempt = 0; attempt < 200; attempt++)
@@ -324,7 +322,7 @@ internal static class SqliteSchemaMetadata
         }
 
         throw new IOException(
-            $"Another Atlasum host is migrating the database: {databasePath}");
+            $"Another Atlasum host is initializing or migrating the database: {databasePath}");
     }
 
     private static void EnsureSchemaMigrationsTable(

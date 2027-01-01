@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using Atlasum.ConsoleApp;
 using Atlasum.Core.Catalog;
@@ -613,6 +614,80 @@ public sealed class SqliteDatabaseMaintenanceServiceTests
         }
         finally
         {
+            Directory.Delete(databaseDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task NewDatabaseInitialization_IsSerializedAcrossProcesses()
+    {
+        var databaseDirectory = CreateTemporaryDirectory();
+        var databasePath = Path.Combine(databaseDirectory, "atlasum.db");
+        var consoleAssembly = typeof(ConsoleApplication).Assembly.Location;
+        using var first = new Process();
+        using var second = new Process();
+        var started = new List<Process>();
+
+        try
+        {
+            foreach (var process in new[] { first, second })
+            {
+                process.StartInfo = new ProcessStartInfo("dotnet")
+                {
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                process.StartInfo.ArgumentList.Add(consoleAssembly);
+                process.StartInfo.ArgumentList.Add("--database");
+                process.StartInfo.ArgumentList.Add(databasePath);
+                process.StartInfo.ArgumentList.Add("profile");
+                process.StartInfo.ArgumentList.Add("list");
+            }
+
+            bool databaseCreatedWhileLocked;
+            bool firstExitedWhileLocked;
+            bool secondExitedWhileLocked;
+            using (new FileStream(
+                       databasePath + ".schema-migration.lock",
+                       FileMode.OpenOrCreate,
+                       FileAccess.ReadWrite,
+                       FileShare.None))
+            {
+                Assert.True(first.Start());
+                started.Add(first);
+                Assert.True(second.Start());
+                started.Add(second);
+                await Task.Delay(1000);
+                databaseCreatedWhileLocked = File.Exists(databasePath);
+                firstExitedWhileLocked = first.HasExited;
+                secondExitedWhileLocked = second.HasExited;
+            }
+
+            await Task.WhenAll(first.WaitForExitAsync(), second.WaitForExitAsync())
+                .WaitAsync(TimeSpan.FromSeconds(15));
+            var firstError = await first.StandardError.ReadToEndAsync();
+            var secondError = await second.StandardError.ReadToEndAsync();
+
+            Assert.False(databaseCreatedWhileLocked);
+            Assert.False(firstExitedWhileLocked);
+            Assert.False(secondExitedWhileLocked);
+            Assert.True(first.ExitCode == 0, firstError);
+            Assert.True(second.ExitCode == 0, secondError);
+            Assert.True(new SqliteDatabaseMaintenanceService(databasePath).Verify(databasePath).IsValid);
+            Assert.Empty(Directory.EnumerateFiles(databaseDirectory, "*.before-schema-*.db"));
+        }
+        finally
+        {
+            foreach (var process in started)
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+            }
+
             Directory.Delete(databaseDirectory, recursive: true);
         }
     }
