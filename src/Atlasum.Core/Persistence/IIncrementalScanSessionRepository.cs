@@ -7,11 +7,13 @@ public interface IIncrementalScanSessionRepository : IScanSessionRepository
 {
     /// <summary>
     /// Starts an incomplete session that remains unavailable to reports until it is completed.
+    /// When preserveMissingFiles is true, publication does not infer deletions from absent entries.
     /// </summary>
     IIncrementalScanSessionWriter Begin(
         string rootPath,
         DateTime startedAtUtc,
-        long? storageVolumeId = null);
+        long? storageVolumeId = null,
+        bool preserveMissingFiles = false);
 
     /// <summary>
     /// Lists incomplete sessions so a host can present an explicit recovery decision.

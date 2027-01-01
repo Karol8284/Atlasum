@@ -593,6 +593,95 @@ public sealed class SqliteScanSessionRepositoryTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RootMatching_IsPlatformDependentAndPreservesStoredRoots(bool useSave)
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        var rootPath = Path.Combine(Path.GetTempPath(), "Atlasum.Tests", "Årchiv");
+        var caseDistinctRoot = Path.Combine(Path.GetTempPath(), "Atlasum.Tests", "årCHIV");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            Guid initialScanId;
+            Guid caseDistinctScanId;
+
+            using (var initial = repository.Begin(rootPath, DateTime.UnixEpoch))
+            {
+                initialScanId = initial.ScanId;
+                initial.Append([CreateFile("old.txt", 10)], []);
+                initial.Complete(DateTime.UnixEpoch.AddSeconds(1));
+            }
+
+            if (useSave)
+            {
+                var caseDistinct = ScanSession.Create(caseDistinctRoot,
+                    DateTime.UnixEpoch.AddMinutes(1), DateTime.UnixEpoch.AddMinutes(2),
+                    [CreateFile("new.txt", 20)], []);
+                caseDistinctScanId = caseDistinct.Id;
+                repository.Save(caseDistinct);
+            }
+            else
+            {
+                using var caseDistinct = repository.Begin(
+                    caseDistinctRoot, DateTime.UnixEpoch.AddMinutes(1));
+                caseDistinctScanId = caseDistinct.ScanId;
+                caseDistinct.Append([CreateFile("new.txt", 20)], []);
+                caseDistinct.Complete(DateTime.UnixEpoch.AddMinutes(2));
+            }
+
+            Assert.Equal(
+                Path.GetFullPath(rootPath),
+                repository.Get(initialScanId)!.RootPath);
+            Assert.Equal(
+                Path.GetFullPath(caseDistinctRoot),
+                repository.Get(caseDistinctScanId)!.RootPath);
+            Assert.Equal(["new.txt"], repository.Get(caseDistinctScanId)!.Files
+                .Select(file => file.RelativePath));
+
+            using var connection = new SqliteConnection(
+                $"Data Source={databasePath};Mode=ReadOnly;Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT base_scan_id
+                FROM scan_sessions
+                WHERE id = $scanId;
+                """;
+            command.Parameters.AddWithValue(
+                "$scanId",
+                caseDistinctScanId.ToString("D"));
+
+            Assert.Equal(OperatingSystem.IsWindows()
+                ? initialScanId.ToString("D") : (object)DBNull.Value, command.ExecuteScalar());
+
+            command.CommandText = """
+                SELECT relative_path, is_deleted
+                FROM scan_files
+                WHERE scan_id = $scanId
+                ORDER BY relative_path COLLATE BINARY;
+                """;
+            using var reader = command.ExecuteReader();
+            var persistedChanges = new List<(string Path, bool IsDeleted)>();
+            while (reader.Read())
+            {
+                persistedChanges.Add((reader.GetString(0), reader.GetInt32(1) == 1));
+            }
+
+            Assert.Equal(
+                OperatingSystem.IsWindows()
+                    ? [("new.txt", false), ("old.txt", true)]
+                    : [("new.txt", false)],
+                persistedChanges);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
     private static string CreateTemporaryDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), "Atlasum.Tests", Guid.NewGuid().ToString("N"));

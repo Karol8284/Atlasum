@@ -84,8 +84,18 @@ odczytuje atrybuty, rozmiar i czasy z `FileSystemEnumerable`, bez osobnego
 odpytania systemu o każdy plik. Sesja z błędem odczytu nie publikuje tombstone’ów:
 brak wpisu przy niepełnym skanie zachowuje poprzedni stan zamiast interpretować
 nieznany obszar jako usunięcie.
+To samo konserwatywne zachowanie obowiązuje, gdy opcje pomijają katalogi,
+ograniczają głębokość lub wyłączają wpisy hidden/system albo reparse points:
+cała sesja nie publikuje tombstone’ów, ale nadal zapisuje odkryte zmiany.
+Dotyczy to zapisu strumieniowego i pełnego zapisu przez `Save`.
+Nie zapisujemy sztucznych błędów ani nowych metadanych schematu; polityka
+zachowania brakujących plików jest przekazywana na czas publikacji.
+Potwierdzenie usunięć również w pozostałej części drzewa wymaga późniejszego
+skanu bez tych ograniczeń.
 Przy nakładających się skanach baza delty jest wybierana w transakcji
 zakończenia, z najnowszej ukończonej sesji dla tego samego katalogu i woluminu.
+Katalog jest porównywany przez kolację SQLite zgodną z `OrdinalIgnoreCase`
+na Windowsie i `Ordinal` na pozostałych platformach, bez zmiany zapisanej ścieżki.
 Wybór pomija sesje mające ukończonego następcę, aby jednakowe lub odwrócone
 czasy zakończenia nie cofały bazy w istniejącym łańcuchu.
 Przy wielu historycznych gałęziach końcówki są porządkowane według maksymalnego

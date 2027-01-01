@@ -11,6 +11,7 @@ public sealed class SqliteScanSessionRepository :
     IIncrementalScanSessionRepository,
     IScanFileQueryRepository
 {
+    private const string RootPathCollation = "ATLASUM_ROOT";
     private const string EffectiveFilesCte = """
         WITH RECURSIVE
         scan_lineage(scan_id, base_scan_id, depth) AS (
@@ -90,7 +91,10 @@ public sealed class SqliteScanSessionRepository :
 
         if (baseScanId is Guid previousScanId)
         {
-            InsertRemovedFiles(connection, transaction, session.Id, previousScanId);
+            if (!session.PreserveMissingFiles)
+            {
+                InsertRemovedFiles(connection, transaction, session.Id, previousScanId);
+            }
             DeleteUnchangedFiles(connection, transaction, session.Id, previousScanId);
         }
 
@@ -101,7 +105,8 @@ public sealed class SqliteScanSessionRepository :
     public IIncrementalScanSessionWriter Begin(
         string rootPath,
         DateTime startedAtUtc,
-        long? storageVolumeId = null)
+        long? storageVolumeId = null,
+        bool preserveMissingFiles = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
 
@@ -122,7 +127,7 @@ public sealed class SqliteScanSessionRepository :
         transaction.Commit();
 
         return new IncrementalScanSessionWriter(
-            _connectionString, scanId, normalizedRootPath, storageVolumeId);
+            _connectionString, scanId, normalizedRootPath, storageVolumeId, preserveMissingFiles);
     }
 
     /// <inheritdoc />
@@ -550,7 +555,7 @@ public sealed class SqliteScanSessionRepository :
                 SELECT id, base_scan_id, completed_at_utc
                 FROM scan_sessions
                 WHERE is_completed = 1
-                  AND root_path = $rootPath
+                  AND root_path COLLATE ATLASUM_ROOT = $rootPath
                   AND storage_volume_id IS $storageVolumeId
                   AND NOT EXISTS (
                       SELECT 1
@@ -697,7 +702,18 @@ public sealed class SqliteScanSessionRepository :
     {
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
+        RegisterRootPathCollation(connection);
         return connection;
+    }
+
+    private static void RegisterRootPathCollation(SqliteConnection connection)
+    {
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        connection.CreateCollation(
+            RootPathCollation,
+            (left, right) => string.Compare(left, right, comparison));
     }
 
     private sealed class IncrementalScanSessionWriter : IIncrementalScanSessionWriter
@@ -705,6 +721,7 @@ public sealed class SqliteScanSessionRepository :
         private readonly string _connectionString;
         private readonly string _rootPath;
         private readonly long? _storageVolumeId;
+        private readonly bool _preserveMissingFiles;
         private bool _completed;
         private bool _disposed;
 
@@ -712,11 +729,13 @@ public sealed class SqliteScanSessionRepository :
             string connectionString,
             Guid scanId,
             string rootPath,
-            long? storageVolumeId)
+            long? storageVolumeId,
+            bool preserveMissingFiles)
         {
             _connectionString = connectionString;
             _rootPath = rootPath;
             _storageVolumeId = storageVolumeId;
+            _preserveMissingFiles = preserveMissingFiles;
             ScanId = scanId;
         }
 
@@ -769,7 +788,10 @@ public sealed class SqliteScanSessionRepository :
                 connection, transaction, _rootPath, _storageVolumeId);
             if (latestScanId is Guid baseScanId)
             {
-                InsertRemovedFiles(connection, transaction, ScanId, baseScanId);
+                if (!_preserveMissingFiles)
+                {
+                    InsertRemovedFiles(connection, transaction, ScanId, baseScanId);
+                }
                 DeleteUnchangedFiles(connection, transaction, ScanId, baseScanId);
             }
 
@@ -831,6 +853,7 @@ public sealed class SqliteScanSessionRepository :
         {
             var connection = new SqliteConnection(_connectionString);
             connection.Open();
+            RegisterRootPathCollation(connection);
             return connection;
         }
     }

@@ -15,6 +15,12 @@ public sealed record ScanSession(
     long? StorageVolumeId = null)
 {
     /// <summary>
+    /// Gets whether publication must retain missing baseline files because enumeration was scoped.
+    /// This write policy is not part of the reconstructed effective snapshot.
+    /// </summary>
+    public bool PreserveMissingFiles { get; init; }
+
+    /// <summary>
     /// Creates a new scan session after validating its identifying data.
     /// </summary>
     public static ScanSession Create(
@@ -23,7 +29,8 @@ public sealed record ScanSession(
         DateTime completedAtUtc,
         IReadOnlyList<FileRecord> files,
         IReadOnlyList<ScanError> errors,
-        long? storageVolumeId = null)
+        long? storageVolumeId = null,
+        bool preserveMissingFiles = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
         ArgumentNullException.ThrowIfNull(files);
@@ -43,6 +50,9 @@ public sealed record ScanSession(
             completedAtUtc.ToUniversalTime(),
             files.ToArray(),
             errors.ToArray(),
-            storageVolumeId);
+            storageVolumeId)
+        {
+            PreserveMissingFiles = preserveMissingFiles
+        };
     }
 }

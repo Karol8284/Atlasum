@@ -1,12 +1,100 @@
 using Atlasum.Application.Scanning;
 using Atlasum.Core.Inventory;
+using Atlasum.Core.Persistence;
 using Atlasum.Core.Storage;
+using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.Persistence;
 
 namespace Atlasum.IntegrationTests;
 
 public sealed class ScanWorkspaceServiceTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Execute_ScopedScanPreservesExcludedFilesUntilAnUnrestrictedScan(
+        bool useDepthLimit,
+        bool useSave)
+    {
+        var directory = CreateTemporaryDirectory();
+        var root = Directory.CreateDirectory(Path.Combine(directory, "root")).FullName;
+        Directory.CreateDirectory(Path.Combine(root, "private"));
+        File.WriteAllText(Path.Combine(root, "private", "keep.txt"), "keep");
+        File.WriteAllText(Path.Combine(root, "removed.txt"), "removed");
+        File.WriteAllText(Path.Combine(root, "visible.txt"), "before");
+
+        try
+        {
+            var repository = new SqliteScanSessionRepository(Path.Combine(directory, "atlasum.db"));
+            IScanSessionRepository target = useSave ? new SaveOnlyRepository(repository) : repository;
+            var service = new ScanWorkspaceService(new LocalFileSystemScanner(), target);
+            var fullOptions = new ScanOptions
+            {
+                IncludeHiddenAndSystemFiles = true,
+                FollowReparsePoints = true
+            };
+            service.Execute(new ScanWorkspaceRequest(root, fullOptions));
+            File.Delete(Path.Combine(root, "removed.txt"));
+            File.WriteAllText(Path.Combine(root, "visible.txt"), "after update");
+            var scopedOptions = useDepthLimit
+                ? fullOptions with { MaximumDepth = 0 }
+                : fullOptions with { ExcludedDirectoryPaths = ["private"] };
+
+            var scoped = service.Execute(new ScanWorkspaceRequest(root, scopedOptions));
+            var effective = repository.Get(scoped.ScanId)!;
+
+            Assert.Empty(effective.Errors);
+            Assert.Equal(3, effective.Files.Count);
+            Assert.Contains(effective.Files, file => file.RelativePath == Path.Combine("private", "keep.txt"));
+            Assert.Equal(12, effective.Files.Single(file => file.RelativePath == "visible.txt").SizeBytes);
+            Assert.NotNull(repository.GetFile(scoped.ScanId, "removed.txt"));
+
+            var full = service.Execute(new ScanWorkspaceRequest(root, fullOptions));
+            Assert.Null(repository.GetFile(full.ScanId, "removed.txt"));
+            Assert.Equal(2, repository.Get(full.ScanId)!.Files.Count);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    public void Execute_AttributeFilteringPreservesMissingBaselineWithoutInventingErrors(
+        bool includeHidden,
+        bool followReparsePoints,
+        bool useSave)
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var repository = new SqliteScanSessionRepository(Path.Combine(directory, "atlasum.db"));
+            IScanSessionRepository target = useSave ? new SaveOnlyRepository(repository) : repository;
+            repository.Save(ScanSession.Create(Path.GetTempPath(), DateTime.UnixEpoch,
+                DateTime.UnixEpoch, [CreateFile("filtered.txt", 10)], []));
+            var service = new ScanWorkspaceService(new StubFileScanner([]), target);
+            var result = service.Execute(new ScanWorkspaceRequest(Path.GetTempPath(), new ScanOptions
+            {
+                IncludeHiddenAndSystemFiles = includeHidden,
+                FollowReparsePoints = followReparsePoints
+            }));
+
+            Assert.Empty(result.Report.Errors);
+            Assert.Empty(repository.Get(result.ScanId)!.Errors);
+            Assert.NotNull(repository.GetFile(result.ScanId, "filtered.txt"));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [Fact]
     public void Execute_PersistsCompletedSessionAndReportsStructuredProgress()
     {
@@ -188,5 +276,13 @@ public sealed class ScanWorkspaceServiceTests
         {
             return new DateTimeOffset(utcNow, TimeSpan.Zero);
         }
+    }
+
+    private sealed class SaveOnlyRepository(SqliteScanSessionRepository repository) : IScanSessionRepository
+    {
+        public void Save(ScanSession session) => repository.Save(session);
+        public ScanSession? Get(Guid scanId) => repository.Get(scanId);
+        public ScanSession? GetLatest() => repository.GetLatest();
+        public IReadOnlyList<ScanSessionSummary> ListRecent(int take) => repository.ListRecent(take);
     }
 }

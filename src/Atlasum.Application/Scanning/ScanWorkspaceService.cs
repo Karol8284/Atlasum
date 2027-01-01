@@ -79,7 +79,8 @@ public sealed class ScanWorkspaceService
         using var writer = repository.Begin(
             rootPath,
             metrics.StartedAtUtc,
-            storageVolumeId);
+            storageVolumeId,
+            PreserveMissingFiles(scanOptions));
         var files = new List<FileRecord>(PersistenceBatchSize);
         var errors = new List<ScanError>(PersistenceBatchSize);
 
@@ -144,10 +145,17 @@ public sealed class ScanWorkspaceService
             completedAtUtc,
             files,
             errors,
-            storageVolumeId);
+            storageVolumeId,
+            PreserveMissingFiles(scanOptions));
         _scanSessionRepository.Save(session);
         return session.Id;
     }
+
+    private static bool PreserveMissingFiles(ScanOptions options) =>
+        !options.IncludeHiddenAndSystemFiles ||
+        !options.FollowReparsePoints ||
+        options.MaximumDepth is not null ||
+        options.ExcludedDirectoryPaths.Any(path => !string.IsNullOrWhiteSpace(path));
 
     private void RegisterScanEvent(
         ScanEvent scanEvent,
