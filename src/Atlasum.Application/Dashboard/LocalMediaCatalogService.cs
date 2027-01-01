@@ -63,6 +63,20 @@ public sealed class LocalMediaCatalogService
             page.TotalCount);
     }
 
+    public IReadOnlyList<MediaMonthSummary> GetTimeline(
+        MediaKind kind = MediaKind.All)
+    {
+        var latest = _scanSessionRepository.ListRecent(1).FirstOrDefault();
+        if (latest is null)
+        {
+            return [];
+        }
+
+        return _scanFileQueryRepository.ListMediaTimeline(
+            latest.Id,
+            kind);
+    }
+
     private MediaMetadata ReadMetadata(
         ScanSessionSummary latest,
         FileRecord file)

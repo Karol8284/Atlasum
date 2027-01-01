@@ -407,6 +407,38 @@ public sealed class SqliteScanSessionRepository :
         return new ScanMediaPage(files, totalCount);
     }
 
+    public IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+        Guid scanId,
+        MediaKind kind)
+    {
+        using var connection = OpenConnection();
+        var mediaPredicate = GetMediaPredicate(kind);
+        using var command = connection.CreateCommand();
+        command.CommandText = EffectiveFilesCte + $"""
+            SELECT substr(last_write_time_utc, 1, 7),
+                   COUNT(*),
+                   COALESCE(SUM(size_bytes), 0)
+            FROM effective_files
+            WHERE {mediaPredicate}
+            GROUP BY substr(last_write_time_utc, 1, 7)
+            ORDER BY substr(last_write_time_utc, 1, 7) DESC;
+            """;
+        command.Parameters.AddWithValue(
+            "$effectiveScanId",
+            scanId.ToString("D"));
+
+        var timeline = new List<MediaMonthSummary>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            timeline.Add(new MediaMonthSummary(
+                reader.GetString(0),
+                reader.GetInt64(1),
+                reader.GetInt64(2)));
+        }
+        return timeline;
+    }
+
     private static string GetMediaPredicate(MediaKind kind)
     {
         return kind switch

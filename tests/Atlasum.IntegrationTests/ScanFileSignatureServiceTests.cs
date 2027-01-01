@@ -182,6 +182,11 @@ public sealed class ScanFileSignatureServiceTests
                 filtered.Length);
         }
 
+        public IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+            Guid requestedId,
+            MediaKind kind) =>
+            [];
+
         public FileRecord? GetFile(Guid requestedId, string relativePath) =>
             files.FirstOrDefault(file =>
                 string.Equals(

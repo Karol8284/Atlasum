@@ -558,6 +558,45 @@ public sealed class SqliteScanSessionRepositoryTests
     }
 
     [Fact]
+    public void ListMediaTimeline_GroupsMediaByModificationMonth()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var january = CreateFile("photo.jpg", 10) with
+            {
+                LastWriteTimeUtc = new DateTime(2026, 1, 12, 0, 0, 0, DateTimeKind.Utc)
+            };
+            var february = CreateFile("movie.mp4", 20) with
+            {
+                LastWriteTimeUtc = new DateTime(2026, 2, 12, 0, 0, 0, DateTimeKind.Utc)
+            };
+            var session = ScanSession.Create(
+                Path.GetTempPath(),
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [january, february],
+                []);
+            repository.Save(session);
+
+            var timeline = repository.ListMediaTimeline(
+                session.Id,
+                MediaKind.All);
+
+            Assert.Equal(
+                ["2026-02", "2026-01"],
+                timeline.Select(month => month.Month));
+            Assert.Equal(20, timeline[0].TotalSizeBytes);
+            Assert.Equal(10, timeline[1].TotalSizeBytes);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void IncompleteSession_CanBeListedAndExplicitlyDiscarded()
     {
         var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");

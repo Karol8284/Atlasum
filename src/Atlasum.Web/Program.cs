@@ -1,6 +1,10 @@
 using Atlasum.Application.Backup;
 using Atlasum.Application.GoogleDrive;
+using Atlasum.Application.Dashboard;
+using Atlasum.Core.Inventory;
+using Atlasum.Core.Persistence;
 using Atlasum.Core.GoogleDrive;
+using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.Persistence;
 using Atlasum.Infrastructure.Restic;
 using Atlasum.Infrastructure.Vault;
@@ -117,7 +121,7 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
     }
     catch (KeyNotFoundException)
     {
-        return Results.NotFound();
+        return (IResult)Results.NotFound();
     }
     catch (InvalidOperationException)
     {
@@ -130,7 +134,7 @@ app.MapGet("/vault/media/{mediaObjectId:guid}", async (
 
     if (preview is null)
     {
-        return Results.NotFound();
+        return (IResult)Results.NotFound();
     }
 
     var (media, range, stream) = preview.Value;
@@ -313,6 +317,114 @@ app.MapGet("/drive/callback", async (
         return Results.Redirect("/drive?oauth=failed");
     }
 });
+app.MapGet("/media/thumb/{scanId:guid}/{**relativePath}", (
+    Guid scanId,
+    string relativePath,
+    IScanSessionRepository sessions,
+    IScanFileQueryRepository fileQueries,
+    ILocalMediaThumbnailService thumbnails,
+    HttpContext context) =>
+{
+    var session = sessions.Get(scanId);
+    if (session is null)
+    {
+        return (IResult)Results.NotFound();
+    }
+
+    relativePath = Uri.UnescapeDataString(relativePath);
+    var file = fileQueries.GetFile(scanId, relativePath);
+    if (file is null)
+    {
+        return (IResult)Results.NotFound();
+    }
+
+    var fullPath = ResolveMediaPath(session.RootPath, relativePath);
+    if (fullPath is null)
+    {
+        return (IResult)Results.BadRequest();
+    }
+
+    var bytes = thumbnails.Create(fullPath);
+    if (bytes is null)
+    {
+        return (IResult)Results.NotFound();
+    }
+
+    context.Response.Headers.CacheControl = "private, max-age=3600";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    return (IResult)Results.Bytes(bytes, "image/jpeg");
+});
+
+app.MapGet("/media/file/{scanId:guid}/{**relativePath}", async (
+    Guid scanId,
+    string relativePath,
+    IScanSessionRepository sessions,
+    IScanFileQueryRepository fileQueries,
+    HttpContext context,
+    CancellationToken cancellationToken) =>
+{
+    var session = sessions.Get(scanId);
+    if (session is null)
+    {
+        return (IResult)Results.NotFound();
+    }
+
+    relativePath = Uri.UnescapeDataString(relativePath);
+    var file = fileQueries.GetFile(scanId, relativePath);
+    if (file is null || !IsSupportedMediaExtension(file.Extension))
+    {
+        return (IResult)Results.NotFound();
+    }
+
+    var fullPath = ResolveMediaPath(session.RootPath, relativePath);
+    if (fullPath is null)
+    {
+        return (IResult)Results.BadRequest();
+    }
+
+    context.Response.Headers.CacheControl = "private, no-store";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers.AcceptRanges = "bytes";
+    var provider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+    if (!provider.TryGetContentType(fullPath, out var contentType))
+    {
+        contentType = "application/octet-stream";
+    }
+    context.Response.ContentType = contentType;
+
+    var length = new FileInfo(fullPath).Length;
+    long offset = 0;
+    long? contentLength = length;
+    var range = context.Request.Headers.Range.ToString();
+    if (range.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+    {
+        var bounds = range["bytes=".Length..].Split('-', 2);
+        if (bounds.Length == 2 &&
+            long.TryParse(bounds[0], out var rangeStart) &&
+            rangeStart >= 0 &&
+            rangeStart < length)
+        {
+            var rangeEnd = bounds[1].Length == 0
+                ? length - 1
+                : long.TryParse(bounds[1], out var parsedEnd)
+                    ? Math.Min(parsedEnd, length - 1)
+                    : length - 1;
+            offset = rangeStart;
+            contentLength = rangeEnd - rangeStart + 1;
+            context.Response.StatusCode = StatusCodes.Status206PartialContent;
+            context.Response.Headers.ContentRange =
+                $"bytes {rangeStart}-{rangeEnd}/{length}";
+        }
+    }
+
+    context.Response.ContentLength = contentLength;
+    await context.Response.SendFileAsync(
+        fullPath,
+        offset,
+        contentLength,
+        cancellationToken);
+    return (IResult)Results.Empty;
+});
 app.MapStaticAssets();
 app.MapRazorPages();
 app.MapRazorComponents<App>()
@@ -323,6 +435,33 @@ app.Run();
 
 public partial class Program
 {
+    private static string? ResolveMediaPath(
+        string rootPath,
+        string relativePath)
+    {
+        var fullRoot = Path.GetFullPath(rootPath);
+        var fullPath = Path.GetFullPath(
+            Path.Combine(fullRoot, relativePath));
+        var relativeToRoot = Path.GetRelativePath(fullRoot, fullPath);
+        if (relativeToRoot.StartsWith("..", StringComparison.Ordinal)
+            || Path.IsPathRooted(relativeToRoot))
+        {
+            return null;
+        }
+        return File.Exists(fullPath) ? fullPath : null;
+    }
+
+    private static bool IsSupportedMediaExtension(string extension)
+    {
+        return extension.ToLowerInvariant() switch
+        {
+            ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp"
+                or ".bmp" or ".tiff" or ".tif" or ".heic" or ".avif"
+                or ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm"
+                or ".m4v" or ".mpeg" or ".mpg" or ".3gp" => true,
+            _ => false
+        };
+    }
 }
 
 internal sealed class SecurityHeadersStartupFilter : IStartupFilter
