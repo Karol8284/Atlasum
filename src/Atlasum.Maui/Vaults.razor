@@ -19,9 +19,15 @@
         </div>
         @if (_openSessions.Count > 0)
         {
-            <button class="report-button" type="button" @onclick="LockAllVaults" disabled="@_isImporting">Zablokuj wszystkie (@_openSessions.Count)</button>
+            <button class="report-button" type="button" @onclick="LockAllVaults" disabled="@InteractionBlocked">Zablokuj wszystkie (@_openSessions.Count)</button>
         }
     </section>
+
+    @if (_openSessions.Any(session => !session.IsPreviewAvailable))
+    {
+        <p class="empty-copy">Trwa operacja sejfu. Odśwież stan po jej zakończeniu.</p>
+        <button class="refresh-button" type="button" @onclick="Reload" disabled="@_isImporting">Odśwież stan</button>
+    }
 
     <p class="drive-safety-note">
         Hasło, recovery token i plik Vault są obsługiwane wyłącznie w natywnym hoście MAUI.
@@ -62,7 +68,7 @@
                 Powtórz hasło
                 <input @bind="_confirmPassword" type="password" autocomplete="new-password" />
             </label>
-            <button class="refresh-button" type="button" @onclick="CreateVault" disabled="@_isImporting">Utwórz lokalny sejf</button>
+            <button class="refresh-button" type="button" @onclick="CreateVault" disabled="@InteractionBlocked">Utwórz lokalny sejf</button>
         </div>
     </section>
 
@@ -78,11 +84,11 @@
                 Nazwa w katalogu
                 <input @bind="_externalVaultName" maxlength="80" autocomplete="off" />
             </label>
-            <button class="refresh-button" type="button" @onclick="PickExistingVaultAsync" disabled="@_isImporting">Wybierz plik .vault</button>
+            <button class="refresh-button" type="button" @onclick="PickExistingVaultAsync" disabled="@InteractionBlocked">Wybierz plik .vault</button>
             @if (!string.IsNullOrWhiteSpace(_selectedExternalVaultPath))
             {
                 <p><strong>Wybrany plik:</strong> <code>@_selectedExternalVaultPath</code></p>
-                <button class="report-button" type="button" @onclick="RegisterExistingVault" disabled="@_isImporting">Dodaj istniejący sejf</button>
+                <button class="report-button" type="button" @onclick="RegisterExistingVault" disabled="@InteractionBlocked">Dodaj istniejący sejf</button>
             }
         </div>
     </section>
@@ -126,9 +132,9 @@
                             <div class="action-row">
                                 @if (!isActiveView)
                                 {
-                                    <button class="refresh-button" type="button" @onclick="() => SelectVault(vault.Name)" disabled="@_isImporting">Pokaż widok</button>
+                                    <button class="refresh-button" type="button" @onclick="() => SelectVault(vault.Name)" disabled="@InteractionBlocked">Pokaż widok</button>
                                 }
-                                <button class="report-button" type="button" @onclick="() => LockSingleVault(vault.Name)" disabled="@_isImporting">Zablokuj</button>
+                                <button class="report-button" type="button" @onclick="() => LockSingleVault(vault.Name)" disabled="@InteractionBlocked">Zablokuj</button>
                             </div>
                         }
                         else
@@ -140,12 +146,12 @@
                                        type="password"
                                        autocomplete="current-password" />
                             </label>
-                            <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)" disabled="@_isImporting">Otwórz</button>
+                            <button class="report-button" type="button" @onclick="() => OpenVault(vault.Name)" disabled="@InteractionBlocked">Otwórz</button>
                         }
                         <button class="report-button"
                                 type="button"
                                 @onclick="() => HideVaultAsync(vault.Name)"
-                                disabled="@_isImporting">
+                                disabled="@InteractionBlocked">
                             Usuń z listy
                         </button>
                     </article>
@@ -154,7 +160,18 @@
         }
     </section>
 
-    @if (_openSession is not null)
+    @if (_openSession is { IsPreviewAvailable: false })
+    {
+        <section class="data-section vault-session">
+            <h2>@_openSession.Name</h2>
+            <p class="empty-copy">Sejf jest zajęty. Jego zawartość będzie dostępna po zakończeniu operacji i walidacji.</p>
+            @if (_isImporting)
+            {
+                <button class="report-button" type="button" @onclick="CancelImport">Anuluj import</button>
+            }
+        </section>
+    }
+    else if (_openSession is not null)
     {
         <section class="data-section vault-session">
             <div class="section-heading">
@@ -165,10 +182,10 @@
                 <span class="status status--ready">OPEN</span>
             </div>
             <div class="action-row">
-                <button class="refresh-button" type="button" @onclick="PickAndImportAsync" disabled="@_isImporting">
+                <button class="refresh-button" type="button" @onclick="PickAndImportAsync" disabled="@InteractionBlocked">
                     Wybierz i dodaj media
                 </button>
-                <button class="report-button" type="button" @onclick="BackupActiveVault" disabled="@_isImporting">
+                <button class="report-button" type="button" @onclick="BackupActiveVault" disabled="@InteractionBlocked">
                     Utwórz lokalny backup
                 </button>
                 @if (_isImporting)
@@ -234,7 +251,7 @@
                         Folder źródłowy (read-only)
                         <div class="action-row">
                             <input @bind="_sourceFolderPath" placeholder="np. C:\MojeProjekty\Dokumenty" />
-                            <button class="report-button" type="button" @onclick="PickSourceFolderAsync" disabled="@_isImporting">Wybierz folder…</button>
+                            <button class="report-button" type="button" @onclick="PickSourceFolderAsync" disabled="@InteractionBlocked">Wybierz folder…</button>
                         </div>
                     </label>
                     <label>
@@ -257,7 +274,7 @@
                         <input @bind="_autoBackupEnabled" type="checkbox" />
                         Automatyczny backup w tle (gdy Sejf jest odblokowany)
                     </label>
-                    <button class="refresh-button" type="button" @onclick="SaveMapping" disabled="@_isImporting">Zapisz mapowanie</button>
+                    <button class="refresh-button" type="button" @onclick="SaveMapping" disabled="@InteractionBlocked">Zapisz mapowanie</button>
                 </div>
 
                 @if (_projectManifest.Mappings.Count > 0)
@@ -309,13 +326,13 @@
                                     <div class="scan-message status--warning">
                                         <strong>Porządkowanie historii jest wstrzymane z powodu dużej liczby zmian.</strong>
                                     </div>
-                                    <button class="report-button" type="button" @onclick="() => ResumeRetention(mapping.MappingId)" disabled="@_isImporting">
+                                    <button class="report-button" type="button" @onclick="() => ResumeRetention(mapping.MappingId)" disabled="@InteractionBlocked">
                                         To moje zmiany, wznów porządkowanie historii
                                     </button>
                                 }
                                 <div class="action-row">
-                                    <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)" disabled="@_isImporting">Wykonaj backup teraz</button>
-                                    <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)" disabled="@_isImporting">Usuń mapowanie</button>
+                                    <button class="refresh-button" type="button" @onclick="() => RunSnapshot(mapping.MappingId)" disabled="@InteractionBlocked">Wykonaj backup teraz</button>
+                                    <button class="report-button" type="button" @onclick="() => RemoveMapping(mapping.MappingId)" disabled="@InteractionBlocked">Usuń mapowanie</button>
                                 </div>
                             </article>
                         }
@@ -331,7 +348,7 @@
                             Katalog docelowy
                             <div class="action-row">
                                 <input @bind="_restoreDestinationDirectory" placeholder="np. C:\Atlasum\Restore" />
-                                <button class="report-button" type="button" @onclick="PickRestoreFolderAsync" disabled="@_isImporting">Wybierz folder…</button>
+                                <button class="report-button" type="button" @onclick="PickRestoreFolderAsync" disabled="@InteractionBlocked">Wybierz folder…</button>
                             </div>
                         </label>
                     </div>
@@ -351,7 +368,7 @@
                                     <td>@snapshot.Files.Count</td>
                                     <td>@snapshot.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
                                     <td>
-                                        <button class="report-button" type="button" @onclick="() => RestoreSnapshot(snapshot.TargetVaultPrefix, snapshot.Generation)" disabled="@_isImporting">Przywróć</button>
+                                        <button class="report-button" type="button" @onclick="() => RestoreSnapshot(snapshot.TargetVaultPrefix, snapshot.Generation)" disabled="@InteractionBlocked">Przywróć</button>
                                     </td>
                                 </tr>
                             }
@@ -373,7 +390,7 @@
                         </label>
                         @if (!string.IsNullOrWhiteSpace(_projectSearch) || !string.IsNullOrWhiteSpace(_currentFolderPrefix))
                         {
-                            <button class="report-button" type="button" @onclick="ResetFileExplorer" disabled="@_isImporting">Wyczyść filtr</button>
+                            <button class="report-button" type="button" @onclick="ResetFileExplorer" disabled="@InteractionBlocked">Wyczyść filtr</button>
                         }
                     </div>
 
@@ -383,7 +400,7 @@
                             <button class="vault-filter-pill @(string.IsNullOrEmpty(_currentFolderPrefix) ? "vault-filter-pill--active" : string.Empty)"
                                     type="button"
                                     @onclick="() => NavigateFolder(string.Empty)"
-                                    disabled="@_isImporting">
+                                    disabled="@InteractionBlocked">
                                 Sejf (root)
                             </button>
                             @foreach (var crumb in breadcrumbs)
@@ -391,7 +408,7 @@
                                 <button class="vault-filter-pill @(string.Equals(_currentFolderPrefix, crumb.Prefix, StringComparison.OrdinalIgnoreCase) ? "vault-filter-pill--active" : string.Empty)"
                                         type="button"
                                         @onclick="() => NavigateFolder(crumb.Prefix)"
-                                        disabled="@_isImporting">
+                                        disabled="@InteractionBlocked">
                                     / @crumb.Name
                                 </button>
                             }
@@ -402,7 +419,7 @@
                             <div class="vault-media-filters" aria-label="Podfoldery">
                                 @foreach (var folder in childFolders)
                                 {
-                                    <button class="report-button" type="button" @onclick="() => NavigateFolder(folder.Prefix)" disabled="@_isImporting">
+                                    <button class="report-button" type="button" @onclick="() => NavigateFolder(folder.Prefix)" disabled="@InteractionBlocked">
                                         📁 @folder.Name (@folder.FileCount)
                                     </button>
                                 }
@@ -430,9 +447,9 @@
                                         <td><code>@file.ContentHash[..12]…</code></td>
                                         <td>
                                             <div class="action-row">
-                                                <button class="report-button" type="button" @onclick="() => PreviewProjectFile(file.Id)" disabled="@_isImporting">Podgląd</button>
-                                                <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(file.Id)" disabled="@_isImporting">Eksportuj</button>
-                                                <button class="report-button" type="button" @onclick="() => DeleteSingleProjectFile(file.Id)" disabled="@_isImporting">Usuń</button>
+                                                <button class="report-button" type="button" @onclick="() => PreviewProjectFile(file.Id)" disabled="@InteractionBlocked">Podgląd</button>
+                                                <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(file.Id)" disabled="@InteractionBlocked">Eksportuj</button>
+                                                <button class="report-button" type="button" @onclick="() => DeleteSingleProjectFile(file.Id)" disabled="@InteractionBlocked">Usuń</button>
                                             </div>
                                         </td>
                                     </tr>
@@ -450,7 +467,7 @@
                                     <h3><code>@_previewedProjectFile.LogicalPath</code></h3>
                                 </div>
                                 <div class="vault-preview-actions">
-                                    <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(_previewedProjectFile.Id)" disabled="@_isImporting">Eksportuj poza sejf</button>
+                                    <button class="report-button" type="button" @onclick="() => ExportSingleProjectFile(_previewedProjectFile.Id)" disabled="@InteractionBlocked">Eksportuj poza sejf</button>
                                     <button class="report-button" type="button" @onclick="CloseProjectFilePreview">Zamknij</button>
                                 </div>
                             </div>
@@ -523,6 +540,8 @@
     private string _currentFolderPrefix = string.Empty;
     private string? _projectSearch;
     private ProjectFileRecord? _previewedProjectFile;
+    private string? _previewVaultName;
+    private DateTimeOffset? _previewVaultOpenedAtUtc;
     private string? _previewImageDataUri;
     private string? _previewTextContent;
     private string? _previewUnavailableReason;
@@ -531,6 +550,7 @@
     private bool _autoBackupEnabled;
     private bool _isError;
     private bool _isImporting;
+    private bool InteractionBlocked => _isImporting || _openSessions.Any(session => !session.IsPreviewAvailable);
 
     protected override void OnInitialized()
     {
@@ -825,6 +845,8 @@
             using (stream)
             {
                 _previewedProjectFile = record;
+                _previewVaultName = _openSession?.Name;
+                _previewVaultOpenedAtUtc = _openSession?.OpenedAtUtc;
                 var ext = Path.GetExtension(record.LogicalPath).ToLowerInvariant();
                 if (ext is ".jpg" or ".jpeg" or ".png" or ".webp")
                 {
@@ -875,6 +897,8 @@
     private void CloseProjectFilePreview()
     {
         _previewedProjectFile = null;
+        _previewVaultName = null;
+        _previewVaultOpenedAtUtc = null;
         _previewImageDataUri = null;
         _previewTextContent = null;
         _previewUnavailableReason = null;
@@ -1031,6 +1055,19 @@
     private async Task PickAndImportAsync()
     {
         _isImporting = true;
+        CloseProjectFilePreview();
+        _projectManifest = new ProjectBackupManifest();
+        _autoBackupStatuses = new Dictionary<Guid, AutoBackupStatus>();
+        if (_openSession is not null)
+        {
+            _openSession = _openSession with
+            {
+                Entries = [],
+                Media = [],
+                IsPreviewAvailable = false
+            };
+        }
+
         _message = null;
         _importCancellation = new CancellationTokenSource();
         try
@@ -1247,9 +1284,20 @@
     {
         _vaults = VaultCatalog.List();
         var snapshot = VaultCatalog.GetOpenSessionSnapshot(BrowserSessionId);
+        if (_previewedProjectFile is not null &&
+            (snapshot.Active is not { IsPreviewAvailable: true } ||
+             !string.Equals(
+                 _previewVaultName,
+                 snapshot.Active.Name,
+                 StringComparison.OrdinalIgnoreCase) ||
+             _previewVaultOpenedAtUtc != snapshot.Active.OpenedAtUtc))
+        {
+            CloseProjectFilePreview();
+        }
+
         _openSessions = snapshot.Sessions;
         _openSession = snapshot.Active;
-        if (_openSession is null)
+        if (_openSession is not { IsPreviewAvailable: true })
         {
             _projectManifest = new ProjectBackupManifest();
             _autoBackupStatuses = new Dictionary<Guid, AutoBackupStatus>();

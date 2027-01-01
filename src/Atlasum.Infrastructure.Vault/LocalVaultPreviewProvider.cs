@@ -94,6 +94,10 @@ public sealed class LocalVaultPreviewProvider : IVaultPreviewProvider
         }
     }
 
+    /// <summary>
+    /// Returns validated preview content when available without waiting for an in-flight operation.
+    /// A busy provider defers active-file validation until its operation is released.
+    /// </summary>
     internal (IReadOnlyList<VaultPreviewItem> Entries, MediaManifest Media)? TryGetPreviewSnapshot()
     {
         Interlocked.Exchange(ref _validationPending, 1);

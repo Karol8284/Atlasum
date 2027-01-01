@@ -621,18 +621,62 @@ public sealed class LocalVaultCatalogServiceTests
         var media = await catalog.ImportMediaAsync(SessionId, new MemoryStream(content), content.Length);
         using var preview = catalog.OpenMediaRead(SessionId, media.Id, 0, 1);
         var path = Path.Combine(workspace.Path, "Documents.vault");
+        IReadOnlyList<LocalVaultOpenResult>? observedSessions = null;
         using var source = new CatalogRefreshStream(content, () =>
         {
             var bytes = File.ReadAllBytes(path);
             bytes[^1] ^= 0x20;
             File.WriteAllBytes(path, bytes);
-            Assert.Single(catalog.GetOpenSessionSnapshot(SessionId).Sessions);
+            observedSessions = catalog.GetOpenSessionSnapshot(SessionId).Sessions;
         });
 
         await Assert.ThrowsAsync<VaultCorruptedException>(
             () => catalog.ImportMediaAsync(SessionId, source, content.Length));
+        Assert.NotNull(observedSessions);
+        var observed = Assert.Single(observedSessions);
+        Assert.Equal("Documents", observed.Name);
+        Assert.False(observed.IsPreviewAvailable);
+        Assert.Empty(observed.Entries);
+        Assert.Empty(observed.Media);
         Assert.Throws<ObjectDisposedException>(() => preview.ReadByte());
         Assert.Empty(catalog.GetOpenSessions(SessionId));
+    }
+
+    [Fact]
+    public async Task Busy_session_remains_open_without_unvalidated_preview_and_recovers_after_import()
+    {
+        using var workspace = new VaultTestWorkspace();
+        using var catalog = new LocalVaultCatalogService(workspace.Path);
+        using (catalog.Create("Documents", Password.AsMemory())) { }
+        using (catalog.Create("Other", Password.AsMemory())) { }
+        catalog.Open(SessionId, "Other", Password.AsMemory());
+        catalog.Open(SessionId, "Documents", Password.AsMemory());
+        byte[] content = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4];
+        using var source = new PausedReadStream(content);
+        var import = catalog.ImportMediaAsync(SessionId, source, content.Length);
+        try
+        {
+            await source.Started.WaitAsync(TimeSpan.FromSeconds(10));
+            var snapshot = catalog.GetOpenSessionSnapshot(SessionId);
+            Assert.Equal(2, snapshot.Sessions.Count);
+            var busy = Assert.Single(snapshot.Sessions, item => item.Name == "Documents");
+            Assert.Same(busy, snapshot.Active);
+            Assert.False(busy.IsPreviewAvailable);
+            Assert.Empty(busy.Entries);
+            Assert.Empty(busy.Media);
+            Assert.True(Assert.Single(snapshot.Sessions, item => item.Name == "Other").IsPreviewAvailable);
+        }
+        finally
+        {
+            source.Resume();
+        }
+
+        var imported = await import.WaitAsync(TimeSpan.FromSeconds(10));
+        var ready = catalog.GetOpenSessionSnapshot(SessionId);
+        Assert.NotNull(ready.Active);
+        Assert.Equal("Documents", ready.Active.Name);
+        Assert.True(ready.Active.IsPreviewAvailable);
+        Assert.Equal(imported, Assert.Single(ready.Active.Media));
     }
 
     [Fact]
@@ -813,6 +857,31 @@ public sealed class LocalVaultCatalogServiceTests
         public override DateTimeOffset GetUtcNow() => _now;
 
         public void Advance(TimeSpan duration) => _now += duration;
+    }
+
+    private sealed class PausedReadStream(byte[] content) : MemoryStream(content, writable: false)
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _paused;
+
+        public Task Started => _started.Task;
+
+        public void Resume() => _resume.TrySetResult();
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_paused)
+            {
+                _paused = true;
+                _started.TrySetResult();
+                await _resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return await base.ReadAsync(buffer, cancellationToken);
+        }
     }
 
     private sealed class CatalogRefreshStream(byte[] content, Action refresh)

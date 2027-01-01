@@ -437,7 +437,8 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
         => GetOpenSessionSnapshot(sessionId).Sessions;
 
     /// <summary>
-    /// Reads the browser session's open Vaults and active view from one validation pass.
+    /// Reads the browser session's open Vaults and active view without waiting for busy previews.
+    /// A busy Vault is represented without preview content until validation can complete.
     /// </summary>
     public (IReadOnlyList<LocalVaultOpenResult> Sessions, LocalVaultOpenResult? Active)
         GetOpenSessionSnapshot(string sessionId)
@@ -458,10 +459,17 @@ public sealed class LocalVaultCatalogService : IDisposable, IVaultHostCapability
                 try
                 {
                     var snapshot = session.Provider.TryGetPreviewSnapshot();
-                    if (snapshot is not null)
-                    {
-                        openSessions.Add(ToOpenResult(session, snapshot.Value));
-                    }
+                    openSessions.Add(snapshot is not null
+                        ? ToOpenResult(session, snapshot.Value)
+                        : new LocalVaultOpenResult(
+                            session.Name,
+                            session.OpenedAtUtc,
+                            session.LastUsedAtUtc,
+                            [],
+                            [])
+                        {
+                            IsPreviewAvailable = false
+                        });
                 }
                 catch (Exception exception) when (
                     exception is VaultException
@@ -1512,4 +1520,11 @@ public sealed record LocalVaultOpenResult(
     DateTimeOffset OpenedAtUtc,
     DateTimeOffset LastUsedAtUtc,
     IReadOnlyList<VaultPreviewItem> Entries,
-    IReadOnlyList<MediaObject> Media);
+    IReadOnlyList<MediaObject> Media)
+{
+    /// <summary>
+    /// Indicates whether Entries and Media were validated for this snapshot.
+    /// False means the provider was busy, not that the Vault has no content.
+    /// </summary>
+    public bool IsPreviewAvailable { get; init; } = true;
+}
