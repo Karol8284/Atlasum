@@ -10,15 +10,18 @@ public sealed class LocalMediaCatalogService
 {
     private readonly IScanSessionRepository _scanSessionRepository;
     private readonly IScanFileQueryRepository _scanFileQueryRepository;
+    private readonly IMediaMetadataReader? _mediaMetadataReader;
 
     public LocalMediaCatalogService(
         IScanSessionRepository scanSessionRepository,
-        IScanFileQueryRepository scanFileQueryRepository)
+        IScanFileQueryRepository scanFileQueryRepository,
+        IMediaMetadataReader? mediaMetadataReader = null)
     {
         _scanSessionRepository = scanSessionRepository
             ?? throw new ArgumentNullException(nameof(scanSessionRepository));
         _scanFileQueryRepository = scanFileQueryRepository
             ?? throw new ArgumentNullException(nameof(scanFileQueryRepository));
+        _mediaMetadataReader = mediaMetadataReader;
     }
 
     public LocalMediaCatalog GetLatest(
@@ -48,14 +51,38 @@ public sealed class LocalMediaCatalogService
             kind,
             skip,
             take);
+        var items = page.Files
+            .Select(file => new LocalMediaCatalogItem(
+                file,
+                ReadMetadata(latest, file)))
+            .ToArray();
+
         return new LocalMediaCatalog(
             latest,
-            page.Files,
+            items,
             page.TotalCount);
+    }
+
+    private MediaMetadata ReadMetadata(
+        ScanSessionSummary latest,
+        FileRecord file)
+    {
+        if (_mediaMetadataReader is null)
+        {
+            return new MediaMetadata(null, null, null);
+        }
+
+        var absolutePath = Path.GetFullPath(
+            Path.Combine(latest.RootPath, file.RelativePath));
+        return _mediaMetadataReader.Read(absolutePath);
     }
 }
 
 public sealed record LocalMediaCatalog(
     ScanSessionSummary? LatestScan,
-    IReadOnlyList<FileRecord> Files,
+    IReadOnlyList<LocalMediaCatalogItem> Items,
     long TotalCount);
+
+public sealed record LocalMediaCatalogItem(
+    FileRecord File,
+    MediaMetadata Metadata);
