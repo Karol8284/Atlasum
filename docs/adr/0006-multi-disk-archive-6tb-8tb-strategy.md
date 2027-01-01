@@ -44,7 +44,8 @@ Katalog zapisuje dysk pod trwałym identyfikatorem: identyfikator woluminu z sys
 
 Stan implementacji F2: schemat 2 zapisuje `storage_volumes` oraz opcjonalne
 powiązanie `scan_sessions.storage_volume_id`. Host Windows rozpoznaje wolumin
-przez numer seryjny `GetVolumeInformation`; Linux, Android i przypadki bez
+przez numer seryjny `GetVolumeInformation`; pojemność jest metadanymi, a nie
+częścią identyfikatora. Linux, Android i przypadki bez
 stabilnego identyfikatora pozostawiają powiązanie jako `NULL`, zamiast
 wynajdywać nietrwały identyfikator. Dalszy etap doda parsery specyficzne dla
 tych platform i rozstrzyganie kolizji dysków sklonowanych.

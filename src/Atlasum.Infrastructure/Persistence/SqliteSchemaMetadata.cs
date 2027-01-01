@@ -187,7 +187,8 @@ internal static class SqliteSchemaMetadata
             return;
         }
 
-        var needsCompletionColumn = !ReadColumnNames(connection, "scan_sessions").Contains("is_completed");
+        var needsCompletionColumn = ReadTableNames(connection).Contains("scan_sessions") &&
+            !ReadColumnNames(connection, "scan_sessions").Contains("is_completed");
         var errors = SqliteDatabaseMaintenanceService.VerifySchema(
             connection,
             requireIdentity: false,
@@ -440,8 +441,15 @@ internal static class SqliteSchemaMetadata
 
             if (tableName == "scan_sessions")
             {
-                expectedColumns.Remove("is_completed");
-                expectedColumns.Remove("storage_volume_id");
+                if (!actualColumns.Contains("is_completed"))
+                {
+                    expectedColumns.Remove("is_completed");
+                }
+
+                if (!actualColumns.Contains("storage_volume_id"))
+                {
+                    expectedColumns.Remove("storage_volume_id");
+                }
             }
 
             if (!expectedColumns.SetEquals(actualColumns))

@@ -23,14 +23,41 @@ public sealed class LocalStorageVolumeIdentityProvider
             return false;
         }
 
-        DriveInfo drive;
         try
         {
-            drive = new DriveInfo(root);
+            var drive = new DriveInfo(root);
             if (!drive.IsReady)
             {
                 return false;
             }
+
+            var volumeName = new char[256];
+            var fileSystemName = new char[64];
+            if (!GetVolumeInformation(
+                    root,
+                    volumeName,
+                    volumeName.Length,
+                    out var serialNumber,
+                    out _,
+                    out _,
+                    fileSystemName,
+                    fileSystemName.Length) ||
+                serialNumber == 0)
+            {
+                return false;
+            }
+
+            var serial = serialNumber.ToString("X8");
+            var totalBytes = drive.TotalSize;
+            var label = drive.VolumeLabel;
+            identity = new StorageVolumeIdentity(
+                $"windows-volume:{serial}",
+                serial,
+                totalBytes,
+                string.IsNullOrWhiteSpace(label)
+                    ? root.TrimEnd(Path.DirectorySeparatorChar)
+                    : label);
+            return true;
         }
         catch (Exception exception) when (
             exception is ArgumentException
@@ -39,32 +66,6 @@ public sealed class LocalStorageVolumeIdentityProvider
         {
             return false;
         }
-
-        var volumeName = new char[256];
-        var fileSystemName = new char[64];
-        if (!GetVolumeInformation(
-                root,
-                volumeName,
-                volumeName.Length,
-                out var serialNumber,
-                out _,
-                out _,
-                fileSystemName,
-                fileSystemName.Length) ||
-            serialNumber == 0)
-        {
-            return false;
-        }
-
-        var serial = serialNumber.ToString("X8");
-        identity = new StorageVolumeIdentity(
-            $"windows-volume:{serial}:{drive.TotalSize}",
-            serial,
-            drive.TotalSize,
-            string.IsNullOrWhiteSpace(drive.VolumeLabel)
-                ? root.TrimEnd(Path.DirectorySeparatorChar)
-                : drive.VolumeLabel);
-        return true;
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
