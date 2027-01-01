@@ -1,0 +1,291 @@
+@page "/catalog"
+@using System.Globalization
+@using Atlasum.Application.Dashboard
+@using Atlasum.Core.Catalog
+@inject CatalogSearchService CatalogSearchService
+@inject CatalogViewService CatalogViewService
+
+<PageTitle>Atlasum | Katalog</PageTitle>
+
+<div class="dashboard-page">
+    <section class="page-heading" aria-labelledby="catalog-title">
+        <div>
+            <p class="eyebrow">KATALOG OSOBISTY</p>
+            <h1 id="catalog-title">Katalog</h1>
+            <p class="page-subtitle">Szukaj w opisach, filtrach i zapisanych widokach wszystkich dostępnych skanów.</p>
+        </div>
+    </section>
+
+    <section class="data-section catalog-search" aria-labelledby="catalog-search-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">WYSZUKIWANIE</p>
+                <h2 id="catalog-search-title">Szukaj w opisach</h2>
+            </div>
+            @if (_hasSearched)
+            {
+                <span class="item-count">@_results.Count</span>
+            }
+        </div>
+
+        <form class="catalog-search-form" @onsubmit="SearchAsync" @onsubmit:preventDefault="true">
+            <label for="catalog-search-query">Tekst w opisach</label>
+            <div class="catalog-search-form__controls">
+                <input id="catalog-search-query" @bind="_query" @bind:event="oninput" autocomplete="off" placeholder="np. Islandia albo belongs-to-event" />
+                <button class="refresh-button" type="submit" disabled="@_isSearching">Szukaj</button>
+                @if (_hasSearched)
+                {
+                    <button class="report-button" type="button" @onclick="ClearSearch" disabled="@_isSearching">Wyczyść</button>
+                }
+            </div>
+        </form>
+
+        <div class="catalog-search-filters" aria-label="Filtry katalogu">
+            <label for="catalog-search-category">
+                Kategoria
+                <input id="catalog-search-category" @bind="_category" @bind:event="oninput" autocomplete="off" placeholder="np. Rodzina/Wyjazdy" />
+            </label>
+            <label for="catalog-search-tag">
+                Tag
+                <input id="catalog-search-tag" @bind="_tag" @bind:event="oninput" autocomplete="off" placeholder="np. ważne" />
+            </label>
+            <label for="catalog-search-relation">
+                Typ relacji
+                <input id="catalog-search-relation" @bind="_relationType" @bind:event="oninput" autocomplete="off" placeholder="np. belongs-to-event" />
+            </label>
+        </div>
+
+        <div class="catalog-view-save">
+            <label for="catalog-view-name">
+                Nazwa zapisywanego widoku
+                <input id="catalog-view-name" @bind="_viewName" autocomplete="off" placeholder="np. Wyjazdy do opisania" />
+            </label>
+            <button class="report-button" type="button" @onclick="SaveView" disabled="@_isSearching">Zapisz widok</button>
+        </div>
+
+        @if (_viewMessage is not null)
+        {
+            <p class="scan-message" aria-live="polite">@_viewMessage</p>
+        }
+
+        @if (_views.Count > 0)
+        {
+            <section class="saved-catalog-views" aria-labelledby="saved-catalog-views-title">
+                <div class="section-heading">
+                    <h3 id="saved-catalog-views-title">Zapisane widoki</h3>
+                    <span class="item-count">@_views.Count</span>
+                </div>
+                <ul class="saved-catalog-view-list">
+                    @foreach (var view in _views)
+                    {
+                        <li @key="view.Id">
+                            <div>
+                                <strong>@view.Name</strong>
+                                <span>@DescribeFilter(view.Filter)</span>
+                            </div>
+                            <div class="action-row">
+                                <button class="report-button" type="button" @onclick="() => ApplyViewAsync(view)" disabled="@_isSearching">Uruchom</button>
+                                <button class="report-button" type="button" @onclick="() => DeleteView(view.Id)">Usuń</button>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+
+        @if (_isSearching)
+        {
+            <p class="empty-copy" aria-live="polite">Wyszukiwanie...</p>
+        }
+        else if (_searchMessage is not null)
+        {
+            <p class="scan-message" aria-live="polite">@_searchMessage</p>
+        }
+        else if (_hasSearched && _results.Count == 0)
+        {
+            <p class="empty-copy">Brak adnotacji pasujących do wyszukiwania.</p>
+        }
+        else if (_results.Count > 0)
+        {
+            <ul class="catalog-search-results">
+                @foreach (var result in _results)
+                {
+                    <li @key="result.ItemPath">
+                        <div class="catalog-search-result__heading">
+                            <code>@result.ItemPath</code>
+                            <time datetime="@result.UpdatedAtUtc.ToUniversalTime().ToString("O")">@FormatLocalDate(result.UpdatedAtUtc)</time>
+                        </div>
+                        <dl class="catalog-search-metadata">
+                            <div>
+                                <dt>Kategoria</dt>
+                                <dd>@(result.CategoryPath ?? "Brak")</dd>
+                            </div>
+                            <div>
+                                <dt>Tagi</dt>
+                                <dd>@(result.Tags.Count == 0 ? "Brak" : string.Join(", ", result.Tags))</dd>
+                            </div>
+                            <div>
+                                <dt>Notatka</dt>
+                                <dd>@(result.Note ?? "Brak")</dd>
+                            </div>
+                        </dl>
+                        @if (result.Relations.Count == 0)
+                        {
+                            <p class="catalog-search-result__relations">Relacje: brak</p>
+                        }
+                        else
+                        {
+                            <ul class="catalog-search-relations" aria-label="Relacje adnotacji">
+                                @foreach (var relation in result.Relations)
+                                {
+                                    <li><span>@relation.RelationType</span><code>@relation.TargetPath</code></li>
+                                }
+                            </ul>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+@code {
+    private static readonly CultureInfo PolishCulture =
+        CultureInfo.GetCultureInfo("pl-PL");
+
+    private string _query = string.Empty;
+    private string _category = string.Empty;
+    private string _tag = string.Empty;
+    private string _relationType = string.Empty;
+    private string _viewName = string.Empty;
+    private IReadOnlyList<CatalogSearchResult> _results = [];
+    private IReadOnlyList<CatalogSavedView> _views = [];
+    private bool _hasSearched;
+    private bool _isSearching;
+    private string? _searchMessage;
+    private string? _viewMessage;
+
+    protected override void OnInitialized()
+    {
+        ReloadViews();
+    }
+
+    private async Task SearchAsync()
+    {
+        if (_isSearching)
+        {
+            return;
+        }
+
+        _isSearching = true;
+        _hasSearched = true;
+        _searchMessage = null;
+
+        try
+        {
+            _results = await Task.Run(
+                () => CatalogSearchService.Search(BuildFilter()));
+        }
+        catch (InvalidOperationException exception)
+        {
+            _results = [];
+            _searchMessage = exception.Message;
+        }
+        finally
+        {
+            _isSearching = false;
+        }
+    }
+
+    private void ClearSearch()
+    {
+        _query = string.Empty;
+        _category = string.Empty;
+        _tag = string.Empty;
+        _relationType = string.Empty;
+        _results = [];
+        _searchMessage = null;
+        _viewMessage = null;
+        _hasSearched = false;
+    }
+
+    private void ReloadViews()
+    {
+        _views = CatalogViewService.List();
+    }
+
+    private void SaveView()
+    {
+        try
+        {
+            CatalogViewService.Save(_viewName, BuildFilter());
+            _viewName = string.Empty;
+            _viewMessage = "Widok został zapisany.";
+            ReloadViews();
+        }
+        catch (Exception exception) when (
+            exception is ArgumentException or InvalidOperationException)
+        {
+            _viewMessage = exception.Message;
+        }
+    }
+
+    private async Task ApplyViewAsync(CatalogSavedView view)
+    {
+        _query = view.Filter.Text ?? string.Empty;
+        _category = view.Filter.CategoryPath ?? string.Empty;
+        _tag = view.Filter.Tag ?? string.Empty;
+        _relationType = view.Filter.RelationType ?? string.Empty;
+        await SearchAsync();
+    }
+
+    private void DeleteView(Guid id)
+    {
+        if (!CatalogViewService.Delete(id))
+        {
+            return;
+        }
+
+        ReloadViews();
+        _viewMessage = "Widok został usunięty.";
+    }
+
+    private CatalogSearchFilter BuildFilter()
+    {
+        return new CatalogSearchFilter(
+            _query,
+            _category,
+            _tag,
+            _relationType);
+    }
+
+    private static string DescribeFilter(CatalogSearchFilter filter)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(filter.Text))
+        {
+            parts.Add($"tekst: {filter.Text}");
+        }
+        if (!string.IsNullOrWhiteSpace(filter.CategoryPath))
+        {
+            parts.Add($"kategoria: {filter.CategoryPath}");
+        }
+        if (!string.IsNullOrWhiteSpace(filter.Tag))
+        {
+            parts.Add($"tag: {filter.Tag}");
+        }
+        if (!string.IsNullOrWhiteSpace(filter.RelationType))
+        {
+            parts.Add($"relacja: {filter.RelationType}");
+        }
+
+        return string.Join(" | ", parts);
+    }
+
+    private static string FormatLocalDate(DateTime utcDateTime)
+    {
+        return utcDateTime
+            .ToLocalTime()
+            .ToString("dd.MM.yyyy HH:mm", PolishCulture);
+    }
+}
