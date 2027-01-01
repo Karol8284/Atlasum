@@ -186,6 +186,23 @@ Invoke-GateStep -Name "Windows backup worker Release build" -CountWarnings -Comm
     )
 }
 
+$workerPath = Get-ChildItem `
+    (Join-Path $repositoryRoot "src/Atlasum.BackupWorker/bin/Release") `
+    -Filter "Atlasum.BackupWorker.exe" `
+    -Recurse |
+    Select-Object -First 1 -ExpandProperty FullName
+Invoke-GateStep "Windows backup worker Task Scheduler smoke" {
+    if ([string]::IsNullOrWhiteSpace($workerPath)) {
+        throw "The Windows backup worker executable was not produced."
+    }
+
+    & (Join-Path $repositoryRoot "scripts/test-windows-backup-worker.ps1") `
+        -WorkerPath $workerPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows backup worker Task Scheduler smoke failed."
+    }
+}
+
 Invoke-GateStep "Vault NuGet pack" {
     Invoke-Dotnet -Arguments @(
         "pack",
