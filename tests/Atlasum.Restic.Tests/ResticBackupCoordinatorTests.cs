@@ -147,6 +147,133 @@ public sealed class ResticBackupCoordinatorTests
             Assert.Single(coordinator.GetStatuses()).State);
     }
 
+    [Fact]
+    public async Task Status_history_survives_coordinator_restart()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var historyPath = Path.Combine(directory, "status-history.jsonl");
+        var history = new ResticBackupStatusHistory(historyPath);
+        var engine = new RecordingBackupEngine();
+        var job = CreateJob(new BackupTriggerPolicy());
+
+        try
+        {
+            var firstCoordinator = new ResticBackupCoordinator(
+                engine,
+                [job],
+                statusHistory: history);
+            await firstCoordinator.HandleTriggerAsync(
+                new BackupTriggerContext(BackupTriggerKind.Manual));
+
+            var restartedHistory = new ResticBackupStatusHistory(historyPath);
+            var restarted = new ResticBackupCoordinator(
+                engine,
+                [job],
+                statusHistory: restartedHistory);
+
+            Assert.Equal(
+                BackupJobState.Complete,
+                Assert.Single(restarted.GetStatuses()).State);
+            Assert.Contains(
+                restarted.GetStatusHistory(),
+                entry => entry.Status.State == BackupJobState.Complete);
+            Assert.NotEmpty(File.ReadAllLines(historyPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Running_status_is_recovered_as_failed_after_restart()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var historyPath = Path.Combine(directory, "status-history.jsonl");
+        var history = new ResticBackupStatusHistory(historyPath);
+        var job = CreateJob(new BackupTriggerPolicy());
+        try
+        {
+            history.Append(
+                new BackupJobStatus(job.JobId, BackupJobState.Running),
+                DateTimeOffset.UtcNow);
+
+            var coordinator = new ResticBackupCoordinator(
+                new RecordingBackupEngine(),
+                [job],
+                statusHistory: new ResticBackupStatusHistory(historyPath));
+
+            var status = Assert.Single(coordinator.GetStatuses());
+            Assert.Equal(BackupJobState.Failed, status.State);
+            Assert.Contains("restarted", status.LastError, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Latest_history_status_uses_append_order_for_equal_timestamps()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var history = new ResticBackupStatusHistory(
+                Path.Combine(directory, "status-history.jsonl"));
+            var jobId = Guid.NewGuid();
+            var timestamp = DateTimeOffset.Parse("2027-01-01T00:00:00Z");
+            history.Append(
+                new BackupJobStatus(jobId, BackupJobState.Running),
+                timestamp);
+            history.Append(
+                new BackupJobStatus(jobId, BackupJobState.Complete),
+                timestamp);
+
+            Assert.Equal(
+                BackupJobState.Complete,
+                history.GetLatest(jobId)?.State);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Status_history_fails_closed_on_corrupt_line()
+    {
+        var directory = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Restic.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var historyPath = Path.Combine(directory, "status-history.jsonl");
+        try
+        {
+            File.WriteAllText(historyPath, "{\"not\":\"valid\"}" + Environment.NewLine);
+
+            Assert.Throws<InvalidDataException>(
+                () => new ResticBackupStatusHistory(historyPath));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     private static BackupJobDefinition CreateJob(BackupTriggerPolicy policy) =>
         new(
             Guid.NewGuid(),

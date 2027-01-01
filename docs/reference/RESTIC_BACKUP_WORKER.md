@@ -84,6 +84,24 @@ it:
 .\scripts\set-windows-restic-password.ps1 -RepositoryId projects -Remove
 ```
 
+## Persistent status history
+
+The worker writes an append-only status log next to its configuration:
+
+```text
+<configuration-path>.status-history.jsonl
+```
+
+Each line records one worker status transition, including backup completion and
+restore verification result. No password or recovery token is written to this
+file. Treat the log as host-local diagnostic data because operation errors may
+contain file names. The `/backups` screen shows the latest 20 transitions per
+job and continues to show them after the worker restarts.
+
+When the worker restarts with a persisted `Running` job, it does not claim that
+the operation completed. It creates a new `Failed` transition explaining that
+the previous result is unknown. This keeps 14-day protection evidence honest.
+
 The installer registers:
 
 - a hidden task at the current user's logon,

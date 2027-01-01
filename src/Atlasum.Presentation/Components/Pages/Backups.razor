@@ -142,6 +142,38 @@
                                     <div><dt>Błąd</dt><dd>@job.LastError</dd></div>
                                 }
                             </dl>
+                            @{
+                                var history = _snapshot.StatusHistory
+                                    .Where(entry => entry.Status.JobId == job.JobId)
+                                    .OrderByDescending(entry => entry.RecordedAtUtc)
+                                    .Take(20)
+                                    .ToArray();
+                            }
+                            @if (history.Length > 0)
+                            {
+                                <details class="vault-inline-form">
+                                    <summary>Historia stanu · ostatnie @history.Length</summary>
+                                    <ul class="vault-history-list">
+                                        @foreach (var entry in history)
+                                        {
+                                            <li>
+                                                <code>@entry.RecordedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")</code>
+                                                <strong>@entry.Status.State</strong>
+                                                @if (entry.Status.LastVerificationSucceeded is { } historyVerified)
+                                                {
+                                                    <span class="status @(historyVerified ? "status--ready" : "status--warning")">
+                                                        @(historyVerified ? "VERIFY PASS" : "VERIFY FAIL")
+                                                    </span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(entry.Status.LastError))
+                                                {
+                                                    <span>@entry.Status.LastError</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                </details>
+                            }
                             <div class="action-row">
                                 <button class="refresh-button" type="button" disabled="@(_busy || job.State == BackupJobState.Running)" @onclick="() => RunNowAsync(job.JobId)">
                                     Uruchom teraz

@@ -13,17 +13,20 @@ public sealed class ResticBackupCoordinator
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _runningCancellations = [];
     private readonly SemaphoreSlim _triggerGate = new(1, 1);
     private readonly IResticBackupVerificationService? _verificationService;
+    private readonly ResticBackupStatusHistory? _statusHistory;
 
     public ResticBackupCoordinator(
         IBackupEngine engine,
         IEnumerable<BackupJobDefinition> jobs,
         TimeProvider? timeProvider = null,
-        IResticBackupVerificationService? verificationService = null)
+        IResticBackupVerificationService? verificationService = null,
+        ResticBackupStatusHistory? statusHistory = null)
     {
         _engine = engine ?? throw new ArgumentNullException(nameof(engine));
         ArgumentNullException.ThrowIfNull(jobs);
         _timeProvider = timeProvider ?? TimeProvider.System;
         _verificationService = verificationService;
+        _statusHistory = statusHistory;
         var jobList = jobs.ToList();
         if (jobList.Select(job => job.JobId).Distinct().Count() != jobList.Count)
         {
@@ -41,8 +44,8 @@ public sealed class ResticBackupCoordinator
             jobList.ToDictionary(job => job.JobId));
         _statuses = new ConcurrentDictionary<Guid, BackupJobStatus>(
             jobList.ToDictionary(
-            job => job.JobId,
-            job => new BackupJobStatus(job.JobId, BackupJobState.Idle)));
+                job => job.JobId,
+                job => RestoreStatus(job.JobId, _timeProvider.GetUtcNow())));
     }
 
     public event Action<BackupJobStatus>? StatusChanged;
@@ -51,6 +54,9 @@ public sealed class ResticBackupCoordinator
         _statuses.Values
             .OrderBy(status => status.JobId)
             .ToArray();
+
+    public IReadOnlyList<BackupJobStatusHistoryEntry> GetStatusHistory() =>
+        _statusHistory?.GetEntries() ?? [];
 
     public IReadOnlyList<BackupWorkerJobPolicy> GetPolicies() =>
         _jobs.Values
@@ -476,8 +482,33 @@ public sealed class ResticBackupCoordinator
 
     private void SetStatus(BackupJobStatus status)
     {
+        _statusHistory?.Append(status, _timeProvider.GetUtcNow());
         _statuses[status.JobId] = status;
         StatusChanged?.Invoke(status);
+    }
+
+    private BackupJobStatus RestoreStatus(Guid jobId, DateTimeOffset now)
+    {
+        var persisted = _statusHistory?.GetLatest(jobId);
+        if (persisted is null)
+        {
+            return new BackupJobStatus(jobId, BackupJobState.Idle);
+        }
+
+        if (persisted.State != BackupJobState.Running)
+        {
+            return persisted;
+        }
+
+        var recovered = persisted with
+        {
+            State = BackupJobState.Failed,
+            LastCompletedAtUtc = now,
+            LastError =
+                "The backup worker restarted while this job was running; the prior result is unknown."
+        };
+        _statusHistory!.Append(recovered, now);
+        return recovered;
     }
 
     private static void Validate(BackupJobDefinition job)
