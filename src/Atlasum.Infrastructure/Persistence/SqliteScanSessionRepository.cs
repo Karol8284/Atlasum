@@ -305,9 +305,20 @@ public sealed class SqliteScanSessionRepository :
         }
 
         using var connection = OpenConnection();
-        var totalCount = GetCompletedFileCount(connection, scanId);
+        var (totalCount, isFullScan) = GetCompletedFileCount(connection, scanId);
         using var command = connection.CreateCommand();
-        command.CommandText = EffectiveFilesCte + """
+        command.CommandText = isFullScan ? """
+            SELECT relative_path, name, extension, size_bytes,
+                   created_time_utc, last_write_time_utc,
+                   last_access_time_utc, attributes
+            FROM scan_files
+            WHERE scan_id = $scanId AND is_deleted = 0
+              AND EXISTS (
+                  SELECT 1 FROM scan_sessions
+                  WHERE id = $scanId AND is_completed = 1 AND base_scan_id IS NULL)
+            ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY
+            LIMIT $take OFFSET $skip;
+            """ : EffectiveFilesCte + """
             SELECT relative_path, name, extension, size_bytes,
                    created_time_utc, last_write_time_utc,
                    last_access_time_utc, attributes
@@ -315,7 +326,8 @@ public sealed class SqliteScanSessionRepository :
             ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY
             LIMIT $take OFFSET $skip;
             """;
-        command.Parameters.AddWithValue("$effectiveScanId", scanId.ToString("D"));
+        command.Parameters.AddWithValue(
+            isFullScan ? "$scanId" : "$effectiveScanId", scanId.ToString("D"));
         command.Parameters.AddWithValue("$skip", skip);
         command.Parameters.AddWithValue("$take", take);
         using var reader = command.ExecuteReader();
@@ -332,19 +344,30 @@ public sealed class SqliteScanSessionRepository :
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
         using var connection = OpenConnection();
+        var exactMatch = FindFile(connection, scanId, relativePath, "BINARY");
+        if (exactMatch is not null)
+        {
+            return exactMatch;
+        }
+
+        connection.CreateCollation("ORDINAL_NOCASE", StringComparer.OrdinalIgnoreCase.Compare);
+        return FindFile(connection, scanId, relativePath, "ORDINAL_NOCASE");
+    }
+
+    private static FileRecord? FindFile(
+        SqliteConnection connection,
+        Guid scanId,
+        string relativePath,
+        string collation)
+    {
         using var command = connection.CreateCommand();
-        command.CommandText = EffectiveFilesCte + """
+        command.CommandText = EffectiveFilesCte + $"""
             SELECT relative_path, name, extension, size_bytes,
                    created_time_utc, last_write_time_utc,
                    last_access_time_utc, attributes
             FROM effective_files
-            WHERE relative_path = $relativePath COLLATE NOCASE
-            ORDER BY
-                CASE
-                    WHEN relative_path = $relativePath THEN 0
-                    ELSE 1
-                END,
-                relative_path
+            WHERE relative_path = $relativePath COLLATE {collation}
+            ORDER BY relative_path COLLATE BINARY
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$effectiveScanId", scanId.ToString("D"));
@@ -493,7 +516,7 @@ public sealed class SqliteScanSessionRepository :
             SELECT relative_path, name, extension, size_bytes, created_time_utc,
                    last_write_time_utc, last_access_time_utc, attributes
             FROM effective_files
-            ORDER BY relative_path COLLATE NOCASE;
+            ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY;
             """;
         command.Parameters.AddWithValue("$effectiveScanId", scanId.ToString("D"));
 
@@ -529,28 +552,30 @@ public sealed class SqliteScanSessionRepository :
             reader.GetInt64(5),
             reader.GetInt64(6));
 
-    private static long GetCompletedFileCount(
+    private static (long Count, bool IsFullScan) GetCompletedFileCount(
         SqliteConnection connection,
         Guid scanId)
     {
         using var command = connection.CreateCommand();
         command.CommandText = EffectiveFilesCte + """
-            SELECT CASE
-                WHEN EXISTS (
-                    SELECT 1
-                    FROM scan_sessions
-                    WHERE id = $id AND is_completed = 1)
-                THEN (SELECT COUNT(*) FROM effective_files)
-                ELSE NULL
-            END;
+            SELECT CASE WHEN sessions.base_scan_id IS NULL
+                THEN (
+                    SELECT COUNT(*)
+                    FROM scan_files
+                    WHERE scan_id = $id AND is_deleted = 0)
+                ELSE (SELECT COUNT(*) FROM effective_files)
+            END,
+            sessions.base_scan_id IS NULL
+            FROM scan_sessions AS sessions
+            WHERE sessions.id = $id AND sessions.is_completed = 1;
             """;
         command.Parameters.AddWithValue("$id", scanId.ToString("D"));
         command.Parameters.AddWithValue("$effectiveScanId", scanId.ToString("D"));
-        var value = command.ExecuteScalar();
-        return value is null || value == DBNull.Value
-            ? throw new InvalidOperationException(
-                $"Completed scan was not found: {scanId:D}")
-            : Convert.ToInt64(value);
+        using var reader = command.ExecuteReader();
+        return reader.Read()
+            ? (reader.GetInt64(0), reader.GetInt64(1) != 0)
+            : throw new InvalidOperationException(
+                $"Completed scan was not found: {scanId:D}");
     }
 
     private static IReadOnlyList<ScanError> GetErrors(SqliteConnection connection, Guid scanId)

@@ -71,6 +71,90 @@ public sealed class SqliteScanSessionRepositoryTests
             var selected = repository.GetFile(session.Id, "A-FIRST.TXT");
             Assert.NotNull(selected);
             Assert.Equal("a-first.txt", selected.RelativePath);
+            using var connection = new SqliteConnection($"Data Source={databasePath};Pooling=False");
+            connection.Open();
+            using var planCommand = connection.CreateCommand();
+            planCommand.CommandText = """
+                EXPLAIN QUERY PLAN
+                SELECT relative_path, name, extension, size_bytes,
+                       created_time_utc, last_write_time_utc,
+                       last_access_time_utc, attributes
+                FROM scan_files
+                WHERE scan_id = $scanId AND is_deleted = 0
+                  AND EXISTS (
+                      SELECT 1 FROM scan_sessions
+                      WHERE id = $scanId AND is_completed = 1 AND base_scan_id IS NULL)
+                ORDER BY relative_path COLLATE NOCASE, relative_path COLLATE BINARY
+                LIMIT 1 OFFSET 1;
+                """;
+            planCommand.Parameters.AddWithValue("$scanId", session.Id.ToString("D"));
+            using var planReader = planCommand.ExecuteReader();
+            var plan = new List<string>();
+            while (planReader.Read())
+            {
+                plan.Add(planReader.GetString(3));
+            }
+
+            Assert.Contains(plan, detail => detail.Contains(
+                "ix_scan_files_relative_path_order",
+                StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, detail => detail.Contains(
+                "USE TEMP B-TREE FOR ORDER BY",
+                StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(databasePath)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void File_queries_handle_case_collisions_and_unicode()
+    {
+        var databasePath = Path.Combine(CreateTemporaryDirectory(), "atlasum.db");
+        try
+        {
+            var repository = new SqliteScanSessionRepository(databasePath);
+            var session = ScanSession.Create(
+                Path.GetTempPath(),
+                DateTime.UnixEpoch,
+                DateTime.UnixEpoch.AddMinutes(1),
+                [
+                    new FileRecord("a.txt", "a.txt", ".txt", 1, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal),
+                    new FileRecord("A.txt", "A.txt", ".txt", 2, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal),
+                    new FileRecord("Ä.txt", "Ä.txt", ".txt", 3, DateTime.UnixEpoch, DateTime.UnixEpoch, DateTime.UnixEpoch, FileAttributes.Normal)
+                ],
+                []);
+            repository.Save(session);
+
+            Assert.Equal("a.txt", repository.GetFile(session.Id, "a.txt")!.RelativePath);
+            Assert.Equal("A.txt", repository.GetFile(session.Id, "A.txt")!.RelativePath);
+            Assert.Equal("A.txt", repository.GetFile(session.Id, "a.TXT")!.RelativePath);
+            Assert.Equal("Ä.txt", repository.GetFile(session.Id, "ä.TXT")!.RelativePath);
+            Assert.Null(repository.GetFile(session.Id, "missing.txt"));
+            Assert.Null(repository.GetFile(Guid.NewGuid(), "a.txt"));
+
+            var first = repository.ListFiles(session.Id, skip: 0, take: 1);
+            var second = repository.ListFiles(session.Id, skip: 1, take: 1);
+            Assert.Equal(3, first.TotalCount);
+            Assert.Equal("A.txt", Assert.Single(first.Files).RelativePath);
+            Assert.Equal("a.txt", Assert.Single(second.Files).RelativePath);
+            Assert.Equal(first.Files, repository.ListFiles(session.Id, skip: 0, take: 1).Files);
+            Assert.Equal(second.Files, repository.ListFiles(session.Id, skip: 1, take: 1).Files);
+
+            var next = ScanSession.Create(
+                session.RootPath,
+                DateTime.UnixEpoch.AddMinutes(2),
+                DateTime.UnixEpoch.AddMinutes(3),
+                session.Files,
+                []);
+            repository.Save(next);
+            Assert.Equal("a.txt", repository.GetFile(next.Id, "a.txt")!.RelativePath);
+            Assert.Equal("A.txt", repository.GetFile(next.Id, "A.txt")!.RelativePath);
+            Assert.Equal("A.txt", repository.GetFile(next.Id, "a.TXT")!.RelativePath);
+            Assert.Equal("Ä.txt", repository.GetFile(next.Id, "ä.TXT")!.RelativePath);
+            Assert.Equal("A.txt", Assert.Single(repository.ListFiles(next.Id, 0, 1).Files).RelativePath);
+            Assert.Equal("a.txt", Assert.Single(repository.ListFiles(next.Id, 1, 1).Files).RelativePath);
         }
         finally
         {
@@ -97,6 +181,8 @@ public sealed class SqliteScanSessionRepositoryTests
                     [new ScanError("archive/private", "UnauthorizedAccessException", "Access denied.")]);
 
                 Assert.Null(repository.Get(scanId));
+                Assert.Null(repository.GetFile(scanId, "archive/a.txt"));
+                Assert.Null(repository.GetFile(scanId, "ARCHIVE/A.TXT"));
                 writer.Complete(startedAtUtc.AddMinutes(1));
             }
 
@@ -104,6 +190,7 @@ public sealed class SqliteScanSessionRepositoryTests
             Assert.NotNull(session);
             Assert.Single(session.Files);
             Assert.Single(session.Errors);
+            Assert.NotNull(repository.GetFile(scanId, "archive/a.txt"));
         }
         finally
         {
@@ -170,6 +257,7 @@ public sealed class SqliteScanSessionRepositoryTests
                 FileAttributes.ReadOnly,
                 effective.Files.Single(
                     file => file.RelativePath == "metadata.txt").Attributes);
+            Assert.Equal(unchanged, repository.GetFile(incrementalScanId, "unchanged.txt"));
             Assert.Null(repository.GetFile(incrementalScanId, "removed.txt"));
             Assert.Equal(4, repository.ListFiles(incrementalScanId, 0, 10).TotalCount);
             Assert.Equal(135, repository.GetSummary(incrementalScanId)!.TotalSizeBytes);
