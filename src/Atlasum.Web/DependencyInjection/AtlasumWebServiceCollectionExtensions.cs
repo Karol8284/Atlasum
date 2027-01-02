@@ -11,6 +11,7 @@ using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
 using Atlasum.Infrastructure.FileSystem;
 using Atlasum.Infrastructure.GoogleDrive;
+using Atlasum.Infrastructure.Gallery;
 using Atlasum.Infrastructure.Persistence;
 using Atlasum.Infrastructure.Vault;
 
@@ -69,6 +70,17 @@ public static class AtlasumWebServiceCollectionExtensions
         services.AddScoped<ScanOrganizationOperationService>();
         services.AddScoped<ScanContentTimelineService>();
         services.AddScoped<ScanCatalogAnnotationService>();
+        services.AddScoped<ScanGalleryService>();
+        services.AddSingleton<IGalleryThumbnailProvider, LocalGalleryThumbnailProvider>();
+        services.AddSingleton<IGalleryMetadataProvider, MetadataExtractorGalleryMetadataProvider>();
+        services.AddSingleton<ILocalMediaThumbnailWorker, LocalMediaThumbnailWorker>();
+        services.AddSingleton<LocalHostLocationRegistry>();
+        services.AddSingleton<LocalArchiveDiskCatalog>();
+        services.AddSingleton<LocalLogicalVaultCatalog>();
+        services.AddSingleton<LogicalVaultMountCoordinator>();
+        services.AddSingleton<IArchiveDiskCatalog>(sp =>
+            sp.GetRequiredService<LocalArchiveDiskCatalog>());
+        services.AddSingleton<IArchiveDiskWriteRouter, LocalArchiveDiskWriteRouter>();
         services.AddScoped<WorkspaceDashboardService>();
         return services;
     }
@@ -112,6 +124,8 @@ public static class AtlasumWebServiceCollectionExtensions
             services.AddSingleton(_ => new LocalVaultCatalogService(vaultDirectory));
         }
 
+        services.AddSingleton(_ => new CryptomatorCliService(
+            configuration["Atlasum:Cryptomator:ExecutablePath"]));
         services.AddSingleton<IVaultHostCapability>(sp => sp.GetRequiredService<LocalVaultCatalogService>());
         return services;
     }

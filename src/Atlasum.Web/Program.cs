@@ -1,9 +1,12 @@
 using Atlasum.Application.Backup;
 using Atlasum.Application.GoogleDrive;
 using Atlasum.Core.GoogleDrive;
+using Atlasum.Core.Inventory;
 using Atlasum.Infrastructure.Persistence;
 using Atlasum.Infrastructure.Restic;
 using Atlasum.Infrastructure.Vault;
+using Atlasum.Application.Dashboard;
+using Atlasum.Core.Persistence;
 using Atlasum.Vault;
 using Atlasum.Web.Components;
 using Atlasum.Web.DependencyInjection;
@@ -312,6 +315,60 @@ app.MapGet("/drive/callback", async (
     {
         return Results.Redirect("/drive?oauth=failed");
     }
+});
+app.MapGet("/media/thumb/{scanId:guid}/{*relativePath}", async (
+    Guid scanId,
+    string relativePath,
+    IScanSessionRepository scanSessionRepository,
+    ILocalMediaThumbnailWorker thumbnailWorker,
+    HttpContext context) =>
+{
+    context.Response.Headers.CacheControl = "private, max-age=3600";
+    var session = scanSessionRepository.Get(scanId);
+    if (session is null)
+    {
+        return Results.NotFound();
+    }
+
+    var normalizedRelativePath = relativePath.Replace('/', Path.DirectorySeparatorChar);
+    var file = session.Files.FirstOrDefault(entry =>
+        string.Equals(entry.RelativePath.Replace('/', Path.DirectorySeparatorChar),
+            normalizedRelativePath,
+            StringComparison.OrdinalIgnoreCase));
+    if (file is null)
+    {
+        return Results.NotFound();
+    }
+
+    var rootPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(session.RootPath));
+    var fullPath = Path.GetFullPath(Path.Combine(rootPath, normalizedRelativePath));
+    var relativeToRoot = Path.GetRelativePath(rootPath, fullPath);
+    if (relativeToRoot.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+        || relativeToRoot.Equals("..", StringComparison.Ordinal)
+        || Path.IsPathRooted(relativeToRoot))
+    {
+        return Results.BadRequest();
+    }
+
+    if (!System.IO.File.Exists(fullPath))
+    {
+        return Results.NotFound();
+    }
+
+    var result = await thumbnailWorker.GenerateOneAsync(
+        new LocalMediaThumbnailRequest(fullPath, 320),
+        context.RequestAborted);
+    if (result.State is not (LocalMediaThumbnailState.Generated or LocalMediaThumbnailState.Cached)
+        || string.IsNullOrWhiteSpace(result.CacheFilePath)
+        || !System.IO.File.Exists(result.CacheFilePath))
+    {
+        return Results.NotFound();
+    }
+
+    var cacheHeaders = new Dictionary<string, object?>();
+    return Results.Bytes(
+        await System.IO.File.ReadAllBytesAsync(result.CacheFilePath, context.RequestAborted),
+        "image/jpeg");
 });
 app.MapStaticAssets();
 app.MapRazorPages();

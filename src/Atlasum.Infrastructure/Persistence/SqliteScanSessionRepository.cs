@@ -7,7 +7,7 @@ namespace Atlasum.Infrastructure.Persistence;
 /// <summary>
 /// Stores inventory sessions in a local SQLite database.
 /// </summary>
-public sealed class SqliteScanSessionRepository : IIncrementalScanSessionRepository
+public sealed class SqliteScanSessionRepository : IIncrementalScanSessionRepository, IScanMediaRepository
 {
     private readonly string _connectionString;
 
@@ -200,6 +200,76 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
         }
 
         return summaries;
+    }
+
+    /// <inheritdoc />
+    public ScanMediaPage GetMediaPage(
+        Guid scanId,
+        int offset,
+        int itemLimit)
+    {
+        if (offset < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        }
+        if (itemLimit <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(itemLimit));
+        }
+
+        using var connection = OpenConnection();
+        using var sessionCommand = connection.CreateCommand();
+        sessionCommand.CommandText = """
+            SELECT root_path
+            FROM scan_sessions
+            WHERE id = $scanId AND is_completed = 1;
+            """;
+        sessionCommand.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+        var rootPath = sessionCommand.ExecuteScalar() as string;
+        if (rootPath is null)
+        {
+            throw new InvalidOperationException($"Completed scan was not found: {scanId:D}");
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT relative_path, name, extension, size_bytes,
+                   created_time_utc, last_write_time_utc, last_access_time_utc, attributes
+            FROM scan_files
+            WHERE scan_id = $scanId
+              AND extension COLLATE NOCASE IN (
+                  '.jpg', '.jpeg', '.png', '.gif', '.webp'
+              )
+            ORDER BY last_write_time_utc DESC, relative_path COLLATE NOCASE
+            LIMIT $itemLimit OFFSET $offset;
+            """;
+        command.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+        command.Parameters.AddWithValue("$itemLimit", itemLimit + 1);
+        command.Parameters.AddWithValue("$offset", offset);
+
+        using var reader = command.ExecuteReader();
+        var fetchedItems = new List<FileRecord>(itemLimit + 1);
+        while (reader.Read())
+        {
+            fetchedItems.Add(new FileRecord(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetInt64(3),
+                DateTime.Parse(reader.GetString(4), null,
+                    System.Globalization.DateTimeStyles.RoundtripKind),
+                DateTime.Parse(reader.GetString(5), null,
+                    System.Globalization.DateTimeStyles.RoundtripKind),
+                DateTime.Parse(reader.GetString(6), null,
+                    System.Globalization.DateTimeStyles.RoundtripKind),
+                (FileAttributes)reader.GetInt32(7)));
+        }
+
+        var hasMoreItems = fetchedItems.Count > itemLimit;
+        var items = hasMoreItems
+            ? fetchedItems.Take(itemLimit).ToArray()
+            : fetchedItems.ToArray();
+        return new ScanMediaPage(scanId, rootPath, items, hasMoreItems);
     }
 
     private ScanSession? GetById(SqliteConnection connection, Guid scanId)
@@ -412,6 +482,13 @@ public sealed class SqliteScanSessionRepository : IIncrementalScanSessionReposit
                 ON scan_files (scan_id, extension COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS ix_scan_files_size
                 ON scan_files (scan_id, size_bytes DESC);
+            CREATE INDEX IF NOT EXISTS ix_scan_files_media_page
+                ON scan_files (
+                    scan_id,
+                    extension COLLATE NOCASE,
+                    last_write_time_utc DESC,
+                    relative_path COLLATE NOCASE
+                );
             """;
         command.ExecuteNonQuery();
         EnsureCompletionColumn(connection, transaction);

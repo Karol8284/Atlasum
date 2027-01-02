@@ -16,6 +16,8 @@
         </a>
         <nav class="topbar-nav" aria-label="Główna nawigacja">
             <a class="@NavClass("/")" aria-current="@AriaCurrent("/")" href="/">Dashboard</a>
+            <a class="@NavClass("/search")" aria-current="@AriaCurrent("/search")" href="/search">Wyszukiwarka</a>
+            <a class="@NavClass("/gallery")" aria-current="@AriaCurrent("/gallery")" href="/gallery">Galeria</a>
             @if (Services.GetService(typeof(GoogleDriveWorkspaceService)) is not null)
             {
                 <a class="@NavClass("/drive")" aria-current="@AriaCurrent("/drive")" href="/drive">Google Drive</a>
@@ -28,6 +30,8 @@
             {
                 <a class="@NavClass("/backups")" aria-current="@AriaCurrent("/backups")" href="/backups">Kopie w tle</a>
             }
+            <a class="@NavClass("/locations")" aria-current="@AriaCurrent("/locations")" href="/locations">Lokalizacje</a>
+            <a class="@NavClass("/cryptomator")" aria-current="@AriaCurrent("/cryptomator")" href="/cryptomator">Cryptomator</a>
             <span class="host-state">LOCAL</span>
         </nav>
     </header>

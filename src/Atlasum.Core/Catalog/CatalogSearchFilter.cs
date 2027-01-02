@@ -7,7 +7,8 @@ public sealed record CatalogSearchFilter(
     string? Text = null,
     string? CategoryPath = null,
     string? Tag = null,
-    string? RelationType = null)
+    string? RelationType = null,
+    CatalogSearchAvailability Availability = CatalogSearchAvailability.All)
 {
     /// <summary>
     /// Gets whether the filter contains no effective predicate.
@@ -15,7 +16,8 @@ public sealed record CatalogSearchFilter(
     public bool IsEmpty => string.IsNullOrWhiteSpace(Text)
         && string.IsNullOrWhiteSpace(CategoryPath)
         && string.IsNullOrWhiteSpace(Tag)
-        && string.IsNullOrWhiteSpace(RelationType);
+        && string.IsNullOrWhiteSpace(RelationType)
+        && Availability == CatalogSearchAvailability.All;
 
     /// <summary>
     /// Trims optional values before they are persisted or sent to a repository.
@@ -27,7 +29,8 @@ public sealed record CatalogSearchFilter(
             Text = NormalizeOptional(Text),
             CategoryPath = NormalizeOptional(CategoryPath),
             Tag = NormalizeOptional(Tag),
-            RelationType = NormalizeOptional(RelationType)
+            RelationType = NormalizeOptional(RelationType),
+            Availability = Availability
         };
     }
 

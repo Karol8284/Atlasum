@@ -97,12 +97,12 @@ flowchart LR
 
 ## 5. F2: Katalog w skali archiwum
 
-**Cel:** jeden katalog wszystkich dysków, także odłączonych, i bezpieczne porządkowanie 6–8 TB.
+**Cel:** jeden katalog wszystkich dysków, także odłączonych, i bezpieczne porządkowanie 6–10+ TB.
 
 **Zakres, w tej kolejności:**
 
 1. Mechanizm migracji SQLite z kopią bazy przed zmianą.
-2. Schemat w wersji 2 i trwała tożsamość dysku.
+2. Schemat w wersji 2 i trwała tożsamość dysku (po odłączeniu dysku katalog nadal pokazuje dokładną listę folderów i plików oznaczonych jako `OFFLINE` wraz z nazwą brakującego dysku).
 3. Szybki start. Pierwszą część wykonuje zadanie 9.
 4. Analizy jako zapytania SQL ze stronicowaniem zamiast ładowania całej sesji.
 5. Skan przyrostowy i szybki skaner. Raport podaje, co pominięto i dlaczego, a pliki dostępne tylko w chmurze są widoczne w katalogu.
@@ -132,12 +132,21 @@ Przed pierwszym usunięciem czegokolwiek ze starych dysków klasy A i B muszą m
 
 **Cel:** właściciel otwiera Atlasum codziennie, bo jest wygodniejsze niż Eksplorator i Google Photos.
 
+**Status implementacji:** Full release v8.1.0 z ograniczeniami — 2027-01-02.
+Kod głównych funkcji codziennego używania jest zbudowany i pokryty testami. Zamknięcie F3
+pozostaje `BLOCKED/NOT RUN`, dopóki nie istnieją dowody runtime Windows,
+realne 100 000 zdjęć i 30 dni używania.
+
+**Release Candidate:** [F3_RELEASE_CANDIDATE.md](../releases/F3_RELEASE_CANDIDATE.md).
+
 **Zakres:**
 
 - podział `Dashboard.razor` na strony według zadań użytkownika,
-- wyszukiwarka wszystkich dysków,
+- wyszukiwarka wszystkich dysków (w tym filtr zasobów `OFFLINE` z odłączonych nośników),
 - galeria: oś czasu, miniatury, EXIF, praca w tle z postępem i anulowaniem,
 - otwieranie i zamykanie sejfu dokumentów przez Cryptomator CLI,
+- logiczny sejf wielodyskowy: jedno odblokowanie podłączonych dysków i jeden wspólny punkt wejścia z podfolderami odpowiadającymi poszczególnym dyskom (mount point Cryptomator + WinFsp, bez mnożenia liter dysków i bez własnego systemu plików przed F6; szczegóły w [ADR 0006](../adr/0006-multi-disk-archive-6tb-8tb-strategy.md)),
+- routing zapisu przez Atlasum: ręczny wybór dysku docelowego albo tryb „Automatycznie” (wybór podłączonego dysku z największą ilością wolnego miejsca powyżej progu bezpieczeństwa),
 - hostowy rejestr lokalizacji, natywne pickery folderów i jawny stan `memory-only` albo montowania zgodnie z [ADR 0007](../adr/0007-host-managed-storage-location-ux.md),
 - pomiar wariantów dysku z [ADR 0002](../adr/0002-virtual-encrypted-drive-and-ide-workflow.md),
 - test uruchomieniowy MAUI na Windows.

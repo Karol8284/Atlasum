@@ -7,9 +7,8 @@
 @using Atlasum.Core.Operations
 @using Atlasum.Core.Organization
 @using Atlasum.Core.Persistence
+@using Atlasum.Core.Inventory
 @inject WorkspaceDashboardService DashboardService
-@inject CatalogSearchService CatalogSearchService
-@inject CatalogViewService CatalogViewService
 @inject ScanFolderWorkspaceService ScanFolderWorkspaceService
 @inject IScanFolderPicker ScanFolderPicker
 @inject ScanDetailsService ScanDetailsService
@@ -25,6 +24,7 @@
 @inject ScanCatalogAnnotationService ScanCatalogAnnotationService
 @inject ScanProfileWorkspaceService ScanProfileWorkspaceService
 @inject ScanSessionRecoveryService ScanSessionRecoveryService
+@inject IServiceProvider Services
 
 <PageTitle>Atlasum | Dashboard</PageTitle>
 
@@ -75,6 +75,34 @@
         }
     </section>
 
+    @if (_diskStatuses.Count > 0)
+    {
+        <section class="data-section" aria-labelledby="archive-disks-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">NOŚNIKI ARCHIWUM</p>
+                    <h2 id="archive-disks-title">Stan dysków</h2>
+                </div>
+                <span class="item-count">@_diskStatuses.Count</span>
+            </div>
+            <ul class="archive-disk-status-list">
+                @foreach (var status in _diskStatuses)
+                {
+                    <li>
+                        <strong>@status.Disk.Label</strong>
+                        <span class="@(status.Availability == ArchiveDiskAvailability.Online ? "metric-ok" : "metric-warning")">
+                            @(status.Availability == ArchiveDiskAvailability.Online ? "ONLINE" : "OFFLINE")
+                        </span>
+                        @if (status.RootPath is not null)
+                        {
+                            <code>@status.RootPath</code>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+
     <section class="data-section folder-scan" aria-labelledby="folder-scan-title">
         <div class="section-heading">
             <div>
@@ -99,134 +127,6 @@
             </div>
         </form>
         <p class="folder-scan-note">Skan jest read-only: nie przenosi, nie usuwa i nie zmienia plików. Web używa wpisanej ścieżki; Windows i Android korzystają z natywnych pickerów.</p>
-    </section>
-
-    <section class="data-section catalog-search" aria-labelledby="catalog-search-title">
-        <div class="section-heading">
-            <div>
-                <p class="eyebrow">KATALOG OSOBISTY</p>
-                <h2 id="catalog-search-title">Szukaj w opisach</h2>
-            </div>
-            @if (_catalogSearchHasSearched)
-            {
-                <span class="item-count">@_catalogSearchResults.Count</span>
-            }
-        </div>
-
-        <form class="catalog-search-form" @onsubmit="SearchCatalogAsync" @onsubmit:preventDefault="true">
-            <label for="catalog-search-query">Tekst w opisach</label>
-            <div class="catalog-search-form__controls">
-                <input id="catalog-search-query" @bind="_catalogSearchQuery" @bind:event="oninput" autocomplete="off" placeholder="np. Islandia albo belongs-to-event" />
-                <button class="refresh-button" type="submit" disabled="@_isSearchingCatalog">Szukaj</button>
-                @if (_catalogSearchHasSearched)
-                {
-                    <button class="report-button" type="button" @onclick="ClearCatalogSearch" disabled="@_isSearchingCatalog">Wyczyść</button>
-                }
-            </div>
-        </form>
-
-        <div class="catalog-search-filters" aria-label="Filtry katalogu">
-            <label for="catalog-search-category">Kategoria
-                <input id="catalog-search-category" @bind="_catalogSearchCategory" @bind:event="oninput" autocomplete="off" placeholder="np. Rodzina/Wyjazdy" />
-            </label>
-            <label for="catalog-search-tag">Tag
-                <input id="catalog-search-tag" @bind="_catalogSearchTag" @bind:event="oninput" autocomplete="off" placeholder="np. ważne" />
-            </label>
-            <label for="catalog-search-relation">Typ relacji
-                <input id="catalog-search-relation" @bind="_catalogSearchRelationType" @bind:event="oninput" autocomplete="off" placeholder="np. belongs-to-event" />
-            </label>
-        </div>
-
-        <div class="catalog-view-save">
-            <label for="catalog-view-name">Nazwa zapisywanego widoku
-                <input id="catalog-view-name" @bind="_catalogViewName" autocomplete="off" placeholder="np. Wyjazdy do opisania" />
-            </label>
-            <button class="report-button" type="button" @onclick="SaveCatalogView" disabled="@_isSearchingCatalog">Zapisz widok</button>
-        </div>
-
-        @if (_catalogViewMessage is not null)
-        {
-            <p class="scan-message" aria-live="polite">@_catalogViewMessage</p>
-        }
-
-        @if (_catalogViews.Count > 0)
-        {
-            <section class="saved-catalog-views" aria-labelledby="saved-catalog-views-title">
-                <div class="section-heading">
-                    <h3 id="saved-catalog-views-title">Zapisane widoki</h3>
-                    <span class="item-count">@_catalogViews.Count</span>
-                </div>
-                <ul class="saved-catalog-view-list">
-                    @foreach (var view in _catalogViews)
-                    {
-                        <li @key="view.Id">
-                            <div>
-                                <strong>@view.Name</strong>
-                                <span>@DescribeCatalogFilter(view.Filter)</span>
-                            </div>
-                            <div class="action-row">
-                                <button class="report-button" type="button" @onclick="() => ApplyCatalogViewAsync(view)" disabled="@_isSearchingCatalog">Uruchom</button>
-                                <button class="report-button" type="button" @onclick="() => DeleteCatalogView(view.Id)">Usuń</button>
-                            </div>
-                        </li>
-                    }
-                </ul>
-            </section>
-        }
-
-        @if (_isSearchingCatalog)
-        {
-            <p class="empty-copy" aria-live="polite">Wyszukiwanie...</p>
-        }
-        else if (_catalogSearchMessage is not null)
-        {
-            <p class="scan-message" aria-live="polite">@_catalogSearchMessage</p>
-        }
-        else if (_catalogSearchHasSearched && _catalogSearchResults.Count == 0)
-        {
-            <p class="empty-copy">Brak adnotacji pasujących do wyszukiwania.</p>
-        }
-        else if (_catalogSearchResults.Count > 0)
-        {
-            <ul class="catalog-search-results">
-                @foreach (var result in _catalogSearchResults)
-                {
-                    <li @key="result.ItemPath">
-                        <div class="catalog-search-result__heading">
-                            <code>@result.ItemPath</code>
-                            <time datetime="@result.UpdatedAtUtc.ToUniversalTime().ToString("O")">@FormatLocalDate(result.UpdatedAtUtc)</time>
-                        </div>
-                        <dl class="catalog-search-metadata">
-                            <div>
-                                <dt>Kategoria</dt>
-                                <dd>@(result.CategoryPath ?? "Brak")</dd>
-                            </div>
-                            <div>
-                                <dt>Tagi</dt>
-                                <dd>@(result.Tags.Count == 0 ? "Brak" : string.Join(", ", result.Tags))</dd>
-                            </div>
-                            <div>
-                                <dt>Notatka</dt>
-                                <dd>@(result.Note ?? "Brak")</dd>
-                            </div>
-                        </dl>
-                        @if (result.Relations.Count == 0)
-                        {
-                            <p class="catalog-search-result__relations">Relacje: brak</p>
-                        }
-                        else
-                        {
-                            <ul class="catalog-search-relations" aria-label="Relacje adnotacji">
-                                @foreach (var relation in result.Relations)
-                                {
-                                    <li><span>@relation.RelationType</span><code>@relation.TargetPath</code></li>
-                                }
-                            </ul>
-                        }
-                    </li>
-                }
-            </ul>
-        }
     </section>
 
     <div class="content-grid">
@@ -1125,6 +1025,7 @@
     private static readonly CultureInfo PolishCulture = CultureInfo.GetCultureInfo("pl-PL");
 
     private WorkspaceDashboardOverview _overview = new(null, [], []);
+    private IReadOnlyList<ArchiveDiskStatus> _diskStatuses = [];
     private CancellationTokenSource? _scanCancellation;
     private ScanWorkspaceProgress? _scanProgress;
     private string? _scanMessage;
@@ -1157,13 +1058,6 @@
     private string _catalogRelationTarget = string.Empty;
     private string _catalogRelationType = string.Empty;
     private string _folderScanPath = string.Empty;
-    private string _catalogSearchQuery = string.Empty;
-    private string _catalogSearchCategory = string.Empty;
-    private string _catalogSearchTag = string.Empty;
-    private string _catalogSearchRelationType = string.Empty;
-    private string _catalogViewName = string.Empty;
-    private IReadOnlyList<CatalogSearchResult> _catalogSearchResults = [];
-    private IReadOnlyList<CatalogSavedView> _catalogViews = [];
     private IReadOnlyList<IncompleteScanSessionSummary> _incompleteSessions = [];
     private ScanComparison? _scanComparison;
     private string _olderComparisonScanId = string.Empty;
@@ -1186,11 +1080,7 @@
     private bool _isLoadingCatalogAnnotation;
     private bool _isSavingCatalogAnnotation;
     private bool _isDiscarding;
-    private bool _catalogSearchHasSearched;
-    private bool _isSearchingCatalog;
     private bool _isComparing;
-    private string? _catalogSearchMessage;
-    private string? _catalogViewMessage;
     private string? _comparisonMessage;
 
     protected override void OnInitialized()
@@ -1202,7 +1092,20 @@
     {
         _overview = DashboardService.GetOverview();
         ReloadIncompleteSessions();
-        ReloadCatalogViews();
+        ReloadArchiveDisks();
+    }
+
+    private void ReloadArchiveDisks()
+    {
+        if (Services.GetService(typeof(IArchiveDiskCatalog)) is not IArchiveDiskCatalog diskCatalog)
+        {
+            _diskStatuses = [];
+            return;
+        }
+
+        _diskStatuses = diskCatalog.List()
+            .Select(diskCatalog.GetStatus)
+            .ToArray();
     }
 
     private void ReloadIncompleteSessions()
@@ -1303,49 +1206,6 @@
         }
     }
 
-    private async Task SearchCatalogAsync()
-    {
-        if (_isSearchingCatalog)
-        {
-            return;
-        }
-
-        _isSearchingCatalog = true;
-        _catalogSearchHasSearched = true;
-        _catalogSearchMessage = null;
-
-        try
-        {
-            _catalogSearchResults = await Task.Run(() => CatalogSearchService.Search(BuildCatalogSearchFilter()));
-        }
-        catch (InvalidOperationException exception)
-        {
-            _catalogSearchResults = [];
-            _catalogSearchMessage = exception.Message;
-        }
-        finally
-        {
-            _isSearchingCatalog = false;
-        }
-    }
-
-    private void ClearCatalogSearch()
-    {
-        _catalogSearchQuery = string.Empty;
-        _catalogSearchCategory = string.Empty;
-        _catalogSearchTag = string.Empty;
-        _catalogSearchRelationType = string.Empty;
-        _catalogSearchResults = [];
-        _catalogSearchMessage = null;
-        _catalogViewMessage = null;
-        _catalogSearchHasSearched = false;
-    }
-
-    private void ReloadCatalogViews()
-    {
-        _catalogViews = CatalogViewService.List();
-    }
-
     private async Task CompareScansAsync()
     {
         if (_isComparing)
@@ -1379,73 +1239,6 @@
         }
     }
 
-    private void SaveCatalogView()
-    {
-        try
-        {
-            CatalogViewService.Save(_catalogViewName, BuildCatalogSearchFilter());
-            _catalogViewName = string.Empty;
-            _catalogViewMessage = "Widok został zapisany.";
-            ReloadCatalogViews();
-        }
-        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
-        {
-            _catalogViewMessage = exception.Message;
-        }
-    }
-
-    private async Task ApplyCatalogViewAsync(CatalogSavedView view)
-    {
-        _catalogSearchQuery = view.Filter.Text ?? string.Empty;
-        _catalogSearchCategory = view.Filter.CategoryPath ?? string.Empty;
-        _catalogSearchTag = view.Filter.Tag ?? string.Empty;
-        _catalogSearchRelationType = view.Filter.RelationType ?? string.Empty;
-        await SearchCatalogAsync();
-    }
-
-    private void DeleteCatalogView(Guid id)
-    {
-        if (CatalogViewService.Delete(id))
-        {
-            ReloadCatalogViews();
-            _catalogViewMessage = "Widok został usunięty.";
-        }
-    }
-
-    private CatalogSearchFilter BuildCatalogSearchFilter()
-    {
-        return new CatalogSearchFilter(
-            _catalogSearchQuery,
-            _catalogSearchCategory,
-            _catalogSearchTag,
-            _catalogSearchRelationType);
-    }
-
-    private static string DescribeCatalogFilter(CatalogSearchFilter filter)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(filter.Text))
-        {
-            parts.Add($"tekst: {filter.Text}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(filter.CategoryPath))
-        {
-            parts.Add($"kategoria: {filter.CategoryPath}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(filter.Tag))
-        {
-            parts.Add($"tag: {filter.Tag}");
-        }
-
-        if (!string.IsNullOrWhiteSpace(filter.RelationType))
-        {
-            parts.Add($"relacja: {filter.RelationType}");
-        }
-
-        return string.Join(" | ", parts);
-    }
 
     private async Task StartProfileScanAsync(string profileName)
     {

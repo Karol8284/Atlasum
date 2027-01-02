@@ -49,7 +49,8 @@ public sealed class MauiScanFolderPicker : IScanFolderPicker
     public async Task<ScanFolderPickerResult> PickAsync(CancellationToken cancellationToken = default)
     {
 #if WINDOWS
-        var mauiWindow = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault();
+        var windows = Microsoft.Maui.Controls.Application.Current?.Windows;
+        var mauiWindow = windows is { Count: > 0 } ? windows[0] : null;
         if (mauiWindow?.Handler?.PlatformView is not Microsoft.UI.Xaml.Window nativeWindow)
         {
             return new(

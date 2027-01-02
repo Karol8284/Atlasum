@@ -2,11 +2,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Atlasum.Core\Atlasum.Core.csproj" />
+    <ProjectReference Include="..\Atlasum.Application\Atlasum.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="MetadataExtractor" />
   </ItemGroup>
 
   <PropertyGroup>
