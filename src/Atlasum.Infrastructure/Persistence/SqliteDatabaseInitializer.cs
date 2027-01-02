@@ -184,6 +184,13 @@ internal static class SqliteDatabaseInitializer
             ON scan_files (scan_id, extension COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS ix_scan_files_size
             ON scan_files (scan_id, size_bytes DESC);
+        CREATE INDEX IF NOT EXISTS ix_scan_files_media_page
+            ON scan_files (
+                scan_id,
+                extension COLLATE NOCASE,
+                last_write_time_utc DESC,
+                relative_path COLLATE NOCASE
+            );
         CREATE INDEX IF NOT EXISTS ix_catalog_entries_category
             ON catalog_entries (category_path COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS ix_catalog_tags_tag

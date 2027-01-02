@@ -47,6 +47,7 @@ Normalne `bin/obj` projektów pozostają w standardowych, ignorowanych katalogac
 | Core, Integration, Vault, SecureSync, Web | Pięć pełnych zestawów; liczniki z TRX, gate wymaga `total > 0`, `executed == total`, `failed == 0` |
 | Web/Console | Release build; liczba ostrzeżeń raportowana, ostrzeżenia nie są traktowane jako błędy |
 | MAUI Windows | natywny XAML/WinUI build |
+| Cryptomator + WinFsp | detekcja CLI i dostępnego mountera, a na Windows także gotowość runtime |
 | Vault package | pack i świeży package consumer |
 | SecureSync package | pack i świeży public wire pairing consumer |
 

@@ -1,0 +1,374 @@
+@page "/gallery"
+@using System.Globalization
+@using Atlasum.Application.Dashboard
+@using Atlasum.Core.Persistence
+@using Atlasum.Core.Inventory
+@inject IScanSessionRepository ScanSessionRepository
+@inject ScanGalleryService GalleryService
+@inject IGalleryMetadataProvider MetadataProvider
+@inject ILocalMediaThumbnailWorker ThumbnailWorker
+@implements IDisposable
+
+<PageTitle>Atlasum | Galeria</PageTitle>
+
+<div class="dashboard-page">
+    <section class="page-heading" aria-labelledby="gallery-title">
+        <div>
+            <p class="eyebrow">Lokalne media</p>
+            <h1 id="gallery-title">Galeria</h1>
+            <p class="page-subtitle">Podgląd zdjęć z wybranego ukończonego skanu. Oryginały pozostają bez zmian.</p>
+        </div>
+    </section>
+
+    <section class="data-section gallery-page" aria-labelledby="gallery-select-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">Źródło</p>
+                <h2 id="gallery-select-title">Wybierz skan</h2>
+            </div>
+            @if (_gallery is not null)
+            {
+                <span class="item-count">@_gallery.Items.Count</span>
+            }
+        </div>
+
+        @if (_scans.Count == 0)
+        {
+            <p class="empty-copy">Brak ukończonych skanów.</p>
+        }
+        else
+        {
+            <div class="gallery-controls">
+                <label for="gallery-scan">Skan
+                    <select id="gallery-scan" value="@_selectedScanId" @onchange="SelectScan">
+                        @foreach (var scan in _scans)
+                        {
+                            <option value="@scan.Id">@FormatLocalDate(scan.CompletedAtUtc) · @scan.RootPath</option>
+                        }
+                    </select>
+                </label>
+            </div>
+        }
+
+        @if (_isLoading)
+        {
+            <p class="empty-copy" aria-live="polite">Ładowanie galerii...</p>
+        }
+        else if (_message is not null)
+        {
+            <p class="scan-message" aria-live="polite">@_message</p>
+        }
+        else if (_gallery is not null && _gallery.Items.Count == 0)
+        {
+            <p class="empty-copy">Wybrany skan nie zawiera zdjęć JPG, JPEG, PNG, GIF ani WebP.</p>
+        }
+        else if (_gallery is not null)
+        {
+            <div class="gallery-worker-controls">
+                @if (_isGeneratingThumbnails)
+                {
+                    <button class="report-button" type="button" @onclick="CancelThumbnailGeneration">Anuluj miniatury</button>
+                    <progress max="@(_thumbnailProgress?.Total ?? 0)" value="@(_thumbnailProgress?.Processed ?? 0)">
+                        @(_thumbnailProgress?.Processed ?? 0)/@(_thumbnailProgress?.Total ?? 0)
+                    </progress>
+                    <span>@(_thumbnailProgress?.Processed ?? 0)/@(_thumbnailProgress?.Total ?? 0) · @_thumbnailProgressText</span>
+                }
+                else
+                {
+                    <button class="refresh-button" type="button" @onclick="StartThumbnailGenerationAsync">
+                        Wygeneruj miniatury dla bieżącej strony
+                    </button>
+                    @if (_thumbnailMessage is not null)
+                    {
+                        <span>@_thumbnailMessage</span>
+                    }
+                }
+            </div>
+            <div class="gallery-grid">
+                @foreach (var item in _gallery.Items)
+                {
+                    var thumbnailUrl = $"/media/thumb/{_gallery.ScanId:D}/{Uri.EscapeDataString(item.RelativePath)}";
+                    <article class="gallery-item" @key="item.RelativePath">
+                        <img src="@thumbnailUrl"
+                             alt="@item.Name"
+                             loading="lazy"
+                             width="320"
+                             height="240" />
+                        <div class="gallery-item__details">
+                            <strong>@item.Name</strong>
+                            <span>@FormatBytes(item.SizeBytes)</span>
+                            @if (_metadata.TryGetValue(item.RelativePath, out var metadata))
+                            {
+                                if (metadata.Width is not null && metadata.Height is not null)
+                                {
+                                    <span>@metadata.Width × @metadata.Height px</span>
+                                }
+                                if (metadata.Camera is not null)
+                                {
+                                    <span>@metadata.Camera</span>
+                                }
+                                if (metadata.CapturedAtUtc is not null)
+                                {
+                                    <time datetime="@metadata.CapturedAtUtc.Value.ToUniversalTime().ToString("O")">EXIF @FormatLocalDate(metadata.CapturedAtUtc.Value)</time>
+                                }
+                            }
+                            else
+                            {
+                                <time datetime="@item.LastWriteTimeUtc.ToUniversalTime().ToString("O")">@FormatLocalDate(item.LastWriteTimeUtc)</time>
+                            }
+                        </div>
+                    </article>
+                }
+            </div>
+            @if (_gallery.HasMoreItems)
+            {
+                <button class="refresh-button" type="button" @onclick="LoadNextPageAsync" disabled="@_isLoading">
+                    Wczytaj następne 100 zdjęć
+                </button>
+            }
+        }
+    </section>
+</div>
+
+@code {
+    private static readonly CultureInfo PolishCulture = CultureInfo.GetCultureInfo("pl-PL");
+
+    private IReadOnlyList<ScanSessionSummary> _scans = [];
+    private Guid _selectedScanId;
+    private ScanGallery? _gallery;
+    private IReadOnlyDictionary<string, GalleryMetadataResult> _metadata =
+        new Dictionary<string, GalleryMetadataResult>(StringComparer.OrdinalIgnoreCase);
+    private bool _isLoading;
+    private string? _message;
+    private bool _isGeneratingThumbnails;
+    private LocalMediaThumbnailProgress? _thumbnailProgress;
+    private string? _thumbnailProgressText;
+    private string? _thumbnailMessage;
+    private int _galleryOffset;
+    private IReadOnlyList<ScanGalleryItem> _loadedPageItems = [];
+    private CancellationTokenSource? _galleryLoadCancellation;
+
+    protected override void OnInitialized()
+    {
+        _scans = ScanSessionRepository.ListRecent(25);
+        if (_scans.Count > 0)
+        {
+            _selectedScanId = _scans[0].Id;
+            _ = LoadGalleryAsync();
+        }
+    }
+
+    private void SelectScan(ChangeEventArgs eventArgs)
+    {
+        if (Guid.TryParse(eventArgs.Value?.ToString(), out var scanId))
+        {
+            _selectedScanId = scanId;
+            _ = LoadGalleryAsync();
+        }
+    }
+
+    private async Task LoadGalleryAsync()
+    {
+        _galleryLoadCancellation?.Cancel();
+        _galleryLoadCancellation?.Dispose();
+        _galleryLoadCancellation = new CancellationTokenSource();
+        var cancellationToken = _galleryLoadCancellation.Token;
+
+        _isLoading = true;
+        _message = null;
+        _gallery = null;
+        _galleryOffset = 0;
+        _metadata = new Dictionary<string, GalleryMetadataResult>(StringComparer.OrdinalIgnoreCase);
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            _gallery = GalleryService.GetGallery(_selectedScanId);
+            _loadedPageItems = _gallery.Items;
+            cancellationToken.ThrowIfCancellationRequested();
+            _metadata = await Task.Run(
+                () => ReadMetadata(_gallery, cancellationToken),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (InvalidOperationException exception)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _message = exception.Message;
+            }
+        }
+        finally
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                _isLoading = false;
+            }
+        }
+    }
+
+    private IReadOnlyDictionary<string, GalleryMetadataResult> ReadMetadata(
+        ScanGallery gallery,
+        CancellationToken cancellationToken = default)
+    {
+        var rootPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gallery.RootPath));
+        var result = new Dictionary<string, GalleryMetadataResult>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in gallery.Items)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var fullPath = Path.GetFullPath(Path.Combine(rootPath, item.RelativePath));
+            var relativeToRoot = Path.GetRelativePath(rootPath, fullPath);
+            if (relativeToRoot.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || relativeToRoot.Equals("..", StringComparison.Ordinal)
+                || Path.IsPathRooted(relativeToRoot)
+                || !File.Exists(fullPath))
+            {
+                continue;
+            }
+
+            result[item.RelativePath] = MetadataProvider.Read(fullPath);
+        }
+
+        return result;
+    }
+
+    private async Task LoadNextPageAsync()
+    {
+        if (_gallery is null || !_gallery.HasMoreItems || _isLoading)
+        {
+            return;
+        }
+
+        _isLoading = true;
+        _message = null;
+        var previousOffset = _galleryOffset;
+        var cancellationToken = _galleryLoadCancellation?.Token ?? CancellationToken.None;
+
+        try
+        {
+            _galleryOffset += 100;
+            var nextPage = await Task.Run(() =>
+                GalleryService.GetGallery(_selectedScanId, _galleryOffset, itemLimit: 100),
+                cancellationToken);
+            var combinedItems = _gallery.Items
+                .Concat(nextPage.Items)
+                .ToArray();
+            _gallery = new ScanGallery(
+                nextPage.ScanId,
+                nextPage.RootPath,
+                combinedItems,
+                nextPage.HasMoreItems);
+            _loadedPageItems = nextPage.Items;
+
+            var nextMetadata = await Task.Run(
+                () => ReadMetadata(nextPage, cancellationToken),
+                cancellationToken);
+            var combinedMetadata = new Dictionary<string, GalleryMetadataResult>(
+                _metadata,
+                StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in nextMetadata)
+            {
+                combinedMetadata[pair.Key] = pair.Value;
+            }
+            _metadata = combinedMetadata;
+        }
+        catch (OperationCanceledException)
+        {
+            _galleryOffset = previousOffset;
+        }
+        catch (InvalidOperationException exception)
+        {
+            _galleryOffset = previousOffset;
+            _message = exception.Message;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task StartThumbnailGenerationAsync()
+    {
+        if (_gallery is null || _isGeneratingThumbnails)
+        {
+            return;
+        }
+        if (_loadedPageItems.Count == 0)
+        {
+            return;
+        }
+
+        _isGeneratingThumbnails = true;
+        _thumbnailMessage = null;
+        _thumbnailProgress = new LocalMediaThumbnailProgress(0, _loadedPageItems.Count, 0, 0, 0, false);
+        _thumbnailProgressText = "przygotowanie";
+
+        var rootPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_gallery.RootPath));
+        var requests = _loadedPageItems
+            .Select(item =>
+            {
+                var fullPath = Path.GetFullPath(Path.Combine(rootPath, item.RelativePath));
+                return new LocalMediaThumbnailRequest(fullPath, 320);
+            })
+            .ToArray();
+        var progress = new Progress<LocalMediaThumbnailProgress>(snapshot =>
+            _ = InvokeAsync(() =>
+            {
+                _thumbnailProgress = snapshot;
+                _thumbnailProgressText =
+                    $"utworzono {_thumbnailProgress.Generated}, cache {_thumbnailProgress.Cached}, błędy {_thumbnailProgress.Failed}";
+                StateHasChanged();
+            }));
+
+        var result = await ThumbnailWorker.GenerateAsync(requests, progress);
+        _isGeneratingThumbnails = false;
+        _thumbnailProgress = new LocalMediaThumbnailProgress(
+            result.Processed,
+            result.Total,
+            result.Generated,
+            result.Cached,
+            result.Failed,
+            result.State == LocalMediaThumbnailBatchState.Cancelled);
+        _thumbnailProgressText = result.State switch
+        {
+            LocalMediaThumbnailBatchState.Completed => "ukończono",
+            LocalMediaThumbnailBatchState.Cancelled => "anulowano",
+            LocalMediaThumbnailBatchState.Failed => "błąd",
+            _ => result.State.ToString()
+        };
+        _thumbnailMessage = result.Error
+            ?? $"{result.Generated} utworzono · {result.Cached} z cache · {result.Failed} błędów";
+    }
+
+    private void CancelThumbnailGeneration()
+    {
+        ThumbnailWorker.Cancel();
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        var value = (double)bytes;
+        var unitIndex = 0;
+        while (value >= 1024 && unitIndex < units.Length - 1)
+        {
+            value /= 1024;
+            unitIndex++;
+        }
+        return $"{value:0.#} {units[unitIndex]}";
+    }
+
+    private static string FormatLocalDate(DateTime utcDateTime)
+    {
+        return utcDateTime.ToLocalTime().ToString("dd.MM.yyyy HH:mm", PolishCulture);
+    }
+
+    public void Dispose()
+    {
+        _galleryLoadCancellation?.Cancel();
+        _galleryLoadCancellation?.Dispose();
+    }
+}

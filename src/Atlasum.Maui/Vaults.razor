@@ -4,6 +4,7 @@
 @using Atlasum.Application.Scanning
 @using Microsoft.Maui.Devices
 @using Microsoft.Maui.Storage
+@using Microsoft.Maui.Controls
 @inject LocalVaultCatalogService VaultCatalog
 @inject IScanFolderPicker FolderPicker
 @implements IDisposable
@@ -656,7 +657,7 @@
 
     private static bool IsDurableVaultPath(string? path)
     {
-        if (!Path.IsPathFullyQualified(path))
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
         {
             return false;
         }
@@ -679,12 +680,13 @@
 
     private async Task HideVaultAsync(string name)
     {
-        if (Application.Current?.MainPage is null)
+        var page = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault()?.Page;
+        if (page is null)
         {
             return;
         }
 
-        var confirmed = await Application.Current.MainPage.DisplayAlert(
+        var confirmed = await page.DisplayAlertAsync(
             "Usunąć z listy?",
             $"Plik sejfu '{name}' pozostanie na dysku. Pozycja zostanie odpięta z katalogu.",
             "Usuń z listy",

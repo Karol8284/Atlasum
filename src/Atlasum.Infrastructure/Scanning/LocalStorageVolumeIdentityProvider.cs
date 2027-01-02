@@ -62,7 +62,7 @@ public sealed class LocalStorageVolumeIdentityProvider
 
         var serial = serialNumber.ToString("X8");
         identity = new StorageVolumeIdentity(
-            $"windows-volume:{serial}:{totalSize}",
+            $"windows-volume:{serial}",
             serial,
             totalSize,
             string.IsNullOrWhiteSpace(volumeLabel)

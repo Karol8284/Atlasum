@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using Atlasum.Application.Backup;
 using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
+using Atlasum.Core.Inventory;
+using Atlasum.Core.Persistence;
 using Atlasum.Web.DependencyInjection;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -41,6 +43,174 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
         Assert.Equal("no-referrer", Assert.Single(response.Headers.GetValues("Referrer-Policy")));
         Assert.Equal("SAMEORIGIN", Assert.Single(response.Headers.GetValues("X-Frame-Options")));
+    }
+
+    [Fact]
+    public async Task DailyUseRoutes_ShouldBeAvailableAndLinked()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        foreach (var route in new[] { "/", "/search", "/gallery", "/locations", "/cryptomator" })
+        {
+            using var response = await client.GetAsync(route);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        var dashboardResponse = await client.GetAsync("/");
+        var dashboardHtml = await dashboardResponse.Content.ReadAsStringAsync();
+        Assert.Contains("href=\"/search\"", dashboardHtml, StringComparison.Ordinal);
+        Assert.Contains("href=\"/gallery\"", dashboardHtml, StringComparison.Ordinal);
+        Assert.Contains("href=\"/locations\"", dashboardHtml, StringComparison.Ordinal);
+        Assert.Contains("href=\"/cryptomator\"", dashboardHtml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LocationsPage_ShouldRenderHostRegistryWithoutPermanentDeleteAction()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/locations");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Lokalizacje", html, StringComparison.Ordinal);
+        Assert.Contains("Dyski archiwum", html, StringComparison.Ordinal);
+        Assert.Contains("Wybór dysku do zapisu", html, StringComparison.Ordinal);
+        Assert.Contains("Automatycznie: najwięcej wolnego miejsca", html, StringComparison.Ordinal);
+        Assert.Contains("Ukrycie wpisu nie usuwa", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Usuń trwale", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Delete", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CryptomatorPage_ShouldExposeLogicalVaultMountControls()
+    {
+        var logicalCatalog = _factory.Services.GetRequiredService<LocalLogicalVaultCatalog>();
+        var mountRoot = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Web.Tests",
+            Guid.NewGuid().ToString("N"),
+            "mount");
+        Directory.CreateDirectory(mountRoot);
+        var logicalVaultName = $"TestLogic-{Guid.NewGuid():N}"[..24];
+        var logicalVault = logicalCatalog.Register(
+            logicalVaultName,
+            mountRoot,
+            [
+                new LogicalVaultDiskMapping(
+                    Guid.NewGuid(),
+                    "HDD-Test",
+                    "Vault",
+                    "HDD-Test")
+            ]);
+
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/cryptomator");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Logiczny vault wielodyskowy", html, StringComparison.Ordinal);
+        Assert.Contains("Wspólny mount root", html, StringComparison.Ordinal);
+        Assert.Contains("Odblokuj podłączone dyski", html, StringComparison.Ordinal);
+        Assert.Contains("Zamknij wszystkie podfoldery", html, StringComparison.Ordinal);
+        logicalCatalog.Hide(logicalVault.Id);
+    }
+
+    [Fact]
+    public async Task SearchPage_ShouldExposeOfflineAvailabilityFilter()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/search");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Dostępność", html, StringComparison.Ordinal);
+        Assert.Contains("ONLINE", html, StringComparison.Ordinal);
+        Assert.Contains("OFFLINE", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Gallery_ShouldExposeExplicitThumbnailWorkerControls()
+    {
+        var rootPath = Path.Combine(
+            Path.GetTempPath(),
+            "Atlasum.Web.Tests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(rootPath);
+        await File.WriteAllBytesAsync(Path.Combine(rootPath, "photo.jpg"), [1, 2, 3]);
+        var repository = _factory.Services.GetRequiredService<IScanSessionRepository>();
+        var scan = ScanSession.Create(
+            rootPath,
+            DateTime.UtcNow.AddMinutes(-1),
+            DateTime.UtcNow,
+            [
+                new FileRecord(
+                    "photo.jpg",
+                    "photo.jpg",
+                    ".jpg",
+                    3,
+                    DateTime.UtcNow,
+                    DateTime.UtcNow,
+                    DateTime.UtcNow,
+                    FileAttributes.Normal)
+            ],
+            []);
+        repository.Save(scan);
+
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync("/gallery");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("Galeria", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<progress", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Anuluj miniatury", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MediaThumbnail_ShouldReturnNotFound_WhenScanDoesNotExist()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync(
+            $"/media/thumb/{Guid.NewGuid():D}/missing.jpg");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task LegacyGalleryThumbnailRoute_ShouldNotBeAvailable()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var response = await client.GetAsync(
+            $"/gallery/{Guid.NewGuid():D}/missing.jpg");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Fact]

@@ -25,7 +25,7 @@ Kod i dokumenty mają różne potrzeby. Kod wymaga szybkości i pełnej zgodnoś
 | Profil | Dane | Rozwiązanie | Rola Atlasum |
 | --- | --- | --- | --- |
 | **Kod** | aktywne projekty, `.git`, Docker | zwykły folder na dysku z BitLockerem; gdy potrzebna jest osobna litera i zamykanie, kontener VHDX z BitLockerem albo VeraCrypt | backup przez restic, kontrola stanu ochrony |
-| **Dokumenty** | klasa A, pliki współdzielone z telefonem | sejf Cryptomator montowany przez WinFsp | w F3 otwieranie i zamykanie przez Cryptomator CLI, przypominanie o zamknięciu |
+| **Dokumenty** | klasa A, pliki współdzielone z telefonem | sejf Cryptomator montowany przez WinFsp (dla wielu dysków jako podfoldery jednego wspólnego punktu wejścia, zgodnie z [ADR 0006](0006-multi-disk-archive-6tb-8tb-strategy.md)) | w F3 otwieranie i zamykanie przez Cryptomator CLI, przypominanie o zamknięciu |
 | **Własny dysk** | — | WinFsp nad silnikiem z Toru B | dopiero w F6, po spełnieniu progów z pomiaru |
 
 3. **Artefakty builda nie trafiają na dysk szyfrowany per plik.** W .NET służy do tego `ArtifactsPath` w `Directory.Build.props`, a w innych ekosystemach ich własne ustawienia katalogu wyjściowego. Artefakty zawierają skompilowany kod, więc ich katalog też musi leżeć na dysku z BitLockerem.
@@ -33,6 +33,18 @@ Kod i dokumenty mają różne potrzeby. Kod wymaga szybkości i pełnej zgodnoś
 5. **Pomiar wyprzedza każdy kod oparty na WinFsp.**
 
 ## Pomiar rozstrzygający
+
+Automatyczny benchmark bazowy:
+
+```powershell
+.\scripts\measure-winfsp.ps1 -Trials 5
+```
+
+Skrypt tworzy wyłącznie syntetyczne drzewa w katalogu tymczasowym i zapisuje
+mediany do `.validation/winfsp-<timestamp>/winfsp-benchmark-report.json`.
+Nie otwiera realnego sejfu, nie przyjmuje hasła i nie obiecuje pomiaru
+Cryptomator/WinFsp bez parametrów `VaultPath` i `MountRoot` oraz ręcznie
+potwierdzonego unlock.
 
 Warianty: NTFS na C: jako odniesienie, kontener VHDX z BitLockerem, Dev Drive w VHDX, kontener VeraCrypt, Cryptomator przez WinFsp.
 

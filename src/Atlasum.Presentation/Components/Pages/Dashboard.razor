@@ -4,6 +4,7 @@
 @using Atlasum.Application.Scanning
 @using Atlasum.Core.Analysis
 @using Atlasum.Core.Catalog
+@using Atlasum.Core.Inventory
 @using Atlasum.Core.Operations
 @using Atlasum.Core.Organization
 @using Atlasum.Core.Persistence
@@ -23,6 +24,7 @@
 @inject ScanCatalogAnnotationService ScanCatalogAnnotationService
 @inject ScanProfileWorkspaceService ScanProfileWorkspaceService
 @inject ScanSessionRecoveryService ScanSessionRecoveryService
+@inject IServiceProvider Services
 
 <PageTitle>Atlasum | Dashboard</PageTitle>
 
@@ -72,6 +74,34 @@
             </dl>
         }
     </section>
+
+    @if (_diskStatuses.Count > 0)
+    {
+        <section class="data-section" aria-labelledby="archive-disks-title">
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">NOŚNIKI ARCHIWUM</p>
+                    <h2 id="archive-disks-title">Stan dysków</h2>
+                </div>
+                <span class="item-count">@_diskStatuses.Count</span>
+            </div>
+            <ul class="archive-disk-status-list">
+                @foreach (var status in _diskStatuses)
+                {
+                    <li>
+                        <strong>@status.Disk.Label</strong>
+                        <span class="@(status.Availability == ArchiveDiskAvailability.Online ? "metric-ok" : "metric-warning")">
+                            @(status.Availability == ArchiveDiskAvailability.Online ? "ONLINE" : "OFFLINE")
+                        </span>
+                        @if (status.RootPath is not null)
+                        {
+                            <code>@status.RootPath</code>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
 
     <section class="data-section folder-scan" aria-labelledby="folder-scan-title">
         <div class="section-heading">
@@ -1028,6 +1058,7 @@
     private string _catalogRelationType = string.Empty;
     private string _folderScanPath = string.Empty;
     private IReadOnlyList<IncompleteScanSessionSummary> _incompleteSessions = [];
+    private IReadOnlyList<ArchiveDiskStatus> _diskStatuses = [];
     private ScanComparison? _scanComparison;
     private string _olderComparisonScanId = string.Empty;
     private string _newerComparisonScanId = string.Empty;
@@ -1061,6 +1092,20 @@
     {
         _overview = DashboardService.GetOverview();
         ReloadIncompleteSessions();
+        ReloadArchiveDisks();
+    }
+
+    private void ReloadArchiveDisks()
+    {
+        if (Services.GetService(typeof(IArchiveDiskCatalog)) is not IArchiveDiskCatalog diskCatalog)
+        {
+            _diskStatuses = [];
+            return;
+        }
+
+        _diskStatuses = diskCatalog.List()
+            .Select(diskCatalog.GetStatus)
+            .ToArray();
     }
 
     private void ReloadIncompleteSessions()

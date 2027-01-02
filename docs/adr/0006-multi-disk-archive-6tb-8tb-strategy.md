@@ -5,7 +5,7 @@
 
 ## Context
 
-Właściciel ma 6–8 TB danych na starych dyskach i chce połączyć kilka z nich w starszym komputerze, a potem uporządkować zawartość.
+Właściciel ma realnie 6–10+ TB danych rozłożonych na kilku fizycznych dyskach (część prawie pełna) i chce połączyć je w spójny widok, uporządkować zawartość oraz mieć prosty dostęp bez utraty niezależności pojedynczego dysku.
 
 Pomiary na szybkim laptopie z NVMe, dane syntetyczne ([audyt](../architecture/AUDIT_2026-12-30.md), rozdział 9):
 
@@ -112,6 +112,14 @@ Etapy są konieczne, bo pełne odczytanie 8 TB przy 150 MB/s to ok. 15 godzin ci
 - Przerwany plan można wznowić. Status `Running` po awarii jest wykrywany przy starcie.
 - Przeniesienie między dyskami przebiega w kolejności: kopia, wymuszenie zapisu na nośnik, ponowny odczyt i porównanie skrótu, dopiero potem usunięcie źródła do Kosza.
 - Plan nie może usunąć ostatniej znanej kopii pliku.
+
+### 8. Logiczny sejf wielodyskowy, wspólny punkt wejścia i routing zapisu (F3)
+
+- **Brak jednego kontenera rozlanego po wielu dyskach:** każdy dysk przechowuje własny, samodzielny magazyn/sejf (np. Cryptomator lub restic). Awaria lub odłączenie jednego dysku nie blokuje pozostałych i nie niszczy reszty archiwum.
+- **Jeden punkt wejścia z podfolderami = dyskami:** zamiast mnożyć litery dysków w Windows (np. `V:`, `W:`, `X:`, `Y:`) i bez pisania własnego systemu plików przed F6 ([ADR 0002](0002-virtual-encrypted-drive-and-ide-workflow.md)), Atlasum utrzymuje jeden katalog główny (mount point lub jedną literę dysku), a każdy podłączony dysk montuje się w nim jako podfolder pod swoją stałą nazwą (np. `HDD-5.5TB`, `HDD-3.63TB`, `Przenosny-2TB`).
+- **Jedno odblokowanie i widok `OFFLINE`:** w Atlasum użytkownik odblokowuje podłączone dyski należące do logicznego sejfu wspólnie i przeszukuje cały katalog w jednym miejscu. Po odłączeniu dysku jego podfolder nie jest zamontowany, ale katalog SQLite nadal pokazuje dokładnie, do jakich folderów i plików brakuje dostępu (`OFFLINE` + nazwa dysku).
+- **Wybór dysku przy zapisie:** dodając dane przez Atlasum użytkownik może wskazać konkretny dysk albo wybrać tryb „Automatycznie” — wtedy Atlasum wybiera podłączony dysk z największą ilością wolnego miejsca powyżej progu bezpieczeństwa (omijając dyski zapełnione pod korek).
+- **Dowolna nazwa folderu na dysku:** Atlasum pozwala nadać własną, neutralną nazwę folderowi docelowemu repozytorium/sejfu bez narzucania w nazwie słów `vault` ani `backup`.
 
 ## Budżety
 

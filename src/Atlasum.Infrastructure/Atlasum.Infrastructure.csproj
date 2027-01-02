@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Atlasum.Core\Atlasum.Core.csproj" />
+    <ProjectReference Include="..\Atlasum.Application\Atlasum.Application.csproj" />
   </ItemGroup>
 
   <ItemGroup>

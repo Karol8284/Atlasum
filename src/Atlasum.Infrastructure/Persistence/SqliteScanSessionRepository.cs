@@ -11,6 +11,8 @@ public sealed class SqliteScanSessionRepository :
     IIncrementalScanSessionRepository,
     IScanFileQueryRepository
 {
+    private readonly Dictionary<(Guid ScanId, MediaKind Kind), long> _mediaCountCache = [];
+    private readonly object _mediaCountCacheLock = new();
     private const string EffectiveFilesCte = """
         WITH RECURSIVE
         scan_lineage(scan_id, base_scan_id, depth) AS (
@@ -95,6 +97,10 @@ public sealed class SqliteScanSessionRepository :
         }
 
         transaction.Commit();
+        lock (_mediaCountCacheLock)
+        {
+            _mediaCountCache.Clear();
+        }
     }
 
     /// <inheritdoc />
@@ -122,7 +128,17 @@ public sealed class SqliteScanSessionRepository :
         transaction.Commit();
 
         return new IncrementalScanSessionWriter(
-            _connectionString, scanId, normalizedRootPath, storageVolumeId);
+            _connectionString,
+            scanId,
+            normalizedRootPath,
+            storageVolumeId,
+            () =>
+            {
+                lock (_mediaCountCacheLock)
+                {
+                    _mediaCountCache.Clear();
+                }
+            });
     }
 
     /// <inheritdoc />
@@ -369,6 +385,71 @@ public sealed class SqliteScanSessionRepository :
         }
 
         using var connection = OpenConnection();
+        using var baseCommand = connection.CreateCommand();
+        baseCommand.CommandText = """
+            SELECT base_scan_id
+            FROM scan_sessions
+            WHERE id = $scanId AND is_completed = 1;
+            """;
+        baseCommand.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+        using var baseReader = baseCommand.ExecuteReader();
+        var isBaseScan = baseReader.Read()
+            && baseReader.IsDBNull(0);
+        baseReader.Close();
+
+        if (isBaseScan)
+        {
+            var directMediaPredicate = GetMediaPredicate(kind);
+            var cacheKey = (ScanId: scanId, Kind: kind);
+            long directTotalCount;
+            lock (_mediaCountCacheLock)
+            {
+                if (_mediaCountCache.TryGetValue(cacheKey, out directTotalCount))
+                {
+                    // Use the cached exact count for this base scan.
+                }
+                else
+                {
+                    using var directCountCommand = connection.CreateCommand();
+                    directCountCommand.CommandText = $"""
+                        SELECT COUNT(*)
+                        FROM scan_files
+                        WHERE scan_id = $scanId
+                          AND is_deleted = 0
+                          AND {directMediaPredicate};
+                        """;
+                    directCountCommand.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+                    directTotalCount = Convert.ToInt64(directCountCommand.ExecuteScalar());
+                    _mediaCountCache[cacheKey] = directTotalCount;
+                }
+            }
+
+            using var directCommand = connection.CreateCommand();
+            directCommand.CommandText = $"""
+                SELECT relative_path, name, extension, size_bytes,
+                       created_time_utc, last_write_time_utc,
+                       last_access_time_utc, attributes
+                FROM scan_files
+                WHERE scan_id = $scanId
+                  AND is_deleted = 0
+                  AND {directMediaPredicate}
+                ORDER BY last_write_time_utc DESC, relative_path COLLATE NOCASE
+                LIMIT $take OFFSET $skip;
+                """;
+            directCommand.Parameters.AddWithValue("$scanId", scanId.ToString("D"));
+            directCommand.Parameters.AddWithValue("$skip", skip);
+            directCommand.Parameters.AddWithValue("$take", take);
+
+            var directFiles = new List<FileRecord>();
+            using var directReader = directCommand.ExecuteReader();
+            while (directReader.Read())
+            {
+                directFiles.Add(ReadFile(directReader));
+            }
+
+            return new ScanMediaPage(directFiles, directTotalCount);
+        }
+
         var mediaPredicate = GetMediaPredicate(kind);
         using var countCommand = connection.CreateCommand();
         countCommand.CommandText = EffectiveFilesCte + $"""
@@ -444,11 +525,11 @@ public sealed class SqliteScanSessionRepository :
         return kind switch
         {
             MediaKind.Photo =>
-                "LOWER(extension) IN ('.jpg','.jpeg','.png','.gif','.webp','.bmp','.tiff','.tif','.heic','.avif')",
+                "extension COLLATE NOCASE IN ('.jpg','.jpeg','.png','.gif','.webp','.bmp','.tiff','.tif','.heic','.avif')",
             MediaKind.Video =>
-                "LOWER(extension) IN ('.mp4','.mov','.mkv','.avi','.webm','.m4v','.mpeg','.mpg','.3gp')",
+                "extension COLLATE NOCASE IN ('.mp4','.mov','.mkv','.avi','.webm','.m4v','.mpeg','.mpg','.3gp')",
             MediaKind.All =>
-                "LOWER(extension) IN ('.jpg','.jpeg','.png','.gif','.webp','.bmp','.tiff','.tif','.heic','.avif','.mp4','.mov','.mkv','.avi','.webm','.m4v','.mpeg','.mpg','.3gp')",
+                "extension COLLATE NOCASE IN ('.jpg','.jpeg','.png','.gif','.webp','.bmp','.tiff','.tif','.heic','.avif','.mp4','.mov','.mkv','.avi','.webm','.m4v','.mpeg','.mpg','.3gp')",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
     }
@@ -805,6 +886,7 @@ public sealed class SqliteScanSessionRepository :
         private readonly string _connectionString;
         private readonly string _rootPath;
         private readonly long? _storageVolumeId;
+        private readonly Action _mediaCountCacheInvalidator;
         private bool _completed;
         private bool _disposed;
 
@@ -812,11 +894,13 @@ public sealed class SqliteScanSessionRepository :
             string connectionString,
             Guid scanId,
             string rootPath,
-            long? storageVolumeId)
+            long? storageVolumeId,
+            Action mediaCountCacheInvalidator)
         {
             _connectionString = connectionString;
             _rootPath = rootPath;
             _storageVolumeId = storageVolumeId;
+            _mediaCountCacheInvalidator = mediaCountCacheInvalidator;
             ScanId = scanId;
         }
 
@@ -898,6 +982,7 @@ public sealed class SqliteScanSessionRepository :
 
             transaction.Commit();
             _completed = true;
+            _mediaCountCacheInvalidator();
         }
 
         public void Dispose()

@@ -1,0 +1,153 @@
+@page "/cryptomator"
+@model Atlasum.Web.Pages.CryptomatorPageModel
+@{
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Atlasum | Cryptomator</title>
+    <link rel="stylesheet" href="/_content/Atlasum.Presentation/css/atlasum.css" />
+</head>
+<body>
+<div class="app-shell">
+    <header class="topbar">
+        <a class="brand" href="/" aria-label="Atlasum dashboard">
+            <span class="brand-mark" aria-hidden="true">A</span>
+            <span class="brand-copy"><strong>Atlasum</strong><small>Local knowledge workspace</small></span>
+        </a>
+        <nav class="topbar-nav" aria-label="Główna nawigacja">
+            <a class="nav-link" href="/">Dashboard</a>
+            <a class="nav-link" href="/search">Wyszukiwarka</a>
+            <a class="nav-link" href="/gallery">Galeria</a>
+            <a class="nav-link" href="/vaults">Sejfy</a>
+            <a class="nav-link nav-link--active" aria-current="page" href="/cryptomator">Cryptomator</a>
+        </nav>
+    </header>
+    <main id="main-content" class="main-content">
+        <div class="dashboard-page">
+            <section class="page-heading" aria-labelledby="cryptomator-title">
+                <div>
+                    <p class="eyebrow">Dokumenty klasy A</p>
+                    <h1 id="cryptomator-title">Cryptomator</h1>
+                    <p class="page-subtitle">Jawne montowanie vaulta przez lokalny CLI. Hasło nie trafia do Application ani Presentation.</p>
+                </div>
+            </section>
+
+            <section class="data-section" aria-labelledby="cryptomator-status-title">
+                <div class="section-heading">
+                    <h2 id="cryptomator-status-title">Stan</h2>
+                    <span class="item-count">@(Model.Status.IsMounted ? "Zamontowany" : "Zamknięty")</span>
+                </div>
+                @if (Model.Status.VaultPath is not null)
+                {
+                    <dl class="catalog-search-metadata">
+                        <div><dt>Vault</dt><dd><code>@Model.Status.VaultPath</code></dd></div>
+                        <div><dt>Mount point</dt><dd><code>@Model.Status.MountPoint</code></dd></div>
+                        <div><dt>Stan procesu</dt><dd>@Model.Status.State</dd></div>
+                    </dl>
+                }
+                @if (Model.Message is not null)
+                {
+                    <p class="scan-message" aria-live="polite">@Model.Message</p>
+                }
+            </section>
+
+            @if (!Model.Status.IsMounted)
+            {
+                <section class="data-section" aria-labelledby="cryptomator-unlock-title">
+                    <h2 id="cryptomator-unlock-title">Otwórz vault</h2>
+                    <form method="post" asp-page-handler="Unlock" class="catalog-search-form">
+                        <label for="vault-path">Ścieżka vaulta
+                            <input id="vault-path" name="VaultPath" autocomplete="off" />
+                        </label>
+                        <label for="mount-point">Mount point lub litera dysku
+                            <input id="mount-point" name="MountPoint" autocomplete="off" placeholder="X:" />
+                        </label>
+                        <label for="password">Hasło
+                            <input id="password" name="Password" type="password" autocomplete="current-password" />
+                        </label>
+                        <button class="refresh-button" type="submit">Otwórz i zamontuj</button>
+                    </form>
+                </section>
+            }
+            else
+            {
+                <section class="data-section">
+                    <form method="post" asp-page-handler="Lock">
+                        <button class="report-button" type="submit">Zamknij vault</button>
+                    </form>
+                </section>
+            }
+
+            <section class="data-section" aria-labelledby="logical-vault-title">
+                <div class="section-heading">
+                    <h2 id="logical-vault-title">Logiczny vault wielodyskowy</h2>
+                    <span class="item-count">@Model.LogicalVaultStatuses.Count</span>
+                </div>
+                <p class="candidate-notice">
+                    Każdy dysk ma własny, niezależny vault. Atlasum montuje go w podfolderze wspólnego punktu wejścia.
+                </p>
+
+                <form method="post" asp-page-handler="RegisterLogicalVault" class="catalog-search-form">
+                    <label for="logical-vault-name">Nazwa
+                        <input id="logical-vault-name" name="LogicalVaultName" autocomplete="off" />
+                    </label>
+                    <label for="logical-mount-root">Wspólny mount root
+                        <input id="logical-mount-root" name="SharedMountRoot" autocomplete="off" placeholder="X:\Atlasum" />
+                    </label>
+                    <label for="logical-mappings">Mapowania
+                        <textarea id="logical-mappings" name="MappingsText" rows="5"
+                            placeholder="DiskId|HDD-1|Vaults/Rodzina|HDD-1"></textarea>
+                    </label>
+                    <button class="refresh-button" type="submit">Zarejestruj logiczny vault</button>
+                </form>
+
+                @if (Model.LogicalVaultStatuses.Count == 0)
+                {
+                    <p class="empty-copy">Brak logicznych vaultów.</p>
+                }
+                else
+                {
+                    @foreach (var status in Model.LogicalVaultStatuses)
+                    {
+                        <article class="operation-draft">
+                            <strong>@status.Vault.Name</strong>
+                            <span>@(status.IsComplete ? "WSZYSTKIE DYSKI GOTOWE" : "JEDEN LUB WIĘCEJ DYSKÓW OFFLINE")</span>
+                            <code>@status.Vault.SharedMountRoot</code>
+                            <ul class="error-list">
+                                @foreach (var mapping in status.Mappings)
+                                {
+                                    <li>
+                                        <span>@mapping.Mapping.DiskLabel: @(mapping.Availability)</span>
+                                        @if (mapping.MountPoint is not null)
+                                        {
+                                            <code>@mapping.MountPoint</code>
+                                        }
+                                    </li>
+                                }
+                            </ul>
+
+                            <form method="post" asp-page-handler="UnlockLogicalVault" class="catalog-search-form">
+                                <input type="hidden" name="LogicalVaultId" value="@status.Vault.Id" />
+                                <label for="logical-passwords-@status.Vault.Id">Hasła hostowe: DiskId=Hasło
+                                    <textarea id="logical-passwords-@status.Vault.Id" name="PasswordsText" rows="4"
+                                        autocomplete="off"></textarea>
+                                </label>
+                                <button class="refresh-button" type="submit">Odblokuj podłączone dyski</button>
+                            </form>
+                            <form method="post" asp-page-handler="LockLogicalVault">
+                                <input type="hidden" name="LogicalVaultId" value="@status.Vault.Id" />
+                                <button class="report-button" type="submit">Zamknij wszystkie podfoldery</button>
+                            </form>
+                        </article>
+                    }
+                }
+            </section>
+        </div>
+    </main>
+</div>
+</body>
+</html>

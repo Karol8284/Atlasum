@@ -26,6 +26,103 @@ function Get-MissingMauiWorkloads {
     }
 }
 
+function Test-MauiWorkloadInstalled {
+    param(
+        [string]$Workloads,
+        [Parameter(Mandatory)][string]$Workload
+    )
+
+    return $Workloads -match "(?m)^$Workload\s"
+}
+
+function Resolve-CryptomatorCli {
+    $configuredPath = $env:Atlasum__Cryptomator__ExecutablePath
+    if ([string]::IsNullOrWhiteSpace($configuredPath)) {
+        foreach ($settingsFile in @(
+            (Join-Path $repositoryRoot "src/Atlasum.Web/appsettings.json"),
+            (Join-Path $repositoryRoot "src/Atlasum.Web/appsettings.Development.json")
+        )) {
+            if (Test-Path $settingsFile) {
+                try {
+                    $settings = Get-Content -Path $settingsFile -Raw | ConvertFrom-Json
+                    $configuredPath = $settings.Atlasum.Cryptomator.ExecutablePath
+                    if (-not [string]::IsNullOrWhiteSpace($configuredPath)) {
+                        break
+                    }
+                }
+                catch {
+                }
+            }
+        }
+    }
+
+    $candidates = [System.Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($configuredPath)) {
+        $candidates.Add([Environment]::ExpandEnvironmentVariables($configuredPath))
+    }
+
+    $candidates.Add((Join-Path $env:LOCALAPPDATA "Programs/Cryptomator/cryptomator-cli.exe"))
+    $candidates.Add((Join-Path $env:LOCALAPPDATA "Cryptomator/cryptomator-cli.exe"))
+    $candidates.Add((Join-Path $env:ProgramFiles "Cryptomator/cryptomator-cli.exe"))
+    $candidates.Add((Join-Path $env:LOCALAPPDATA "Atlasum/Tools/cryptomator-cli-0.7.1/cryptomator-cli/cryptomator-cli.exe"))
+
+    foreach ($candidate in $candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path $candidate -PathType Leaf)) {
+            return (Resolve-Path $candidate).Path
+        }
+    }
+
+    $command = Get-Command "cryptomator-cli.exe" -CommandType Application -ErrorAction SilentlyContinue
+    if ($null -ne $command) {
+        return $command.Source
+    }
+
+    return $null
+}
+
+function Test-CryptomatorDesktopInstalled {
+    $registryPaths = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    foreach ($registryPath in $registryPaths) {
+        $product = Get-ItemProperty $registryPath -ErrorAction SilentlyContinue |
+            Where-Object DisplayName -Match "Cryptomator"
+        if ($null -ne $product) {
+            return $true
+        }
+    }
+
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA "Programs/Cryptomator/Cryptomator.exe"),
+        (Join-Path $env:LOCALAPPDATA "Cryptomator/Cryptomator.exe"),
+        (Join-Path $env:ProgramFiles "Cryptomator/Cryptomator.exe")
+    )
+    foreach ($candidate in $candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($candidate) -and (Test-Path $candidate -PathType Leaf)) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Test-WinFspInstalled {
+    $registryPaths = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    foreach ($registryPath in $registryPaths) {
+        $product = Get-ItemProperty $registryPath -ErrorAction SilentlyContinue |
+            Where-Object DisplayName -Match "WinFsp"
+        if ($null -ne $product) {
+            return $true
+        }
+    }
+
+    return Test-Path "C:\Windows\System32\winfsp-x64.dll" -PathType Leaf
+}
+
 function Invoke-GateStep {
     param(
         [Parameter(Mandatory)][string]$Name,
@@ -151,12 +248,20 @@ if ($env:OS -ne "Windows_NT") {
 }
 
 $workloads = (& dotnet workload list) -join "`n"
-$missingMauiWorkloads = @(Get-MissingMauiWorkloads $workloads)
-foreach ($workload in $missingMauiWorkloads) {
+$missingWindowsWorkload = -not (Test-MauiWorkloadInstalled -Workloads $workloads -Workload "maui-windows")
+$missingAndroidWorkload = -not (Test-MauiWorkloadInstalled -Workloads $workloads -Workload "maui-android")
+if ($missingWindowsWorkload) {
     $results.Add([pscustomobject]@{
-        Name = "$workload workload"
+        Name = "maui-windows workload"
         Status = "BLOCKED"
-        Error = "Run 'dotnet workload install $workload' before the native Windows gate."
+        Error = "Run 'dotnet workload install maui-windows' before the native Windows gate."
+    })
+}
+if ($missingAndroidWorkload) {
+    $results.Add([pscustomobject]@{
+        Name = "maui-android workload"
+        Status = "BLOCKED"
+        Error = "Run 'dotnet workload install maui-android' before the Android native gate."
     })
 }
 
@@ -173,7 +278,7 @@ Invoke-GateStep -Name "Console Release build" -CountWarnings -Command {
     Invoke-Dotnet -Arguments @("build", "src/Atlasum.Console/Atlasum.Console.csproj", "-c", $Configuration, "--nologo")
 }
 
-if ($missingMauiWorkloads.Count -eq 0) {
+if (-not $missingWindowsWorkload) {
     Invoke-GateStep -Name "Windows MAUI Release build" -CountWarnings -Command {
         Invoke-Dotnet -Arguments @(
             "build",
@@ -184,6 +289,40 @@ if ($missingMauiWorkloads.Count -eq 0) {
             $Configuration,
             "--nologo"
         )
+    }
+}
+
+$cryptomatorExecutable = Resolve-CryptomatorCli
+$winFspInstalled = Test-WinFspInstalled
+$cryptomatorDesktopInstalled = Test-CryptomatorDesktopInstalled
+if ([string]::IsNullOrWhiteSpace($cryptomatorExecutable) -or -not $winFspInstalled) {
+    $missingNativeTools = [System.Collections.Generic.List[string]]::new()
+    if ([string]::IsNullOrWhiteSpace($cryptomatorExecutable)) {
+        $missingNativeTools.Add("Cryptomator CLI")
+    }
+    if (-not $winFspInstalled) {
+        $missingNativeTools.Add("WinFsp")
+    }
+
+    $results.Add([pscustomobject]@{
+        Name = "Cryptomator and WinFsp native detection"
+        Status = "BLOCKED"
+        Error = "Missing native tools: $($missingNativeTools -join ', ')."
+    })
+}
+else {
+    Invoke-GateStep -Name "Cryptomator and WinFsp native detection" -Command {
+        & $cryptomatorExecutable list-mounters 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cryptomator CLI list-mounters failed."
+        }
+    }
+    Invoke-GateStep -Name "Cryptomator and WinFsp synthetic smoke" -Command {
+        & (Join-Path $repositoryRoot "scripts/smoke-cryptomator-winfsp.ps1") `
+            -CryptomatorCliPath $cryptomatorExecutable
+        if ($LASTEXITCODE -ne 0) {
+            throw "Cryptomator CLI/WinFsp synthetic smoke failed or was blocked."
+        }
     }
 }
 

@@ -9,6 +9,7 @@ using Atlasum.Core.Persistence;
 using Atlasum.Core.ScanProfiles;
 using Atlasum.Core.Storage;
 using Atlasum.Infrastructure.FileSystem;
+using Atlasum.Infrastructure.Gallery;
 using Atlasum.Application.Vault;
 using Atlasum.Infrastructure.Vault;
 using Atlasum.Infrastructure.Persistence;
@@ -92,6 +93,17 @@ public static class MauiProgram
         builder.Services.AddSingleton<ScanOrganizationOperationService>();
         builder.Services.AddSingleton<ScanContentTimelineService>();
         builder.Services.AddSingleton<ScanCatalogAnnotationService>();
+        builder.Services.AddSingleton<ScanGalleryService>();
+        builder.Services.AddSingleton<IGalleryThumbnailProvider, LocalGalleryThumbnailProvider>();
+        builder.Services.AddSingleton<IGalleryMetadataProvider, MetadataExtractorGalleryMetadataProvider>();
+        builder.Services.AddSingleton<ILocalMediaThumbnailWorker, LocalMediaThumbnailWorker>();
+        builder.Services.AddSingleton<LocalHostLocationRegistry>();
+        builder.Services.AddSingleton<LocalArchiveDiskCatalog>();
+        builder.Services.AddSingleton<LocalLogicalVaultCatalog>();
+        builder.Services.AddSingleton<LogicalVaultMountCoordinator>();
+        builder.Services.AddSingleton<IArchiveDiskCatalog>(serviceProvider =>
+            serviceProvider.GetRequiredService<LocalArchiveDiskCatalog>());
+        builder.Services.AddSingleton<IArchiveDiskWriteRouter, LocalArchiveDiskWriteRouter>();
         builder.Services.AddSingleton<WorkspaceDashboardService>();
         builder.Services.AddSingleton<LocalMediaCatalogService>();
 

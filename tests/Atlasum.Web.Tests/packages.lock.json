@@ -539,6 +539,7 @@
       "atlasum.infrastructure": {
         "type": "Project",
         "dependencies": {
+          "Atlasum.Application": "[1.0.0, )",
           "Atlasum.Core": "[1.0.0, )",
           "MetadataExtractor": "[2.10.0, )",
           "Microsoft.Data.Sqlite.Core": "[10.0.1, )",
