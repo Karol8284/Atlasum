@@ -168,11 +168,42 @@ public sealed class ScanFileSignatureServiceTests
                 files.Count);
         }
 
+        public ScanMediaPage ListMediaFiles(
+            Guid requestedId,
+            MediaKind kind,
+            int skip,
+            int take)
+        {
+            var filtered = files
+                .Where(file => IsKind(file, kind))
+                .ToArray();
+            return new ScanMediaPage(
+                filtered.Skip(skip).Take(take).ToArray(),
+                filtered.Length);
+        }
+
+        public IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+            Guid requestedId,
+            MediaKind kind) =>
+            [];
+
         public FileRecord? GetFile(Guid requestedId, string relativePath) =>
             files.FirstOrDefault(file =>
                 string.Equals(
                     file.RelativePath,
                     relativePath,
                     StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsKind(FileRecord file, MediaKind kind)
+        {
+            var extension = file.Extension.ToLowerInvariant();
+            return kind switch
+            {
+                MediaKind.Photo => extension is ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp",
+                MediaKind.Video => extension is ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm",
+                MediaKind.All => true,
+                _ => false
+            };
+        }
     }
 }

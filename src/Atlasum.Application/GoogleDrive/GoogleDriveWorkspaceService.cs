@@ -65,6 +65,17 @@ public sealed class GoogleDriveWorkspaceService
     }
 
     /// <summary>
+    /// Downloads one bounded, explicitly requested Drive media preview.
+    /// </summary>
+    public Task<GoogleDrivePreviewContent> PreviewAsync(
+        string fileId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileId);
+        return _provider.PreviewAsync(fileId, cancellationToken);
+    }
+
+    /// <summary>
     /// Recursively indexes metadata without downloading file content or modifying Drive.
     /// </summary>
     public async Task<GoogleDriveScanResult> ScanAsync(

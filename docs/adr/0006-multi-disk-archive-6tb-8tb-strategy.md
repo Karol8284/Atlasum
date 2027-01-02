@@ -44,7 +44,8 @@ Katalog zapisuje dysk pod trwałym identyfikatorem: identyfikator woluminu z sys
 
 Stan implementacji F2: schemat 2 zapisuje `storage_volumes` oraz opcjonalne
 powiązanie `scan_sessions.storage_volume_id`. Host Windows rozpoznaje wolumin
-przez numer seryjny `GetVolumeInformation`; Linux, Android i przypadki bez
+przez numer seryjny `GetVolumeInformation`; pojemność jest metadanymi, a nie
+częścią identyfikatora. Linux, Android i przypadki bez
 stabilnego identyfikatora pozostawiają powiązanie jako `NULL`, zamiast
 wynajdywać nietrwały identyfikator. Dalszy etap doda parsery specyficzne dla
 tych platform i rozstrzyganie kolizji dysków sklonowanych.
@@ -74,6 +75,26 @@ oraz punktowego wyszukania ścieżki, bez materiałizacji pełnej sesji.
 ### 5. Skan przyrostowy
 
 Kolejny skan porównuje rozmiar i datę, a zapisuje tylko różnice. Skaner czyta metadane jednym przebiegiem `FileSystemEnumerable`, co w pomiarze było ok. 5 razy szybsze. Dziennik USN i odczyt MFT to późniejsze optymalizacje, bo wymagają uprawnień administratora.
+
+Stan implementacji F2: schemat 3 przechowuje `base_scan_id` i łańcuch delt
+`scan_files`: kolejne sesje zapisują tylko dodane lub zmienione pliki oraz
+tombstony usunięć. Odczyty odtwarzają pełny stan sesji z ostatniej zmiany dla
+każdej ścieżki; pierwsza sesja pozostaje pełnym punktem bazowym. Migracja z
+wersji 2 jest transakcyjna i tworzy kopię przed zmianą. `LocalFileSystemScanner`
+odczytuje atrybuty, rozmiar i czasy z `FileSystemEnumerable`, bez osobnego
+odpytania systemu o każdy plik. Sesja z błędem odczytu nie publikuje tombstone’ów:
+brak wpisu przy niepełnym skanie zachowuje poprzedni stan zamiast interpretować
+nieznany obszar jako usunięcie.
+Przy nakładających się skanach baza delty jest wybierana w transakcji
+zakończenia, z najnowszej ukończonej sesji dla tego samego katalogu i woluminu.
+Wybór pomija sesje mające ukończonego następcę, aby jednakowe lub odwrócone
+czasy zakończenia nie cofały bazy w istniejącym łańcuchu.
+Przy wielu historycznych gałęziach końcówki są porządkowane według maksymalnego
+czasu w swoim łańcuchu, następnie jego długości. Rozszerzenie wybranej gałęzi
+zachowuje lub zwiększa ten czas i zwiększa długość, więc nie oddaje pierwszeństwa
+starszej gałęzi nawet po cofnięciu zegara.
+Pełny skan nadal usuwa brakujące pliki; skan z błędami zachowuje również stan
+opublikowany przez skan zakończony w międzyczasie.
 
 ### 6. Duplikaty w trzech etapach
 

@@ -36,6 +36,13 @@ public interface IGoogleDriveProvider
         string? pageToken = null,
         int pageSize = 100,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Downloads one bounded media preview for explicit local browser display.
+    /// </summary>
+    Task<GoogleDrivePreviewContent> PreviewAsync(
+        string fileId,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -73,6 +80,14 @@ public sealed record GoogleDriveDirectoryPage(
     string ParentId,
     IReadOnlyList<GoogleDriveItem> Items,
     string? NextPageToken);
+
+/// <summary>
+/// Contains one bounded Drive file preview in memory.
+/// </summary>
+public sealed record GoogleDrivePreviewContent(
+    byte[] Bytes,
+    string MimeType,
+    long TotalSizeBytes);
 
 /// <summary>
 /// Defines bounded metadata-only traversal for one selected Drive folder.

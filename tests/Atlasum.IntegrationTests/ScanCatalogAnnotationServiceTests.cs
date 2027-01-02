@@ -135,6 +135,29 @@ public sealed class ScanCatalogAnnotationServiceTests
         public ScanFilePage ListFiles(Guid requestedId, int skip, int take) =>
             new([file], 1);
 
+        public ScanMediaPage ListMediaFiles(
+            Guid requestedId,
+            MediaKind kind,
+            int skip,
+            int take)
+        {
+            var isMedia = kind switch
+            {
+                MediaKind.Photo => file.Extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase),
+                MediaKind.Video => file.Extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase),
+                MediaKind.All => true,
+                _ => false
+            };
+            return isMedia
+                ? new ScanMediaPage([file], 1)
+                : new ScanMediaPage([], 0);
+        }
+
+        public IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+            Guid requestedId,
+            MediaKind kind) =>
+            [];
+
         public FileRecord? GetFile(Guid requestedId, string relativePath) =>
             requestedId == scanId &&
             string.Equals(

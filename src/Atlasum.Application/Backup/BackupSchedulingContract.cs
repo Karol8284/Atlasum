@@ -97,11 +97,18 @@ public sealed record BackupCoordinatorResult(
 public sealed record BackupWorkerSnapshot(
     IReadOnlyList<BackupJobStatus> Jobs,
     IReadOnlyList<BackupProgress> ActiveProgress,
-    IReadOnlyList<BackupWorkerJobPolicy>? Policies = null)
+    IReadOnlyList<BackupWorkerJobPolicy>? Policies = null,
+    IReadOnlyList<BackupJobStatusHistoryEntry>? StatusHistory = null)
 {
     public IReadOnlyList<BackupWorkerJobPolicy> Policies { get; init; } =
         Policies ?? [];
+    public IReadOnlyList<BackupJobStatusHistoryEntry> StatusHistory { get; init; } =
+        StatusHistory ?? [];
 }
+
+public sealed record BackupJobStatusHistoryEntry(
+    DateTimeOffset RecordedAtUtc,
+    BackupJobStatus Status);
 
 public sealed record BackupWorkerJobPolicy(
     Guid JobId,

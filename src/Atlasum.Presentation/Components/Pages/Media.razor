@@ -1,0 +1,322 @@
+@page "/media"
+@using System.Globalization
+@using Atlasum.Application.Dashboard
+@using Atlasum.Core.Inventory
+@using Atlasum.Core.Persistence
+@inject LocalMediaCatalogService MediaCatalogService
+@inject ILocalMediaThumbnailService ThumbnailService
+@inject ILocalMediaOpener MediaOpener
+@inject NavigationManager Navigation
+
+<PageTitle>Atlasum | Multimedialne</PageTitle>
+
+<div class="dashboard-page">
+    <section class="page-heading" aria-labelledby="media-title">
+        <div>
+            <p class="eyebrow">LOKALNY KATALOG</p>
+            <h1 id="media-title">Zdjęcia i filmy</h1>
+            <p class="page-subtitle">
+                Read-only lista multimediów z ostatniego skanu. Oryginały nie są kopiowane ani otwierane przez ten ekran.
+            </p>
+        </div>
+    </section>
+
+    <section class="data-section" aria-labelledby="media-filter-title">
+        <div class="section-heading">
+            <div>
+                <p class="eyebrow">OSTATNI SKAN</p>
+                <h2 id="media-filter-title">@(_catalog.LatestScan?.RootPath ?? "Brak ukończonych skanów")</h2>
+            </div>
+            @if (_catalog.LatestScan is not null)
+            {
+                <span class="item-count">@_catalog.TotalCount</span>
+            }
+        </div>
+
+        @if (_catalog.LatestScan is null)
+        {
+            <p class="empty-copy">Wykonaj pierwszy skan folderu, aby utworzyć katalog multimediów.</p>
+        }
+        else
+        {
+            <div class="catalog-search-filters" aria-label="Filtr multimediów">
+                <label for="media-kind">
+                    Typ
+                    <select id="media-kind" @bind="_selectedKind" @bind:after="ResetAndReloadAsync" disabled="@_isLoading">
+                        <option value="All">Wszystkie</option>
+                        <option value="Photo">Zdjęcia</option>
+                        <option value="Video">Filmy</option>
+                    </select>
+                </label>
+            </div>
+
+            @if (_timeline.Count > 0)
+            {
+                <details class="vault-inline-form">
+                    <summary>Oś czasu · @_timeline.Count miesięcy</summary>
+                    <ul>
+                        @foreach (var month in _timeline)
+                        {
+                            <li><strong>@month.Month</strong>: @month.FileCount plików, @FormatBytes(month.TotalSizeBytes)</li>
+                        }
+                    </ul>
+                    <p class="drive-safety-note">Daty osi czasu pochodzą z modyfikacji plików w skanie, a nie z dodatkowej lokalizacji oryginałów EXIF.</p>
+                </details>
+            }
+
+            @if (_isLoading)
+            {
+                <p class="empty-copy" aria-live="polite">Wczytywanie...</p>
+            }
+            else if (_catalog.Items.Count == 0)
+            {
+                <p class="empty-copy">Brak plików tego typu w ostatnim skanie.</p>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Nazwa</th>
+                                <th>Typ</th>
+                                <th>Kamera</th>
+                                <th>Zrobiono</th>
+                                <th>Rozmiar</th>
+                                <th>Zmodyfikowano</th>
+                                <th>Akcja</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _catalog.Items)
+                            {
+                                var file = item.File;
+                                <tr @key="file.RelativePath">
+                                    <td>
+                                        <strong>@file.Name</strong>
+                                        <code>@file.RelativePath</code>
+                                    </td>
+                                    <td>@GetMediaType(file)</td>
+                                    <td>@(item.Metadata.Camera ?? "—")</td>
+                                    <td>@FormatCapturedDate(item.Metadata.CapturedAtUtc)</td>
+                                    <td>@FormatBytes(file.SizeBytes)</td>
+                                    <td><time datetime="@file.LastWriteTimeUtc.ToString("O")">@FormatLocalDate(file.LastWriteTimeUtc)</time></td>
+                                    <td class="action-row">
+                                        @if (GetMediaType(file) == "Zdjęcie")
+                                        {
+                                            <img
+                                                class="media-thumbnail"
+                                                src="@GetThumbnailUrl(item)"
+                                                alt="@file.Name"
+                                                loading="lazy" />
+                                        }
+                                        else
+                                        {
+                                            <video
+                                                class="media-thumbnail"
+                                                src="@GetFileUrl(item)"
+                                                controls
+                                                preload="metadata"
+                                                aria-label="@file.Name"></video>
+                                        }
+                                        <button class="report-button" type="button" @onclick="() => OpenAsync(item)">Otwórz oryginał</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <div class="action-row">
+                    <button class="report-button" type="button" @onclick="PreviousPageAsync" disabled="@(_isLoading || _skip == 0)">Poprzednia</button>
+                    <span>@FirstItemNumber–@LastItemNumber z @_catalog.TotalCount</span>
+                    <button class="report-button" type="button" @onclick="NextPageAsync" disabled="@(_isLoading || _skip + PageSize >= _catalog.TotalCount)">Następna</button>
+                </div>
+            }
+        }
+    </section>
+</div>
+
+@code {
+    private const int PageSize = 60;
+    private static readonly CultureInfo PolishCulture =
+        CultureInfo.GetCultureInfo("pl-PL");
+
+    private LocalMediaCatalog _catalog = new(null, [], 0);
+    private IReadOnlyList<MediaMonthSummary> _timeline = [];
+    private string _selectedKind = "All";
+    private int _skip;
+    private bool _isLoading;
+
+    private int FirstItemNumber =>
+        _catalog.TotalCount == 0 ? 0 : _skip + 1;
+
+    private int LastItemNumber =>
+        (int)Math.Min(_skip + _catalog.Items.Count, _catalog.TotalCount);
+
+    protected override async Task OnInitializedAsync()
+    {
+        ParseUrlState();
+        await ReloadAsync();
+    }
+
+    private async Task ResetAndReloadAsync()
+    {
+        _skip = 0;
+        UpdateUrl();
+        await ReloadAsync();
+    }
+
+    private async Task PreviousPageAsync()
+    {
+        _skip = Math.Max(0, _skip - PageSize);
+        UpdateUrl();
+        await ReloadAsync();
+    }
+
+    private async Task NextPageAsync()
+    {
+        _skip += PageSize;
+        UpdateUrl();
+        await ReloadAsync();
+    }
+
+    private void ParseUrlState()
+    {
+        var parameters = ParseQuery(
+            Navigation.ToAbsoluteUri(Navigation.Uri).Query);
+        if (parameters.TryGetValue("kind", out var kind) &&
+            Enum.TryParse<MediaKind>(kind, ignoreCase: true, out var parsedKind))
+        {
+            _selectedKind = parsedKind.ToString();
+        }
+        if (parameters.TryGetValue("skip", out var skipText) &&
+            int.TryParse(skipText, out var skip) &&
+            skip >= 0)
+        {
+            _skip = skip;
+        }
+    }
+
+    private void UpdateUrl()
+    {
+        Navigation.NavigateTo(
+            $"/media?kind={Uri.EscapeDataString(_selectedKind)}&skip={_skip}",
+            replace: true);
+    }
+
+    private static Dictionary<string, string> ParseQuery(string query)
+    {
+        var parameters = new Dictionary<string, string>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var part in query.TrimStart('?').Split(
+                     '&',
+                     StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = part.Split('=', 2);
+            if (pair.Length == 2)
+            {
+                parameters[Uri.UnescapeDataString(pair[0])] =
+                    Uri.UnescapeDataString(pair[1]);
+            }
+        }
+        return parameters;
+    }
+
+    private async Task ReloadAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            var kind = Enum.TryParse<MediaKind>(_selectedKind, out var parsed)
+                ? parsed
+                : MediaKind.All;
+            _catalog = await Task.Run(
+                () => MediaCatalogService.GetLatest(
+                    kind,
+                    _skip,
+                    PageSize));
+            _timeline = await Task.Run(
+                () => MediaCatalogService.GetTimeline(kind));
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private static string GetMediaType(FileRecord file)
+    {
+        var extension = file.Extension.ToLowerInvariant();
+        return extension switch
+        {
+            ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm" or ".m4v"
+                or ".mpeg" or ".mpg" or ".3gp" => "Film",
+            _ => "Zdjęcie"
+        };
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var unitIndex = 0;
+        while (value >= 1024 && unitIndex < units.Length - 1)
+        {
+            value /= 1024;
+            unitIndex++;
+        }
+
+        return $"{value:0.#} {units[unitIndex]}";
+    }
+
+    private static string FormatLocalDate(DateTime utcDateTime)
+    {
+        return utcDateTime
+            .ToLocalTime()
+            .ToString("dd.MM.yyyy HH:mm", PolishCulture);
+    }
+
+    private async Task OpenAsync(LocalMediaCatalogItem item)
+    {
+        if (_catalog.LatestScan is null)
+        {
+            return;
+        }
+
+        var absolutePath = Path.GetFullPath(
+            Path.Combine(
+                _catalog.LatestScan.RootPath,
+                item.File.RelativePath));
+        await Task.Run(() => MediaOpener.Open(absolutePath));
+    }
+
+    private string GetThumbnailUrl(LocalMediaCatalogItem item)
+    {
+        if (_catalog.LatestScan is null)
+        {
+            return string.Empty;
+        }
+
+        return $"/media/thumb/{_catalog.LatestScan.Id}/{Uri.EscapeDataString(item.File.RelativePath)}";
+    }
+
+    private string GetFileUrl(LocalMediaCatalogItem item)
+    {
+        if (_catalog.LatestScan is null)
+        {
+            return string.Empty;
+        }
+
+        return $"/media/file/{_catalog.LatestScan.Id}/{Uri.EscapeDataString(item.File.RelativePath)}";
+    }
+
+    private static string FormatCapturedDate(DateTime? capturedAtUtc)
+    {
+        return capturedAtUtc is null
+            ? "—"
+            : capturedAtUtc.Value
+                .ToLocalTime()
+                .ToString("dd.MM.yyyy HH:mm", PolishCulture);
+    }
+}

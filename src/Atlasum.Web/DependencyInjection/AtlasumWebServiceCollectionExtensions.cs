@@ -32,6 +32,7 @@ public static class AtlasumWebServiceCollectionExtensions
     {
         services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
         services.AddSingleton<IScanSessionRepository>(sp => sp.GetRequiredService<SqliteScanSessionRepository>());
+        services.AddSingleton<IScanFileQueryRepository>(sp => sp.GetRequiredService<SqliteScanSessionRepository>());
         services.AddSingleton<SqliteStorageVolumeRepository>(
             _ => new SqliteStorageVolumeRepository(databasePath));
         services.AddSingleton<IStorageVolumeRepository>(
@@ -61,6 +62,9 @@ public static class AtlasumWebServiceCollectionExtensions
     {
         services.AddSingleton<IScanFolderPicker, UnsupportedScanFolderPicker>();
         services.AddSingleton<IFileScanner, LocalFileSystemScanner>();
+        services.AddSingleton<IMediaMetadataReader, MetadataExtractorMediaMetadataReader>();
+        services.AddSingleton<ILocalMediaThumbnailService, LocalMediaThumbnailService>();
+        services.AddSingleton<ILocalMediaOpener, LocalMediaOpener>();
         services.AddSingleton<IScanFolderAccessValidator, LocalFileSystemFolderAccessValidator>();
         services.AddScoped<ScanWorkspaceService>();
         services.AddScoped<ScanFolderWorkspaceService>();
@@ -78,6 +82,7 @@ public static class AtlasumWebServiceCollectionExtensions
         services.AddScoped<ScanContentTimelineService>();
         services.AddScoped<ScanCatalogAnnotationService>();
         services.AddScoped<WorkspaceDashboardService>();
+        services.AddScoped<LocalMediaCatalogService>();
         return services;
     }
 

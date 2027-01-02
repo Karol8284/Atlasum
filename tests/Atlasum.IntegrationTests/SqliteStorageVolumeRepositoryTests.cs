@@ -18,7 +18,7 @@ public sealed class SqliteStorageVolumeRepositoryTests
             var repository = new SqliteStorageVolumeRepository(
                 Path.Combine(directory, "atlasum.db"));
             var identity = new StorageVolumeIdentity(
-                "windows-volume:ABCDEF01:1000",
+                "windows-volume:ABCDEF01",
                 "ABCDEF01",
                 1000,
                 "Archive");
@@ -27,7 +27,7 @@ public sealed class SqliteStorageVolumeRepositoryTests
                 identity,
                 DateTime.UnixEpoch);
             var secondId = repository.Register(
-                identity,
+                identity with { TotalBytes = 2000 },
                 DateTime.UnixEpoch.AddDays(1));
 
             Assert.Equal(firstId, secondId);
@@ -35,6 +35,7 @@ public sealed class SqliteStorageVolumeRepositoryTests
             Assert.Equal(firstId, stored.Id);
             Assert.Equal(identity.Identity, stored.Identity);
             Assert.Equal(identity.SerialNumber, stored.SerialNumber);
+            Assert.Equal(2000, stored.TotalBytes);
             Assert.Equal(DateTime.UnixEpoch, stored.FirstSeenUtc);
             Assert.Equal(
                 DateTime.UnixEpoch.AddDays(1),

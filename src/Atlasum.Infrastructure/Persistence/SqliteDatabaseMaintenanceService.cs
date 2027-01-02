@@ -74,6 +74,7 @@ public sealed class SqliteDatabaseMaintenanceService
                 requireComplete: true,
                 expectedSchemaVersion: schemaVersion);
             if (schemaVersion is not (
+                    SqliteSchemaMetadata.LegacySchemaVersion or
                     SqliteSchemaMetadata.PreviousSchemaVersion or
                     SqliteSchemaMetadata.SchemaVersion))
             {
@@ -97,6 +98,8 @@ public sealed class SqliteDatabaseMaintenanceService
         int? expectedSchemaVersion = null)
     {
         var errors = checkContent ? ReadIntegrityErrors(connection) : [];
+        var schemaVersionToValidate =
+            expectedSchemaVersion ?? SqliteSchemaMetadata.SchemaVersion;
         if (requireIdentity)
         {
             if (ReadPragmaInteger(connection, "application_id") != SqliteSchemaMetadata.ApplicationId)
@@ -116,7 +119,7 @@ public sealed class SqliteDatabaseMaintenanceService
 
         foreach (var (tableName, requiredColumns) in SqliteSchemaMetadata.RequiredTableColumns)
         {
-            if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
+            if (schemaVersionToValidate < SqliteSchemaMetadata.PreviousSchemaVersion &&
                 tableName is "schema_migrations" or "storage_volumes")
             {
                 continue;
@@ -135,9 +138,16 @@ public sealed class SqliteDatabaseMaintenanceService
             var existingColumns = ReadColumnNames(connection, tableName);
             foreach (var requiredColumn in requiredColumns)
             {
-                if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
+                if (schemaVersionToValidate < SqliteSchemaMetadata.PreviousSchemaVersion &&
                     tableName == "scan_sessions" &&
                     requiredColumn == "storage_volume_id")
+                {
+                    continue;
+                }
+
+                if (schemaVersionToValidate < SqliteSchemaMetadata.SchemaVersion &&
+                    ((tableName == "scan_sessions" && requiredColumn == "base_scan_id") ||
+                     (tableName == "scan_files" && requiredColumn == "is_deleted")))
                 {
                     continue;
                 }
@@ -175,6 +185,11 @@ public sealed class SqliteDatabaseMaintenanceService
         EnsureVerificationPassed(fullBackupPath);
         EnsureDatabaseDirectoryExists(_databasePath);
 
+        SqliteDatabaseInitializer.Restore(_databasePath, () => RestoreVerifiedBackup(fullBackupPath));
+    }
+
+    private void RestoreVerifiedBackup(string fullBackupPath)
+    {
         var existingSidecar = FindExistingSidecar(_databasePath);
         if (existingSidecar is not null)
         {
@@ -187,7 +202,6 @@ public sealed class SqliteDatabaseMaintenanceService
         {
             RestoreDatabaseWithExclusiveLock(fullBackupPath, _databasePath);
             EnsureVerificationPassed(_databasePath);
-            SqliteDatabaseInitializer.Invalidate(_databasePath);
             return;
         }
 
@@ -197,7 +211,6 @@ public sealed class SqliteDatabaseMaintenanceService
             CopyDatabase(fullBackupPath, temporaryPath);
             EnsureVerificationPassed(temporaryPath);
             File.Replace(temporaryPath, _databasePath, destinationBackupFileName: null);
-            SqliteDatabaseInitializer.Invalidate(_databasePath);
         }
         finally
         {
@@ -354,6 +367,8 @@ public sealed class SqliteDatabaseMaintenanceService
         HashSet<string> existingTableNames,
         int? expectedSchemaVersion)
     {
+        var schemaVersionToValidate =
+            expectedSchemaVersion ?? SqliteSchemaMetadata.SchemaVersion;
         var expectedDefinitions = new Dictionary<string, IReadOnlyList<ExpectedColumn>>
         {
             ["scan_sessions"] =
@@ -363,7 +378,8 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("started_at_utc", "TEXT", true),
                 new("completed_at_utc", "TEXT", true),
                 new("is_completed", "INTEGER", true),
-                new("storage_volume_id", "INTEGER", false)
+                new("storage_volume_id", "INTEGER", false),
+                new("base_scan_id", "TEXT", false)
             ],
             ["scan_files"] =
             [
@@ -375,7 +391,8 @@ public sealed class SqliteDatabaseMaintenanceService
                 new("created_time_utc", "TEXT", true),
                 new("last_write_time_utc", "TEXT", true),
                 new("last_access_time_utc", "TEXT", true),
-                new("attributes", "INTEGER", true)
+                new("attributes", "INTEGER", true),
+                new("is_deleted", "INTEGER", true)
             ],
             ["scan_errors"] =
             [
@@ -478,9 +495,16 @@ public sealed class SqliteDatabaseMaintenanceService
             var actualColumns = ReadColumnDefinitions(connection, tableName);
             foreach (var expected in expectedColumns)
             {
-                if (expectedSchemaVersion == SqliteSchemaMetadata.PreviousSchemaVersion &&
+                if (schemaVersionToValidate < SqliteSchemaMetadata.PreviousSchemaVersion &&
                     tableName == "scan_sessions" &&
                     expected.Name == "storage_volume_id")
+                {
+                    continue;
+                }
+
+                if (schemaVersionToValidate < SqliteSchemaMetadata.SchemaVersion &&
+                    ((tableName == "scan_sessions" && expected.Name == "base_scan_id") ||
+                     (tableName == "scan_files" && expected.Name == "is_deleted")))
                 {
                     continue;
                 }

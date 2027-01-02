@@ -96,6 +96,19 @@ public sealed class GoogleDriveWorkspaceServiceTests
                 cancellationToken: cancellation.Token));
     }
 
+    [Fact]
+    public async Task Preview_delegates_explicit_file_request()
+    {
+        var provider = new FakeGoogleDriveProvider();
+        var service = new GoogleDriveWorkspaceService(provider);
+
+        var preview = await service.PreviewAsync("photo-id");
+
+        Assert.Equal("image/jpeg", preview.MimeType);
+        Assert.Equal(3, preview.TotalSizeBytes);
+        Assert.Equal([1, 2, 3], preview.Bytes);
+    }
+
     private static GoogleDriveItem Folder(string id, string name) =>
         new(
             id,
@@ -144,6 +157,15 @@ public sealed class GoogleDriveWorkspaceServiceTests
 
         public Task DisconnectAsync(CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task<GoogleDrivePreviewContent> PreviewAsync(
+            string fileId,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(
+                new GoogleDrivePreviewContent(
+                    [1, 2, 3],
+                    "image/jpeg",
+                    3));
 
         public Task<GoogleDriveDirectoryPage> ListDirectoryAsync(
             string parentId,
