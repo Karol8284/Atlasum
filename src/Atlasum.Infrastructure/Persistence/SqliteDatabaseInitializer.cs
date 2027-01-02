@@ -5,21 +5,19 @@ namespace Atlasum.Infrastructure.Persistence;
 
 internal static class SqliteDatabaseInitializer
 {
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase
+        : StringComparer.Ordinal;
     private static readonly ConcurrentDictionary<string, object> PathLocks = new(
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        PathComparer);
     private static readonly ConcurrentDictionary<string, byte> Initialized = new(
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        PathComparer);
 
     public static void Ensure(string databasePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
         SqliteProviderBootstrap.EnsureInitialized();
         var fullPath = Path.GetFullPath(databasePath);
-        if (Initialized.ContainsKey(fullPath))
-        {
-            return;
-        }
-
         var pathLock = PathLocks.GetOrAdd(fullPath, _ => new object());
         lock (pathLock)
         {
@@ -34,6 +32,7 @@ internal static class SqliteDatabaseInitializer
                 Directory.CreateDirectory(directory);
             }
 
+            using var schemaLock = SqliteSchemaMetadata.AcquireMigrationLock(fullPath);
             SqliteSchemaMetadata.ValidateExistingDatabase(fullPath);
             using var connection = new SqliteConnection(
                 new SqliteConnectionStringBuilder
@@ -55,10 +54,23 @@ internal static class SqliteDatabaseInitializer
         }
     }
 
-    public static void Invalidate(string databasePath)
+    public static void Restore(string databasePath, Action restore)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
-        Initialized.TryRemove(Path.GetFullPath(databasePath), out _);
+        ArgumentNullException.ThrowIfNull(restore);
+        var fullPath = Path.GetFullPath(databasePath);
+        var pathLock = PathLocks.GetOrAdd(fullPath, _ => new object());
+        lock (pathLock)
+        {
+            try
+            {
+                restore();
+            }
+            finally
+            {
+                Initialized.TryRemove(fullPath, out _);
+            }
+        }
     }
 
     private const string SchemaSql = """
