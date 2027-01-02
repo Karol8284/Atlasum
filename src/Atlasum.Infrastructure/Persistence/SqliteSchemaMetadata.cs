@@ -5,8 +5,9 @@ namespace Atlasum.Infrastructure.Persistence;
 internal static class SqliteSchemaMetadata
 {
     public const int ApplicationId = 0x41544C53;
-    public const int PreviousSchemaVersion = 1;
-    public const int SchemaVersion = 2;
+    public const int LegacySchemaVersion = 1;
+    public const int PreviousSchemaVersion = 2;
+    public const int SchemaVersion = 3;
 
     public static readonly IReadOnlyDictionary<string, string[]> RequiredTableColumns =
         new Dictionary<string, string[]>
@@ -14,12 +15,13 @@ internal static class SqliteSchemaMetadata
             ["scan_sessions"] =
             [
                 "id", "root_path", "started_at_utc", "completed_at_utc", "is_completed",
-                "storage_volume_id"
+                "storage_volume_id", "base_scan_id"
             ],
             ["scan_files"] =
             [
                 "scan_id", "relative_path", "name", "extension", "size_bytes",
-                "created_time_utc", "last_write_time_utc", "last_access_time_utc", "attributes"
+                "created_time_utc", "last_write_time_utc", "last_access_time_utc", "attributes",
+                "is_deleted"
             ],
             ["scan_errors"] = ["id", "scan_id", "path", "error_type", "message"],
             ["catalog_entries"] = ["item_path", "category_path", "note", "updated_at_utc"],
@@ -99,7 +101,15 @@ internal static class SqliteSchemaMetadata
         if (applicationId == ApplicationId &&
             schemaVersion == PreviousSchemaVersion)
         {
+            MigrateVersion2ToVersion3(databasePath);
+            return;
+        }
+
+        if (applicationId == ApplicationId &&
+            schemaVersion == LegacySchemaVersion)
+        {
             MigrateVersion1ToVersion2(databasePath);
+            MigrateVersion2ToVersion3(databasePath);
             return;
         }
 
@@ -119,6 +129,7 @@ internal static class SqliteSchemaMetadata
     {
         EnsureSchemaMigrationsTable(connection, transaction);
         EnsureStorageVolumeSchema(connection, transaction);
+        EnsureIncrementalScanSchema(connection, transaction);
         if (!HasCompleteKnownTableSet(connection))
         {
             return;
@@ -191,7 +202,7 @@ internal static class SqliteSchemaMetadata
             connection,
             requireIdentity: false,
             requireComplete: false,
-            expectedSchemaVersion: PreviousSchemaVersion);
+            expectedSchemaVersion: LegacySchemaVersion);
         if (needsCompletionColumn)
         {
             errors.RemoveAll(error =>
@@ -230,6 +241,87 @@ internal static class SqliteSchemaMetadata
         var currentVersion = ReadPragmaInteger(
             connection,
             "user_version");
+        if (currentVersion >= PreviousSchemaVersion)
+        {
+            return;
+        }
+        if (currentVersion != LegacySchemaVersion)
+        {
+            throw new InvalidDataException(
+                $"The Atlasum database changed schema version during migration: {currentVersion}.");
+        }
+
+        var verificationErrors =
+            SqliteDatabaseMaintenanceService.VerifySchema(
+                connection,
+                requireIdentity: true,
+                requireComplete: true,
+                checkContent: true,
+                expectedSchemaVersion: LegacySchemaVersion);
+        if (verificationErrors.Count > 0)
+        {
+            throw new InvalidDataException(
+                $"The schema 1 Atlasum database is incompatible: {string.Join("; ", verificationErrors)}");
+        }
+
+        var backupPath = SqliteDatabaseMaintenanceService.CreateMigrationBackup(
+            databasePath,
+            LegacySchemaVersion);
+
+        try
+        {
+            EnsureSchemaMigrationsTable(connection, transaction);
+            EnsureStorageVolumeSchema(connection, transaction);
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                INSERT INTO schema_migrations (
+                    id, from_version, to_version, applied_at_utc, backup_path)
+                VALUES (2, $fromVersion, $toVersion, $appliedAtUtc, $backupPath);
+
+                PRAGMA user_version = 2;
+                """;
+            command.Parameters.AddWithValue("$fromVersion", LegacySchemaVersion);
+            command.Parameters.AddWithValue("$toVersion", PreviousSchemaVersion);
+            command.Parameters.AddWithValue(
+                "$appliedAtUtc",
+                DateTimeOffset.UtcNow.ToString("O"));
+            command.Parameters.AddWithValue("$backupPath", backupPath);
+            command.ExecuteNonQuery();
+
+            var migratedErrors =
+                SqliteDatabaseMaintenanceService.VerifySchema(
+                    connection,
+                    requireIdentity: true,
+                    requireComplete: true,
+                    checkContent: true,
+                    expectedSchemaVersion: PreviousSchemaVersion);
+            if (migratedErrors.Count > 0)
+            {
+                throw new InvalidDataException(
+                    $"The schema 2 migration is invalid: {string.Join("; ", migratedErrors)}");
+            }
+
+            transaction.Commit();
+        }
+        catch
+        {
+            transaction.Rollback();
+            throw;
+        }
+    }
+
+    private static void MigrateVersion2ToVersion3(string databasePath)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWrite,
+            Pooling = false
+        }.ToString());
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+        var currentVersion = ReadPragmaInteger(connection, "user_version");
         if (currentVersion == SchemaVersion)
         {
             return;
@@ -250,7 +342,7 @@ internal static class SqliteSchemaMetadata
         if (verificationErrors.Count > 0)
         {
             throw new InvalidDataException(
-                $"The schema 1 Atlasum database is incompatible: {string.Join("; ", verificationErrors)}");
+                $"The schema 2 Atlasum database is incompatible: {string.Join("; ", verificationErrors)}");
         }
 
         var backupPath = SqliteDatabaseMaintenanceService.CreateMigrationBackup(
@@ -259,16 +351,15 @@ internal static class SqliteSchemaMetadata
 
         try
         {
-            EnsureSchemaMigrationsTable(connection, transaction);
-            EnsureStorageVolumeSchema(connection, transaction);
+            EnsureIncrementalScanSchema(connection, transaction);
             using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = """
                 INSERT INTO schema_migrations (
                     id, from_version, to_version, applied_at_utc, backup_path)
-                VALUES (2, $fromVersion, $toVersion, $appliedAtUtc, $backupPath);
+                VALUES (3, $fromVersion, $toVersion, $appliedAtUtc, $backupPath);
 
-                PRAGMA user_version = 2;
+                PRAGMA user_version = 3;
                 """;
             command.Parameters.AddWithValue("$fromVersion", PreviousSchemaVersion);
             command.Parameters.AddWithValue("$toVersion", SchemaVersion);
@@ -288,7 +379,7 @@ internal static class SqliteSchemaMetadata
             if (migratedErrors.Count > 0)
             {
                 throw new InvalidDataException(
-                    $"The schema 2 migration is invalid: {string.Join("; ", migratedErrors)}");
+                    $"The schema 3 migration is invalid: {string.Join("; ", migratedErrors)}");
             }
 
             transaction.Commit();
@@ -373,6 +464,37 @@ internal static class SqliteSchemaMetadata
         }
     }
 
+    private static void EnsureIncrementalScanSchema(
+        SqliteConnection connection,
+        SqliteTransaction transaction)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        if (ReadTableNames(connection).Contains("scan_sessions") &&
+            !ReadColumnNames(connection, "scan_sessions").Contains("base_scan_id"))
+        {
+            command.CommandText =
+                "ALTER TABLE scan_sessions ADD COLUMN base_scan_id TEXT NULL;";
+            command.ExecuteNonQuery();
+        }
+
+        if (ReadTableNames(connection).Contains("scan_files") &&
+            !ReadColumnNames(connection, "scan_files").Contains("is_deleted"))
+        {
+            command.CommandText =
+                "ALTER TABLE scan_files ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0;";
+            command.ExecuteNonQuery();
+        }
+
+        command.CommandText = """
+            CREATE INDEX IF NOT EXISTS ix_scan_sessions_root_completed
+                ON scan_sessions (root_path, completed_at_utc DESC);
+            CREATE INDEX IF NOT EXISTS ix_scan_sessions_base
+                ON scan_sessions (base_scan_id);
+            """;
+        command.ExecuteNonQuery();
+    }
+
     private static HashSet<string> ReadTableNames(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
@@ -405,24 +527,8 @@ internal static class SqliteSchemaMetadata
             return true;
         }
 
-        var repositoryTableGroups = new[]
-        {
-            new[] { "scan_sessions", "scan_files", "scan_errors" },
-            new[]
-            {
-                "catalog_entries", "catalog_tags", "catalog_relations", "catalog_saved_views"
-            },
-            new[] { "operation_plans", "operation_journal" },
-            new[] { "scan_profiles" }
-        };
-        var isComposedFromCompleteRepositoryGroups = tableNames.All(KnownTableNames.Contains)
-            && repositoryTableGroups.All(group =>
-            {
-                var presentCount = tableNames.Count(group.Contains);
-                return presentCount is 0 || presentCount == group.Length;
-            });
-
-        if (!isComposedFromCompleteRepositoryGroups)
+        var coreTableNames = new[] { "scan_sessions", "scan_files", "scan_errors" };
+        if (!coreTableNames.All(tableNames.Contains))
         {
             return false;
         }
@@ -431,18 +537,21 @@ internal static class SqliteSchemaMetadata
         {
             var expectedColumns = RequiredTableColumns[tableName].ToHashSet(StringComparer.OrdinalIgnoreCase);
             var actualColumns = ReadColumnNames(connection, tableName);
-            if (expectedColumns.SetEquals(actualColumns))
-            {
-                continue;
-            }
-
             if (tableName == "scan_sessions")
             {
                 expectedColumns.Remove("is_completed");
                 expectedColumns.Remove("storage_volume_id");
+                expectedColumns.Remove("base_scan_id");
+            }
+            else if (tableName == "scan_files")
+            {
+                expectedColumns.Remove("is_deleted");
             }
 
-            if (!expectedColumns.SetEquals(actualColumns))
+            var allowedColumns = RequiredTableColumns[tableName]
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (!expectedColumns.IsSubsetOf(actualColumns) ||
+                !actualColumns.IsSubsetOf(allowedColumns))
             {
                 return false;
             }

@@ -13,6 +13,11 @@ namespace Atlasum.Web.Tests;
 
 public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.AtlasumWebFactory>
 {
+    private static readonly DateTimeOffset HistoryVerificationTimeUtc =
+        new(2026, 6, 1, 12, 34, 56, TimeSpan.Zero);
+    private static readonly DateTimeOffset HistoryStatusTimeUtc =
+        new(2026, 6, 2, 13, 45, 0, TimeSpan.Zero);
+
     private readonly AtlasumWebFactory _factory;
 
     public WebHostEndpointTests(AtlasumWebFactory factory)
@@ -201,6 +206,14 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
         Assert.Contains("STAN OCHRONY 3-2-1", decodedHtml, StringComparison.Ordinal);
         Assert.Contains("Reguły synchronizacji", decodedHtml, StringComparison.Ordinal);
         Assert.Contains("HomeNetwork", decodedHtml, StringComparison.Ordinal);
+        Assert.Contains(
+            HistoryVerificationTimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+            decodedHtml,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            HistoryStatusTimeUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz"),
+            decodedHtml,
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -476,6 +489,16 @@ public sealed class WebHostEndpointTests : IClassFixture<WebHostEndpointTests.At
                                 RunOnStartup: true,
                                 DailyLocalTimes: [new TimeOnly(2, 0)],
                                 AllowedNetworkNames: ["HomeNetwork"]))
+                    ],
+                    StatusHistory:
+                    [
+                        new BackupJobStatusHistoryEntry(
+                            HistoryStatusTimeUtc,
+                            _status with
+                            {
+                                LastVerificationAtUtc = HistoryVerificationTimeUtc,
+                                LastVerificationSucceeded = true
+                            })
                     ]));
 
             public Task TriggerAsync(

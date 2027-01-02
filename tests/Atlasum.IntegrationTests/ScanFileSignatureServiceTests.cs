@@ -56,6 +56,39 @@ public sealed class ScanFileSignatureServiceTests
         Assert.Throws<InvalidOperationException>(() => service.GetReport(Guid.NewGuid()));
     }
 
+    [Fact]
+    public void GetReport_UsesPagedQueriesWithoutLoadingSession()
+    {
+        var rootPath = CreateTemporaryDirectory();
+        var scanId = Guid.NewGuid();
+        File.WriteAllBytes(Path.Combine(rootPath, "a.txt"), [1, 2, 3, 4]);
+        File.WriteAllBytes(Path.Combine(rootPath, "b.txt"), [1, 2, 3, 4]);
+        try
+        {
+            var repository = new PagedOnlyRepository(
+                scanId,
+                rootPath,
+                [
+                    CreateFile("a.txt"),
+                    CreateFile("b.txt")
+                ]);
+            var service = new ScanFileSignatureService(repository);
+
+            var report = service.GetReport(
+                scanId,
+                fileLimit: 1,
+                findingLimit: 1);
+
+            Assert.Equal(1, report.InspectedFileCount);
+            Assert.True(report.HasMoreFiles);
+            Assert.True(repository.QueriedPage);
+        }
+        finally
+        {
+            Directory.Delete(rootPath, recursive: true);
+        }
+    }
+
     private static FileRecord CreateFile(string relativePath)
     {
         return new FileRecord(
@@ -96,6 +129,81 @@ public sealed class ScanFileSignatureServiceTests
         public IReadOnlyList<ScanSessionSummary> ListRecent(int take)
         {
             throw new NotSupportedException();
+        }
+    }
+
+    private sealed class PagedOnlyRepository(
+        Guid scanId,
+        string rootPath,
+        IReadOnlyList<FileRecord> files)
+        : IScanSessionRepository, IScanFileQueryRepository
+    {
+        public bool QueriedPage { get; private set; }
+
+        public void Save(ScanSession session) => throw new NotSupportedException();
+        public ScanSession? Get(Guid requestedId) =>
+            throw new InvalidOperationException(
+                "The paged service must not load the full session.");
+        public ScanSession? GetLatest() => throw new NotSupportedException();
+        public IReadOnlyList<ScanSessionSummary> ListRecent(int take) =>
+            throw new NotSupportedException();
+
+        public ScanSessionSummary? GetSummary(Guid requestedId) =>
+            requestedId == scanId
+                ? new ScanSessionSummary(
+                    scanId,
+                    rootPath,
+                    DateTime.UnixEpoch,
+                    DateTime.UnixEpoch,
+                    files.Count,
+                    files.Sum(file => file.SizeBytes),
+                    0)
+                : null;
+
+        public ScanFilePage ListFiles(Guid requestedId, int skip, int take)
+        {
+            QueriedPage = true;
+            return new ScanFilePage(
+                files.Skip(skip).Take(take).ToArray(),
+                files.Count);
+        }
+
+        public ScanMediaPage ListMediaFiles(
+            Guid requestedId,
+            MediaKind kind,
+            int skip,
+            int take)
+        {
+            var filtered = files
+                .Where(file => IsKind(file, kind))
+                .ToArray();
+            return new ScanMediaPage(
+                filtered.Skip(skip).Take(take).ToArray(),
+                filtered.Length);
+        }
+
+        public IReadOnlyList<MediaMonthSummary> ListMediaTimeline(
+            Guid requestedId,
+            MediaKind kind) =>
+            [];
+
+        public FileRecord? GetFile(Guid requestedId, string relativePath) =>
+            files.FirstOrDefault(file =>
+                string.Equals(
+                    file.RelativePath,
+                    relativePath,
+                    StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsKind(FileRecord file, MediaKind kind)
+        {
+            var extension = file.Extension.ToLowerInvariant();
+            return kind switch
+            {
+                MediaKind.Photo => extension is ".jpg" or ".jpeg" or ".png" or ".gif" or ".webp",
+                MediaKind.Video => extension is ".mp4" or ".mov" or ".mkv" or ".avi" or ".webm",
+                MediaKind.All => true,
+                _ => false
+            };
         }
     }
 }

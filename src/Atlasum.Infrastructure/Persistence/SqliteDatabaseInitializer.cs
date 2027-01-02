@@ -82,7 +82,8 @@ internal static class SqliteDatabaseInitializer
             started_at_utc TEXT NOT NULL,
             completed_at_utc TEXT NOT NULL,
             is_completed INTEGER NOT NULL DEFAULT 1,
-            storage_volume_id INTEGER NULL
+            storage_volume_id INTEGER NULL,
+            base_scan_id TEXT NULL
         );
 
         CREATE TABLE IF NOT EXISTS scan_files (
@@ -95,6 +96,7 @@ internal static class SqliteDatabaseInitializer
             last_write_time_utc TEXT NOT NULL,
             last_access_time_utc TEXT NOT NULL,
             attributes INTEGER NOT NULL,
+            is_deleted INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (scan_id, relative_path),
             FOREIGN KEY (scan_id) REFERENCES scan_sessions(id) ON DELETE CASCADE
         );
@@ -188,6 +190,8 @@ internal static class SqliteDatabaseInitializer
 
         CREATE INDEX IF NOT EXISTS ix_scan_sessions_completed_at
             ON scan_sessions (completed_at_utc DESC);
+        CREATE INDEX IF NOT EXISTS ix_scan_sessions_root_completed
+            ON scan_sessions (root_path, completed_at_utc DESC);
         CREATE INDEX IF NOT EXISTS ix_scan_files_extension
             ON scan_files (scan_id, extension COLLATE NOCASE);
         CREATE INDEX IF NOT EXISTS ix_scan_files_size

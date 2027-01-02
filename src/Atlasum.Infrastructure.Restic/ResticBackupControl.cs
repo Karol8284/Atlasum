@@ -173,7 +173,8 @@ public sealed class ResticBackupControlHost
                                 progress.State is BackupProgressState.Running or BackupProgressState.Incomplete)
                             .OrderByDescending(progress => progress.OperationId)
                             .ToArray(),
-                        _coordinator.GetPolicies()));
+                        _coordinator.GetPolicies(),
+                        _coordinator.GetStatusHistory()));
             case BackupControlAction.Trigger when request.Trigger is not null:
                 await _runtime.EnqueueAsync(request.Trigger, cancellationToken);
                 return new BackupControlResponse();

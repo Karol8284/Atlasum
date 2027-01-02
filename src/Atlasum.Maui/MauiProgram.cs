@@ -46,6 +46,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<SqliteScanSessionRepository>(_ => new SqliteScanSessionRepository(databasePath));
         builder.Services.AddSingleton<IScanSessionRepository>(serviceProvider =>
             serviceProvider.GetRequiredService<SqliteScanSessionRepository>());
+        builder.Services.AddSingleton<IScanFileQueryRepository>(serviceProvider =>
+            serviceProvider.GetRequiredService<SqliteScanSessionRepository>());
         builder.Services.AddSingleton<SqliteStorageVolumeRepository>(
             _ => new SqliteStorageVolumeRepository(databasePath));
         builder.Services.AddSingleton<IStorageVolumeRepository>(serviceProvider =>
@@ -71,6 +73,9 @@ public static class MauiProgram
         builder.Services.AddSingleton<CatalogSearchService>();
         builder.Services.AddSingleton<IScanFolderPicker, MauiScanFolderPicker>();
         builder.Services.AddSingleton<IFileScanner, LocalFileSystemScanner>();
+        builder.Services.AddSingleton<IMediaMetadataReader, MetadataExtractorMediaMetadataReader>();
+        builder.Services.AddSingleton<ILocalMediaThumbnailService, LocalMediaThumbnailService>();
+        builder.Services.AddSingleton<ILocalMediaOpener, LocalMediaOpener>();
         builder.Services.AddSingleton<IScanFolderAccessValidator, LocalFileSystemFolderAccessValidator>();
         builder.Services.AddSingleton<ScanWorkspaceService>();
         builder.Services.AddSingleton<ScanFolderWorkspaceService>();
@@ -88,6 +93,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<ScanContentTimelineService>();
         builder.Services.AddSingleton<ScanCatalogAnnotationService>();
         builder.Services.AddSingleton<WorkspaceDashboardService>();
+        builder.Services.AddSingleton<LocalMediaCatalogService>();
 
 #if DEBUG
         builder.Services.AddBlazorWebViewDeveloperTools();

@@ -19,7 +19,7 @@ public sealed class GoogleDriveProviderTests
     }
 
     [Fact]
-    public void Authorization_url_uses_readonly_scope_state_and_PKCE()
+    public void Authorization_url_uses_drive_readonly_scope_state_and_PKCE()
     {
         using var provider = CreateConfiguredProvider();
 
@@ -28,13 +28,12 @@ public sealed class GoogleDriveProviderTests
         var query = ParseQuery(authorization.AuthorizationUri.Query);
 
         Assert.Contains(
-            "https://www.googleapis.com/auth/drive.metadata.readonly",
+            "https://www.googleapis.com/auth/drive.readonly",
             Uri.UnescapeDataString(query["scope"]));
         Assert.True(query.ContainsKey("state"));
         Assert.Equal(query["state"], authorization.State);
         Assert.True(query.ContainsKey("code_challenge"));
         Assert.Equal("S256", query["code_challenge_method"]);
-        Assert.DoesNotContain("drive.readonly", query["scope"]);
         Assert.Equal("http://localhost:5278/drive/callback", query["redirect_uri"]);
     }
 
